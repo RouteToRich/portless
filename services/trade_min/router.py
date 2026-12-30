@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from shared import catalogue as _catalogue
 from shared.catalogue import ProductLine
 
-from . import accuracy, directory, freight_lanes, incentives, relationships, scan_reports, service, validation
+from . import accuracy, directory, freight_lanes, incentives, profit_inputs, relationships, scan_reports, service, validation
 from .config import DEFAULT_CONFIG
 from .schemas import CounterpartyRecord, EnrichedOpportunity, MatchEngineSeed, ScanReport, ScanRequest
 
@@ -211,6 +211,9 @@ class IncentiveUpdate(BaseModel):
     rodtep_cap_usd_per_mt: float | None = Field(default=None, ge=0.0)
     drawback_pct: float = Field(default=0.0, ge=0.0, le=20.0)
     drawback_cap_usd_per_mt: float | None = Field(default=None, ge=0.0)
+    rosctl_pct: float = Field(default=0.0, ge=0.0, le=20.0)
+    rosctl_cap_usd_per_mt: float | None = Field(default=None, ge=0.0)
+    rodtep_valid_until: date | None = None
     eligible_confirmed: bool = False
     source: str | None = None
     note: str | None = None
@@ -233,7 +236,9 @@ async def put_incentive(hs_code: str, body: IncentiveUpdate, user=Depends(_staff
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return await incentives.set_entry(entry)
+    stored = await incentives.set_entry(entry)
+    await profit_inputs.recompute(hs_code=stored.hs_code)
+    return stored
 
 
 class LaneUpdate(BaseModel):
@@ -261,6 +266,7 @@ async def put_freight_lane(body: LaneUpdate, user=Depends(_staff())) -> dict:
         container_mt=body.container_mt,
         provider=f"staff:{getattr(user, 'email', None) or getattr(user, 'user_id', 'operator')}", note=body.note,
     ))
+    await profit_inputs.recompute(market=rate.market)
     return {**rate.model_dump(mode="json"), "usd_per_mt": rate.usd_per_mt}
 
 
@@ -1012,6 +1018,22 @@ async def opportunities_found_by() -> dict:
     """How many listed opportunities each source found (compare which source turns into deals)."""
     rows = await service.list_opportunities(limit=500, min_rank=0.0, urgency_tier=None, counterparties="all")
     return {"counts": service.count_found_by(rows), "sources": list(service.FOUND_BY)}
+
+
+@router.get("/profit-inputs", response_model=dict)
+async def profit_inputs_state() -> dict:
+    """The running or last refresh of the real prices behind the profit: each source with what it gave."""
+    return profit_inputs.state()
+
+
+@router.post("/profit-inputs/refresh", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
+async def refresh_profit_inputs(opportunity_id: str | None = None, force: bool = False, _=Depends(_staff())) -> dict:
+    """Read export statistics, supplier asking prices, incentive rates, duties and the freight index with the
+    PortLess actors for every open opportunity (or one), then recompute the profit. Runs in the background for
+    a few minutes: poll ``GET /trade-min/profit-inputs``. Sources read recently are skipped unless ``force``."""
+    if opportunity_id and await service.get_opportunity(opportunity_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Opportunity {opportunity_id!r} not found")
+    return profit_inputs.start(opportunity_id, force=force)
 
 
 @router.post("/opportunities/{opportunity_id}/rescore", response_model=EnrichedOpportunity)

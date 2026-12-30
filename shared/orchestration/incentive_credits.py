@@ -123,7 +123,7 @@ async def check(deal_id: str) -> dict[str, Any]:
     if deal is None:
         raise LookupError(f"deal {deal_id} not found")
     from services.trade_min import incentives
-    entry = await incentives.entry_for(getattr(deal, "hs_code", "") or "")
+    entry = await incentives.entry_for(getattr(deal, "hs_code", "") or "", as_stored=True)
     fob = await _fob_value(deal)
     pct = 0.0
     if entry is not None and entry.eligible_confirmed:

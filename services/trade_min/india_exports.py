@@ -14,8 +14,8 @@ Monthly rows per 8-digit ITC-HS × destination (value USD, quantity MT, unit val
 (UAE data was from 2023), India's export figure to it becomes the buyer-price anchor
 (``price_benchmark_source=india_exports:mirror``, flag ``mirror_data``) — never an invented number.
 
-``monthly`` (deal watcher) refreshes the catalogue's products × markets once the actor is built
-(``APIFY_ACTOR_INDIA_EXPORT_STATS_BUILT``); ``INDIA_EXPORTS_ENABLED`` pins it off in tests.
+``monthly`` (deal watcher) refreshes the catalogue's products × markets, ``profit_inputs`` the open
+opportunities'; ``INDIA_EXPORTS_ENABLED`` pins it off in tests.
 """
 from __future__ import annotations
 
@@ -84,14 +84,15 @@ def latest(hs_code: str, market: str) -> dict[str, Any] | None:
     rows = [r for p in periods for r in by_period[p]]
     value = sum(r.get("value_usd") or 0 for r in rows)
     mt = sum(r.get("quantity_mt") or 0 for r in rows)
+    priced = sum(r.get("value_usd") or 0 for r in rows if r.get("quantity_mt"))
     tonnes = [sum(r.get("quantity_mt") or 0 for r in by_period[p]) for p in periods]
     trend = None
     if len(tonnes) >= 12 and sum(tonnes[:6]) > 0:
         trend = round((sum(tonnes[6:]) - sum(tonnes[:6])) / sum(tonnes[:6]) * 100.0, 1)
     return {"period": f"{periods[0]}..{periods[-1]}", "period_to": periods[-1], "months": len(periods),
             "value_usd": round(value, 2), "quantity_mt": round(mt, 2),
-            "unit_value_usd_per_mt": round(value / mt, 2) if mt else None, "trend_pct": trend,
-            "ships_already": mt > 0}
+            "unit_value_usd_per_mt": round(priced / mt, 2) if mt and priced else None, "trend_pct": trend,
+            "ships_already": mt > 0 or value > 0}
 
 
 def flags_for(stats: dict[str, Any] | None) -> list[str]:
@@ -114,6 +115,14 @@ def stale(period: str | None, now: datetime | None = None) -> bool:
     return not year.isdigit() or int(year) < (now or datetime.now(timezone.utc)).year - 2
 
 
+def buyer_price_cif(stats: dict[str, Any] | None, market: str) -> float | None:
+    """India's export value is FOB India; the buyer's price in the radar is CIF: freight and insurance added."""
+    if not stats or not stats.get("unit_value_usd_per_mt"):
+        return None
+    from shared.orchestration import landed_cost as lc
+    return lc.to_cif(float(stats["unit_value_usd_per_mt"]), "FOB", market)
+
+
 def supplier_check(hs_code: str, market: str, fob_usd_per_mt: float | None) -> dict[str, Any] | None:
     """A supplier's FOB against India's average FOB to the destination (None without both)."""
     stats = latest(hs_code, market)
@@ -133,7 +142,7 @@ def apply_to_phase1(result: Any, hs_code: str, market: str, now: datetime | None
         stats = latest(hs_code, market)
         if not stats or not stats.get("unit_value_usd_per_mt"):
             return
-        uv = stats["unit_value_usd_per_mt"]
+        uv = buyer_price_cif(stats, market)
         result.india_to_market_usd_per_mt = uv
         result.market_data_flags = list(dict.fromkeys([*result.market_data_flags, *flags_for(stats)]))
         if stale(result.data_period, now):

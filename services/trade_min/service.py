@@ -983,8 +983,12 @@ async def _phase3_tariff_gate(
     try:
         from shared.orchestration import destination_rules
         pref = destination_rules.preferential(hs_code, market)
+        mfn = destination_rules.mfn(hs_code, market)
     except Exception:  # noqa: BLE001
-        pref = None
+        pref = mfn = None
+    if not tariff.verified and mfn is not None:
+        tariff = tariff.model_copy(update={"applied_duty_pct": round(mfn, 2), "total_landed_cost_add_pct": round(mfn, 2),
+                                           "verified": True})
     if pref and (not tariff.verified or pref["rate_pct"] < tariff.applied_duty_pct):
         rate = round(float(pref["rate_pct"]), 2)
         roo = f"{pref.get('agreement') or 'trade agreement'}: {pref.get('rules_of_origin') or 'preferential certificate of origin'}"
@@ -1535,7 +1539,14 @@ async def scan_opportunities(payload: ScanRequest) -> list[EnrichedOpportunity]:
     token = _SCAN_PRODUCT_NAMES.set(names)  # this scan only — reset below for the caller
     report_token = scan_reports.start()
     try:
-        return await _scan_opportunities(payload)
+        found = await _scan_opportunities(payload)
+        if found:
+            # The scan's prices are yearly averages: read what is due of the real ones in the background.
+            from . import profit_inputs
+            from shared.connectors.apify import apify_enabled
+            if profit_inputs.enabled() and apify_enabled():
+                profit_inputs.start(by="scan")
+        return found
     finally:
         await scan_reports.finish(report_token)
         _SCAN_PRODUCT_NAMES.reset(token)
@@ -2123,6 +2134,12 @@ def describe_sources() -> dict[str, Any]:
             "cache": a.get("cache"),
         }
 
+    def _more(connector: str, role: str, label: str, detail: str) -> dict[str, Any]:
+        from shared.connectors.registry import get_connector
+        a = get_connector(connector).describe()
+        return {"name": connector, "label": label, "role": role, "provider": "apify", "actor": a["actor"],
+                "mode": _mode(bool(a["live"])), "detail": detail, "external": False, "cache": a.get("cache")}
+
     sources: list[dict[str, Any]] = [
         {"name": "comtrade", "label": "UN Comtrade", "role": "demand", "provider": "un_comtrade",
          "mode": _mode(bool(os.getenv("COMTRADE_SUBSCRIPTION_KEY"))),
@@ -2169,6 +2186,18 @@ def describe_sources() -> dict[str, Any]:
                "OFAC / UN / EU / UK sanctions, GLEIF LEI, EU VIES - gates the Proforma Invoice."),
         _actor("apify_email_qualifier", "enrichment", "E-mail deliverability",
                "Verifies a counterparty address before PortLess writes to it."),
+        _more("apify_india_export_stats", "demand", "India export statistics",
+              "What each market paid for India's goods month by month: the buyer price in the profit."),
+        _more("apify_india_b2b", "sellers", "Supplier asking prices",
+              "Indian sellers' listed prices: the supplier price in the profit; the sellers join the directory."),
+        _more("apify_export_incentives", "sellers", "Export incentives",
+              "RoDTEP and duty drawback rates, counted once you confirm eligibility."),
+        _more("apify_us_tariff", "tariff", "US import duty on Indian goods",
+              "MFN plus the additional duties, per product."),
+        _more("apify_india_trade_portal", "tariff", "India Trade Portal",
+              "Trade-agreement duty and import rules per market."),
+        _more("apify_freight_index", "logistics", "Container freight index",
+              "Weekly index per region: tests whether a margin survives today's freight."),
         _actor("apify_carrier_tracking", "logistics", "Carrier tracking (external actor)",
                "Container / BL milestones for shipments in transit; DELIVERED opens the buyer's "
                "acceptance window. Built outside /actor-pipeline; stubs until it exists."),

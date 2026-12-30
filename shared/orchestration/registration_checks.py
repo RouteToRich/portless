@@ -12,7 +12,7 @@ staff entered (``manual.fssai`` / ``manual.apeda``) are looked up; the result is
 record (``flags``: ``certificate_active:<kind>`` / ``certificate_problem:<kind>``) for the supplier's
 trust and the shipment certificates.
 
-Nothing runs while the actor is not built (``APIFY_ACTOR_INDIA_EXPORTER_REGISTRIES_BUILT``) or while
+Nothing runs while the actor is switched off (``apify_more.VERIFIED``) or while
 ``REGISTRATION_CHECKS_ENABLED`` is off (pinned off in tests).
 """
 from __future__ import annotations
@@ -46,7 +46,9 @@ async def _lookup(lookups: list[dict[str, str]]) -> list[dict[str, Any]] | None:
 async def check_own(now: datetime | None = None) -> dict[str, Any]:
     from shared import registrations
     held = await registrations.held()
-    lookups = [{"kind": LOOKUP_KIND[k], "number": r["number"]} for k, r in held.items() if k in LOOKUP_KIND and r.get("number")]
+    own_name = os.getenv("PORTLESS_LEGAL_NAME", "").strip()  # APEDA's register is searched by name
+    lookups = [{"kind": LOOKUP_KIND[k], "number": r["number"], "name": own_name}
+               for k, r in held.items() if k in LOOKUP_KIND and r.get("number")]
     if not lookups:
         return {"checked": 0, "problems": []}
     rows = await _lookup(lookups)
@@ -88,7 +90,7 @@ async def check_supplier(rec: Any) -> dict[str, Any]:
     if not enabled():
         return {"checked": 0}
     manual = getattr(rec, "manual", None) or {}
-    lookups = [{"kind": kind, "number": manual[field]} for field, kind in (("fssai", "fssai"), ("apeda", "apeda_rcmc"))
+    lookups = [{"kind": kind, "number": manual[field], "name": getattr(rec, "name", "") or ""} for field, kind in (("fssai", "fssai"), ("apeda", "apeda_rcmc"))
                if manual.get(field)]
     if not lookups:
         return {"checked": 0}

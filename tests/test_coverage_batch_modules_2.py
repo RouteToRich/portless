@@ -188,7 +188,7 @@ async def test_source_yield_report_role_filter_old_rows_and_directory_failure():
     await store.upsert(_rec(id="supplier:s", role="supplier", name="S", country="IN", email="s@s.in", website="https://s.in",
                             sources=["manual"], source="manual"))
     with patch.object(sy, "_actor_spend", new=AsyncMock(return_value={})):
-        r = await sy.report("supplier", 30)
+        r = await sy.report("supplier", 30, now=NOW)
     assert [s["source"] for s in r["sources"]] == ["manual"] and r["sources"][0]["apify_usd"] is None
     with patch("services.trade_min.directory.get_directory", side_effect=RuntimeError("down")), \
             patch.object(sy, "_actor_spend", new=AsyncMock(return_value={})):

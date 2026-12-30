@@ -1,23 +1,56 @@
-"""PortLess side of the actors that are specified but not built yet (todo "Apify actors", A.16, A.17,
-A.29, A.30, A.31, A.33, A.34, A.38).
+"""PortLess side of the list / rule / statistics actors on the ``rich_minds`` account (todo "Apify actors",
+A.1 to A.38), plus the four that feed the radar's profit: export incentives, US import tariff, freight index.
 
-Each connector maps the row fields of its actor spec (todo, section "Apify actors") onto a PortLess
-shape. Until the actor exists on the ``rich_minds`` account it must not be called: a slot runs only
-with the token **and** ``APIFY_ACTOR_<KEY>_BUILT=true`` (set when ``/actor-deploy`` has published it).
-Without both, ``quote()`` returns the empty stub result (``stub: True``) and costs nothing.
+Each connector maps the rows its actor **really returns** onto a PortLess shape (contracts read from live runs
+on 2026-12-30). A slot runs only with the token and when it is switched on:
 
-Normalisers are pure (``row`` dict → PortLess dict); the tests run them on rows written to the spec.
+- ``VERIFIED``: published, run live and useful for PortLess, on by default;
+- every other slot is off: not built (competitor clients, US import records), needs a file (APMC traders), or its
+  rows were not usable for trade when tried (importer lists, local business, B2B directories, food tender awards).
+
+``APIFY_ACTOR_<KEY>_BUILT`` true / false overrides either way. A slot that is off returns the empty stub
+result (``stub: True``) and costs nothing. An actor started without its filter answers with demo rows, so a
+connector never starts a run without one, and rows marked ``sample`` are dropped.
+
+Normalisers are pure (``row`` dict to PortLess dict).
 """
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from .apify import ApifyActorConnector, _first, _safe_float, _safe_int, iso2
 
 
+VERIFIED: frozenset[str] = frozenset({
+    "TRADE_REGULATION_WATCH", "INDIA_TRADE_PORTAL", "DESTINATION_RULE_WATCH", "IMPORT_REFUSALS",
+    "INDIA_EXPORTER_REGISTRIES", "INDIA_EXPORTER_REGISTRIES_LIST", "BUY_LEADS", "TRADE_FAIR_EXHIBITORS",
+    "INDIA_B2B_SUPPLIERS", "TRADE_ASSOCIATION_MEMBERS", "INDIA_EXPORT_STATS", "COUNTRY_RISK_FEED",
+    "EXPORT_INCENTIVES", "IMPORT_TARIFF_LOOKUP", "FREIGHT_RATE_INDEX",
+})
+"""Actor slots whose published actor was run live and mapped; the rest wait for ``APIFY_ACTOR_<KEY>_BUILT``."""
+
+
 def _built(key: str) -> bool:
-    return os.getenv(f"APIFY_ACTOR_{key}_BUILT", "").strip().lower() in ("1", "true", "yes", "on")
+    raw = os.getenv(f"APIFY_ACTOR_{key}_BUILT", "").strip().lower()
+    if raw:
+        return raw in ("1", "true", "yes", "on")
+    return key in VERIFIED
+
+
+def _name_key(name: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\b(pvt|private|ltd|limited|llp|m/s)\b", "", str(name or "").lower()))
+
+
+def _titles(values: Any) -> list[str]:
+    """Rows of a rules section as text: a plain string, or the ``title`` / ``name`` of a linked document."""
+    out = []
+    for v in values or []:
+        text = (v.get("title") or v.get("name") or v.get("text")) if isinstance(v, dict) else v
+        if text:
+            out.append(str(text))
+    return out
 
 
 def _hs(value: Any) -> str:
@@ -29,9 +62,18 @@ def _hs_list(values: Any) -> list[str]:
 
 
 class _PendingActor(ApifyActorConnector):
-    """A slot whose actor is specified but may not be built yet."""
+    """A slot that is on only when its actor is verified or switched on (``_built``)."""
 
     external = True
+    row_cap = 0
+    """Rows one run may return when that is more than ``APIFY_MAX_ITEMS`` (own actors: no charge per row)."""
+    run_timeout = 0.0
+    """Seconds a slow reader needs; background jobs only."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._max_items = max(self._max_items, self.row_cap)
+        self._timeout = max(self._timeout, self.run_timeout)
 
     @property
     def configured(self) -> bool:
@@ -43,7 +85,12 @@ class _PendingActor(ApifyActorConnector):
     async def _rows(self, actor_input: dict[str, Any], max_items: int | None = None) -> list[dict[str, Any]] | None:
         if not self.configured:
             return None
-        return await self.run({**self._common_input(max_items), **actor_input}, max_items=max_items)
+        rows = await self.run({**self._common_input(max_items), **actor_input}, max_items=max_items)
+        return [r for r in rows if not (r.get("sample") or r.get("isSample"))]
+
+    def _nothing_asked(self) -> dict[str, Any]:
+        """The caller gave no filter: a run would only return demo rows."""
+        return {self.empty_key: [], "total": 0, "actor": self.actor_ref, "skipped": "no filter given"}
 
 
 # ── A.29 trade-regulation-watch-ai ──────────────────────────────────────────
@@ -53,9 +100,14 @@ class ApifyRegulationWatchConnector(_PendingActor):
     actor_key = "TRADE_REGULATION_WATCH"
     default_slug = "trade-regulation-watch-ai"
     empty_key = "items"
+    row_cap = 200
+    run_timeout = 600.0
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        rows = await self._rows({"sourceMode": "live", "since": request.get("since"),
+        if self.configured and not (request.get("hs_codes") or request.get("since")):
+            return self._nothing_asked()
+        rows = await self._rows({"sourceMode": "live", "hsCodes": request.get("hs_codes") or [],
+                                 **({"since": request["since"]} if request.get("since") else {"lookbackDays": 60}),
                                  "sources": request.get("sources") or []}, max_items=int(request.get("max_items") or 200))
         if rows is None:
             return self._empty()
@@ -65,8 +117,9 @@ class ApifyRegulationWatchConnector(_PendingActor):
     @staticmethod
     def item(r: dict[str, Any]) -> dict[str, Any]:
         return {"source": r.get("source"), "number": r.get("number"), "date": r.get("date"),
-                "title": (r.get("title") or "")[:500], "type": r.get("type") or "other",
-                "url": _first(r.get("pdfUrl"), r.get("sourceUrl")), "text": (r.get("pdfText") or "")[:4000],
+                "title": (r.get("title") or r.get("name") or "")[:500], "type": r.get("type") or "other",
+                "url": _first(r.get("pdfUrl"), r.get("url"), r.get("sourceUrl")),
+                "text": (r.get("pdfText") or r.get("summary") or r.get("generatedText") or "")[:4000],
                 "hs_codes": _hs_list(r.get("hsCodes")), "products": [str(p) for p in r.get("products") or []],
                 "effective_from": r.get("effectiveFrom"), "hash": r.get("textHash") or r.get("rowId")}
 
@@ -78,10 +131,14 @@ class ApifyIndiaTradePortalConnector(_PendingActor):
     actor_key = "INDIA_TRADE_PORTAL"
     default_slug = "india-trade-portal-ai"
     empty_key = "requirements"
+    row_cap = 100
+    run_timeout = 900.0
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        if self.configured and not (request.get("hs_codes") and request.get("countries")):
+            return self._nothing_asked()
         rows = await self._rows({"sourceMode": "live", "hsCodes": request.get("hs_codes") or [],
-                                 "countries": request.get("countries") or []})
+                                 "countries": request.get("countries") or [], "nationalLines": "first"}, max_items=100)
         if rows is None:
             return self._empty()
         out = [self.requirement(r) for r in rows]
@@ -89,13 +146,24 @@ class ApifyIndiaTradePortalConnector(_PendingActor):
 
     @staticmethod
     def requirement(r: dict[str, Any]) -> dict[str, Any]:
-        prefs = [{"agreement": p.get("agreement"), "rate_pct": _safe_float(p.get("ratePct")),
-                  "rules_of_origin": p.get("rulesOfOrigin")} for p in r.get("preferentialTariffs") or [] if isinstance(p, dict)]
+        prefs, mfn = [], _safe_float(r.get("mfnTariffPct"))
+        for p in r.get("preferentialTariffs") or []:
+            if not isinstance(p, dict):
+                continue
+            rate = _safe_float(p.get("ratePct"))
+            # The portal lists the EU's normal rate as "Basic Customs Duty" next to the preferences:
+            # it is the MFN duty, never a preference.
+            if p.get("agreementShort") == "BCD" or str(p.get("agreement") or "").lower() == "basic customs duty":
+                mfn = mfn if mfn is not None else rate
+                continue
+            prefs.append({"agreement": p.get("agreement"), "rate_pct": rate,
+                          "rules_of_origin": _first(p.get("rulesOfOriginText"), p.get("rulesOfOrigin"))})
         return {"hs_code": _hs(r.get("hsCode")), "country": iso2(r.get("country")),
-                "mfn_pct": _safe_float(r.get("mfnTariffPct")), "preferential": prefs,
-                "sps": list(r.get("spsMeasures") or []), "tbt": list(r.get("tbtMeasures") or []),
-                "other_ntm": list(r.get("otherNtm") or []), "licensing": r.get("importLicensing"),
-                "documents": list(r.get("borderDocuments") or []), "url": _first(r.get("pageUrl"), r.get("sourceUrl")),
+                "mfn_pct": mfn, "preferential": prefs,
+                "sps": _titles(r.get("spsMeasures")), "tbt": _titles(r.get("tbtMeasures")),
+                "other_ntm": _titles(r.get("otherNtm")), "licensing": r.get("importLicensing"),
+                "documents": _titles(r.get("borderDocuments")),
+                "url": _first(r.get("pageUrl"), r.get("url"), r.get("sourceUrl")),
                 "read_on": _first(r.get("readOn"), r.get("fetchedAt")), "hashes": dict(r.get("sectionHashes") or {}),
                 "changed": list(r.get("changed_sections") or r.get("changedSections") or [])}
 
@@ -109,8 +177,11 @@ class ApifyDestinationRulesConnector(_PendingActor):
     empty_key = "rules"
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        if self.configured and not (request.get("countries") or request.get("hs_codes")):
+            return self._nothing_asked()
         rows = await self._rows({"sourceMode": "live", "countries": request.get("countries") or [],
-                                 "hsCodes": request.get("hs_codes") or [], "since": request.get("since")})
+                                 "hsCodes": request.get("hs_codes") or [],
+                                 **({"since": request["since"]} if request.get("since") else {})})
         if rows is None:
             return self._empty()
         out = [self.rule(r) for r in rows]
@@ -118,8 +189,10 @@ class ApifyDestinationRulesConnector(_PendingActor):
 
     @staticmethod
     def rule(r: dict[str, Any]) -> dict[str, Any]:
-        return {"country": iso2(r.get("country")), "regulator": r.get("regulator"), "hs_codes": _hs_list(r.get("hsCodes")),
-                "products": list(r.get("products") or []), "measure": (r.get("measure") or "")[:1000],
+        return {"country": iso2(r.get("country")),
+                "regulator": _first(r.get("regulator"), f"wto_{str(r['agreement']).lower()}" if r.get("agreement") else None),
+                "hs_codes": _hs_list(r.get("hsCodes")),
+                "products": list(r.get("products") or []), "measure": (r.get("measure") or r.get("title") or "")[:1000],
                 "measure_type": r.get("measureType") or "other", "published_on": r.get("publishedOn"),
                 "in_force_from": r.get("inForceFrom"), "url": _first(r.get("link"), r.get("sourceUrl"))}
 
@@ -131,10 +204,15 @@ class ApifyImportRefusalsConnector(_PendingActor):
     actor_key = "IMPORT_REFUSALS"
     default_slug = "import-refusals-ai"
     empty_key = "refusals"
+    row_cap = 200
+    run_timeout = 600.0
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        rows = await self._rows({"sourceMode": "live", "originCountry": "IN", "hsCodes": request.get("hs_codes") or [],
-                                 "products": request.get("products") or [], "since": request.get("since")},
+        if self.configured and not (request.get("hs_codes") or request.get("products")):
+            return self._nothing_asked()
+        rows = await self._rows({"sourceMode": "live", "originCountries": ["IN"], "hsCodes": request.get("hs_codes") or [],
+                                 "products": request.get("products") or [],
+                                 **({"since": request["since"]} if request.get("since") else {})},
                                 max_items=int(request.get("max_items") or 200))
         if rows is None:
             return self._empty()
@@ -143,11 +221,14 @@ class ApifyImportRefusalsConnector(_PendingActor):
 
     @staticmethod
     def refusal(r: dict[str, Any]) -> dict[str, Any]:
-        return {"country": iso2(r.get("country")) or r.get("country"), "authority": r.get("authority"), "date": r.get("date"),
+        # ``country`` in the row is the origin (India); the refusing country is ``importingCountry``.
+        where = r.get("importingCountry") or r.get("country")
+        return {"country": iso2(where) or where, "authority": r.get("authority"),
+                "date": _first(r.get("publishedOn"), r.get("date")),
                 "product": r.get("product"), "hs_code": _hs(r.get("hsCode")), "exporter": r.get("exporterName"),
                 "exporter_city": r.get("exporterCity"), "hazard": (r.get("hazard") or "").lower() or None,
                 "hazard_detail": r.get("hazardDetail"), "action": r.get("action"), "reference": r.get("reference"),
-                "url": _first(r.get("link"), r.get("sourceUrl"))}
+                "url": _first(r.get("link"), r.get("url"), r.get("sourceUrl"))}
 
 
 # ── A.34 india-exporter-registries-ai (lookup mode) ─────────────────────────
@@ -157,13 +238,18 @@ class ApifyRegistryLookupConnector(_PendingActor):
     actor_key = "INDIA_EXPORTER_REGISTRIES"
     default_slug = "india-exporter-registries-ai"
     empty_key = "lookups"
+    KINDS = {"mpeda": "mpeda", "apeda": "apeda", "apeda_rcmc": "apeda"}
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        lookups = [{"kind": x["kind"], "number": x["number"]} for x in request.get("lookups") or []
-                   if x.get("kind") and x.get("number")]
+        # The public registers the actor can read: MPEDA by number, APEDA by company name. FSSAI, the Spices
+        # Board and the others sit behind a captcha: a lookup there is refused, so it is never sent.
+        lookups = [{"kind": self.KINDS[x["kind"]], **({"number": x["number"]} if self.KINDS[x["kind"]] == "mpeda"
+                                                      else {"name": x["name"]})}
+                   for x in request.get("lookups") or []
+                   if x.get("kind") in self.KINDS and x.get("number" if self.KINDS[x["kind"]] == "mpeda" else "name")]
         if not lookups:
             return self._empty()
-        rows = await self._rows({"sourceMode": "list", "mode": "lookup", "lookups": lookups}, max_items=len(lookups))
+        rows = await self._rows({"sourceMode": "live", "lookups": lookups}, max_items=len(lookups))
         if rows is None:
             return self._empty()
         out = [self.lookup(r) for r in rows]
@@ -172,7 +258,13 @@ class ApifyRegistryLookupConnector(_PendingActor):
     @staticmethod
     def lookup(r: dict[str, Any]) -> dict[str, Any]:
         status = str(r.get("status") or "").lower()
-        return {"kind": r.get("kind"), "number": str(r.get("number") or "").strip(),
+        kind = _first(r.get("lookupKind"), r.get("kind"))
+        if status == "listed":
+            # APEDA's list is searched by name and shows no number: only the very same name counts.
+            same = _name_key(r.get("companyName")) == _name_key(r.get("lookupQuery"))
+            status = "active" if same and _name_key(r.get("companyName")) else "unknown"
+        return {"kind": "apeda_rcmc" if kind == "apeda" else kind,
+                "number": str(_first(r.get("number"), r.get("registrationNumber"), r.get("lookupQuery")) or "").strip(),
                 "status": status if status in ("active", "expired", "suspended", "not_found") else "unknown",
                 "valid_until": r.get("validUntil"), "company": r.get("companyName"), "address": r.get("address"),
                 "category": r.get("licenceCategory"), "checked_at": _first(r.get("checkedAt"), r.get("fetchedAt")),
@@ -215,12 +307,15 @@ class ApifyBuyLeadsConnector(_PendingActor):
     empty_key = "leads"
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        if self.configured and not request.get("products"):
+            return self._nothing_asked()
         rows = await self._rows({"sourceMode": "live", "products": request.get("products") or [],
                                  "countries": request.get("countries") or [],
                                  "postedWithinDays": int(request.get("posted_within_days") or 14)})
         if rows is None:
             return self._empty()
-        out = [self.lead(r) for r in rows]
+        # Most requests on these boards are Indian domestic buyers: not an export lead.
+        out = [lead for lead in (self.lead(r) for r in rows) if lead["country"] != "IN"]
         return {"leads": out, "total": len(out), "actor": self.actor_ref}
 
     @staticmethod
@@ -230,7 +325,7 @@ class ApifyBuyLeadsConnector(_PendingActor):
                 "buyer_name": r.get("buyerName"), "country": iso2(r.get("country")), "product": r.get("product"),
                 "hs_code": _hs(r.get("hsCode")) or None, "quantity_mt": qty, "quantity_raw": r.get("quantity"),
                 "unit": r.get("unit"), "incoterm": r.get("incoterm"), "destination": r.get("destination"),
-                "posted_on": r.get("postedOn"), "deadline": r.get("deadline"), "url": _first(r.get("leadUrl"), r.get("sourceUrl")),
+                "posted_on": r.get("postedOn"), "deadline": r.get("deadline"), "url": _first(r.get("leadUrl"), r.get("url"), r.get("sourceUrl")),
                 "contact_shown": bool(r.get("contactShown")), "flags": ["unverified_lead"]}
 
 
@@ -245,7 +340,8 @@ class ApifyFoodTendersConnector(_PendingActor):
                                  "countries": request.get("countries") or []})
         if rows is None:
             return self._empty()
-        out = [self.tender(r) for r in rows]
+        # An awarded contract is a price record, not an open tender.
+        out = [t for t in (self.tender(r) for r in rows) if not t["awarded_to"]]
         return {"leads": out, "total": len(out), "actor": self.actor_ref}
 
     @staticmethod
@@ -260,7 +356,7 @@ class ApifyFoodTendersConnector(_PendingActor):
                 "product": _first(r.get("product"), r.get("title")), "hs_code": None, "quantity_mt": qty,
                 "quantity_raw": r.get("quantity"), "unit": r.get("unit"), "deadline": r.get("deadline"),
                 "posted_on": r.get("publishedOn"), "awarded_to": r.get("awardedTo"),
-                "award_value_usd": _safe_float(r.get("awardValueUsd")), "url": _first(r.get("tenderUrl"), r.get("sourceUrl")),
+                "award_value_usd": _safe_float(r.get("awardValueUsd")), "url": _first(r.get("tenderUrl"), r.get("url"), r.get("sourceUrl")),
                 "urgency_tier": 3, "flags": []}
 
 
@@ -278,13 +374,20 @@ class _CompanyListActor(_PendingActor):
     empty_key = "companies"
     role = "buyer"
     source_prefix = "list"
+    row_cap = 100
+    run_timeout = 600.0
+
+    FILTERS = ("products", "hsCodes", "countries", "categories", "fairs", "registries", "queries", "urls", "associations")
 
     def actor_input(self, request: dict[str, Any]) -> dict[str, Any]:
         return {"sourceMode": "live", "products": request.get("products") or [], "hsCodes": request.get("hs_codes") or [],
                 "countries": request.get("countries") or []}
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        rows = await self._rows(self.actor_input(request), max_items=int(request.get("max_items") or 100))
+        actor_input = self.actor_input(request)
+        if self.configured and not any(v for k, v in actor_input.items() if k in self.FILTERS):
+            return self._nothing_asked()
+        rows = await self._rows(actor_input, max_items=int(request.get("max_items") or 100))
         if rows is None:
             return self._empty()
         out = [c for c in (self.company(r) for r in rows) if c.get("name")]
@@ -293,9 +396,11 @@ class _CompanyListActor(_PendingActor):
     def company(self, r: dict[str, Any]) -> dict[str, Any]:
         return {"name": (r.get("companyName") or r.get("name") or "").strip(), "role": self.role,
                 "country": iso2(r.get("country")) or r.get("country"), "city": r.get("city"), "website": r.get("website"),
-                "email": r.get("email"), "phone": r.get("phone"), "source": self.source_prefix,
-                "evidence_url": _first(r.get("sourceUrl"), r.get("exhibitorUrl"), r.get("memberUrl"), r.get("directoryUrl"),
-                                       r.get("listingUrl"), r.get("articleUrl"), r.get("evidenceUrl")),
+                "email": _first(r.get("email"), r.get("bestEmail"), r.get("companyEmail"), r.get("contactEmail")),
+                "phone": r.get("phone"), "source": self.source_prefix,
+                "evidence_url": _first(r.get("exhibitorUrl"), r.get("memberUrl"), r.get("directoryUrl"),
+                                       r.get("listingUrl"), r.get("articleUrl"), r.get("evidenceUrl"), r.get("placeUrl"),
+                                       r.get("url"), r.get("sourceUrl")),
                 "products": list(r.get("products") or r.get("categories") or [])[:10], "flags": []}
 
 
@@ -322,7 +427,7 @@ class ApifyExporterRegistriesConnector(_CompanyListActor):
     role = "supplier"
 
     def actor_input(self, request: dict[str, Any]) -> dict[str, Any]:
-        return {"sourceMode": "live", "mode": "list", "registries": request.get("registries") or [],
+        return {"sourceMode": "live", "registries": request.get("registries") or [],
                 "products": request.get("products") or [], "states": request.get("states") or []}
 
     def company(self, r: dict[str, Any]) -> dict[str, Any]:
@@ -338,15 +443,20 @@ class ApifyIndiaB2BConnector(_CompanyListActor):
     actor_key = "INDIA_B2B_SUPPLIERS"
     default_slug = "india-b2b-suppliers-ai"
     role = "supplier"
+    row_cap = 200
 
     def company(self, r: dict[str, Any]) -> dict[str, Any]:
         c = super().company(r)
-        price = _safe_float(r.get("priceUsdPerMt"))
+        flags = {str(f) for f in r.get("flags") or []}
+        # An asking price far off the other listings of the product is a typo or another pack size.
+        price = None if "price_outlier" in flags else _safe_float(r.get("priceUsdPerMt"))
         c.update(country="IN", source=f"b2b:{r.get('site') or 'listing'}", state=r.get("state"),
                  price_usd_per_mt=price, moq=_safe_float(r.get("moq")), moq_unit=r.get("moqUnit"),
+                 moq_mt=_safe_float(r.get("moqTonnes")), listing_title=r.get("productTitle"),
+                 product_query=r.get("productQuery"), seller_url=r.get("sellerUrl"),
                  gstin=r.get("gstin"), gst_verified=bool(r.get("gstVerified")),
                  years_in_business=_safe_int(r.get("yearsInBusiness")),
-                 flags=["masked_phone"] if r.get("maskedPhone") else [])
+                 flags=["masked_phone"] if r.get("maskedPhone") or "masked_phone" in flags else [])
         return c
 
 
@@ -367,6 +477,11 @@ class ApifyAssociationMembersConnector(_CompanyListActor):
     name = "apify_association_members"
     actor_key = "TRADE_ASSOCIATION_MEMBERS"
     default_slug = "trade-association-members-ai"
+
+    def actor_input(self, request: dict[str, Any]) -> dict[str, Any]:
+        # The associations it reads are the spice trade's: nothing to ask for another product.
+        spices = any(_hs(h).startswith("09") for h in request.get("hs_codes") or [])
+        return {"sourceMode": "live", "countries": (request.get("countries") or []) if spices else []}
 
     def company(self, r: dict[str, Any]) -> dict[str, Any]:
         c = super().company(r)
@@ -450,11 +565,15 @@ class ApifyIndiaExportStatsConnector(_PendingActor):
     actor_key = "INDIA_EXPORT_STATS"
     default_slug = "india-export-stats-ai"
     empty_key = "rows"
+    row_cap = 1000
+    run_timeout = 600.0
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        if self.configured and not (request.get("hs_codes") and request.get("countries")):
+            return self._nothing_asked()
         rows = await self._rows({"sourceMode": "live", "hsCodes": request.get("hs_codes") or [],
                                  "countries": request.get("countries") or [], "frequency": "monthly"},
-                                max_items=int(request.get("max_items") or 500))
+                                max_items=int(request.get("max_items") or 1000))
         if rows is None:
             return self._empty()
         out = [self.row(r) for r in rows]
@@ -485,9 +604,10 @@ class ApifyCountryRiskConnector(_PendingActor):
     actor_key = "COUNTRY_RISK_FEED"
     default_slug = "country-risk-feed-ai"
     empty_key = "countries"
+    row_cap = 300
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        rows = await self._rows({"sourceMode": "live", "countries": request.get("countries") or []}, max_items=300)
+        rows = await self._rows({"sourceMode": "live", "countries": request.get("countries") or ["ALL"]}, max_items=300)
         if rows is None:
             return self._empty()
         out = [self.country(r) for r in rows]
@@ -496,14 +616,113 @@ class ApifyCountryRiskConnector(_PendingActor):
     @staticmethod
     def country(r: dict[str, Any]) -> dict[str, Any]:
         att = r.get("attestation") if isinstance(r.get("attestation"), dict) else {}
-        rating = str(r.get("ecgcRating") or "").strip().upper() or None
+        rating = str(_first(r.get("stRating"), r.get("ecgcRating")) or "").strip().upper() or None
         return {"country": iso2(r.get("country") or r.get("iso2")), "ecgc_rating": rating,
                 "ecgc_rating_date": r.get("ecgcRatingDate"), "escrow_providers": [str(x) for x in r.get("escrowProviders") or []],
                 "attestation_documents": [str(x) for x in att.get("documents") or []] if att.get("required") else [],
                 "fetched_at": r.get("fetchedAt")}
 
 
-PENDING_CONNECTORS = PENDING_CONNECTORS + (ApifyCountryRiskConnector,)
+# ── Radar profit inputs: incentives, US import duty, freight index ──────────
+
+class ApifyExportIncentivesConnector(_PendingActor):
+    """``export-incentives-ai``: RoDTEP (DGFT Appendix 4R) and duty drawback (CBIC) per ITC-HS code."""
+
+    name = "apify_export_incentives"
+    actor_key = "EXPORT_INCENTIVES"
+    default_slug = "export-incentives-ai"
+    empty_key = "incentives"
+    row_cap = 200
+
+    async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        codes = _hs_list(request.get("hs_codes"))
+        if not codes:
+            return self._nothing_asked() if self.configured else self._empty()
+        rows = await self._rows({"sourceMode": "live", "hsCodes": codes}, max_items=200)
+        if rows is None:
+            return self._empty()
+        out = [self.incentive(r) for r in rows]
+        return {"incentives": out, "total": len(out), "actor": self.actor_ref}
+
+    @staticmethod
+    def incentive(r: dict[str, Any]) -> dict[str, Any]:
+        rate = _safe_float(r.get("ratePct"))
+        low = _safe_float(r.get("ratePctMin"))
+        return {"hs_code": _hs(r.get("hsCode")), "scheme": str(r.get("scheme") or "").lower(),
+                # Several 8-digit lines with different rates: the lowest is the one that is safe to count.
+                "rate_pct": rate if rate is not None else low, "rate_max_pct": _first(rate, _safe_float(r.get("ratePctMax"))),
+                "cap_inr_per_unit": _safe_float(r.get("capPerUnit")), "unit": str(r.get("unit") or "").lower() or None,
+                "effective_to": r.get("effectiveTo"), "notification": r.get("notification"),
+                "url": _first(r.get("notificationUrl"), r.get("url")), "flags": list(r.get("flags") or [])}
+
+
+class ApifyUsTariffConnector(_PendingActor):
+    """``import-tariff-lookup-ai``: the US duty on goods of Indian origin, MFN plus the additional duties."""
+
+    name = "apify_us_tariff"
+    actor_key = "IMPORT_TARIFF_LOOKUP"
+    default_slug = "import-tariff-lookup-ai"
+    empty_key = "tariffs"
+    row_cap = 200
+
+    async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        codes = _hs_list(request.get("hs_codes"))
+        if not codes:
+            return self._nothing_asked() if self.configured else self._empty()
+        rows = await self._rows({"sourceMode": "live", "hsCodes": codes, "origins": ["IN"]}, max_items=200)
+        if rows is None:
+            return self._empty()
+        out = [self.tariff(r) for r in rows]
+        return {"tariffs": out, "total": len(out), "actor": self.actor_ref}
+
+    @staticmethod
+    def tariff(r: dict[str, Any]) -> dict[str, Any]:
+        text = str(r.get("mfnRate") or "")
+        specific = re.fullmatch(r"\s*([\d.]+)\s*¢\s*/\s*kg\s*", text)
+        extra = [{"programme": d.get("programme"), "heading": d.get("heading"), "rate_pct": _safe_float(d.get("ratePct")),
+                  "effective_from": d.get("effectiveFrom")}
+                 for d in r.get("additionalDuties") or [] if isinstance(d, dict)]
+        return {"hs_code": _hs(r.get("hsCode")), "description": str(r.get("description") or "").split(" › ")[-1],
+                "mfn_pct": _safe_float(r.get("mfnRatePct")), "mfn_text": text or None,
+                # A specific rate ("5¢/kg") in USD per MT: 1 ¢/kg = 10 USD/MT.
+                "mfn_usd_per_mt": round(float(specific.group(1)) * 10.0, 2) if specific else None,
+                "additional": extra, "total_pct": _first(_safe_float(r.get("totalAdValoremMax")),
+                                                         _safe_float(r.get("totalAdValoremEstimate"))),
+                "url": _first(r.get("url"), r.get("sourceUrl")), "flags": list(r.get("flags") or [])}
+
+
+class ApifyFreightIndexConnector(_PendingActor):
+    """``freight-rate-index-ai``: the KCCI weekly container index per region (USD per 40' box out of Busan).
+
+    No public index covers the lanes out of India, so PortLess uses it as a benchmark for how high the
+    market is, never as the freight of a deal."""
+
+    name = "apify_freight_index"
+    actor_key = "FREIGHT_RATE_INDEX"
+    default_slug = "freight-rate-index-ai"
+    empty_key = "lanes"
+    row_cap = 200
+
+    async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        rows = await self._rows({"sourceMode": "live", "indices": ["kcci"], "weeks": 2, "onlyNewWeeks": False}, max_items=200)
+        if rows is None:
+            return self._empty()
+        latest: dict[str, dict[str, Any]] = {}
+        for lane in (self.lane(r) for r in rows):
+            if lane["usd_per_feu"] and (lane["lane"] not in latest or (lane["week"] or "") > (latest[lane["lane"]]["week"] or "")):
+                latest[lane["lane"]] = lane
+        return {"lanes": list(latest.values()), "total": len(latest), "actor": self.actor_ref}
+
+    @staticmethod
+    def lane(r: dict[str, Any]) -> dict[str, Any]:
+        return {"lane": str(r.get("lane") or ""), "origin": r.get("origin"), "usd_per_feu": _safe_float(r.get("usdPerFeu")),
+                "change_4w_pct": _safe_float(r.get("change4wPct")), "week": _first(r.get("weekOf"), r.get("publishedDate")),
+                "url": _first(r.get("url"), r.get("sourceUrl"))}
+
+
+PENDING_CONNECTORS = PENDING_CONNECTORS + (
+    ApifyCountryRiskConnector, ApifyExportIncentivesConnector, ApifyUsTariffConnector, ApifyFreightIndexConnector,
+)
 
 
 __all__ = [c.__name__ for c in PENDING_CONNECTORS] + ["PENDING_CONNECTORS", "_safe_int"]

@@ -277,9 +277,12 @@ async def _mandi_prior(hs_code: str, out: dict[str, Any]) -> None:
 
 
 async def estimate(hs_code: str, side: Side, *, market: str | None = None, grade: str | None = None,
-                   priors: dict[str, Any] | None = None) -> PriceEstimate:
+                   priors: dict[str, Any] | None = None, include_listed: bool = True) -> PriceEstimate:
+    """``include_listed=False`` leaves marketplace asking prices out: only prices a company gave PortLess."""
     priors = priors if priors is not None else await public_priors(hs_code, market)
     obs = await observations(hs_code, side)
+    if not include_listed:
+        obs = [o for o in obs if o.kind != "supplier_listed"]
     source = priors.get("supplier_source") if side == "supplier" and priors.get("supplier_source") else priors.get("source")
     return estimate_from(obs, hs_code=hs_code, side=side, market=market, grade=grade,
                          prior=priors.get(side), prior_source=source)

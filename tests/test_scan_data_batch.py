@@ -263,7 +263,7 @@ async def test_source_yield_report_splits_actor_spend(monkeypatch):
     async def spend(days, now):
         return {"COMPANY_CONTACT_FINDER": 4.0}
     monkeypatch.setattr(source_yield, "_actor_spend", spend)
-    r = await source_yield.report("buyer", 30)
+    r = await source_yield.report("buyer", 30, now=NOW)
     row = next(s for s in r["sources"] if s["source"] == "apify_company_search")
     assert row["found"] == 2 and row["apify_usd"] == 4.0
 

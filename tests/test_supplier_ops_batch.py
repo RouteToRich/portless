@@ -400,7 +400,8 @@ async def test_retention_sweep_only_untouched_old_contacts(monkeypatch):
     old = datetime.now(timezone.utc) - timedelta(days=400)
     await store.upsert(_rec(id="buyer:old.ae", role="buyer", name="Old", email="x@old.ae", website="https://old.ae",
                             first_seen_at=old, last_seen_at=old))
-    await store.upsert(_rec(id="buyer:new.ae", role="buyer", name="New", email="y@new.ae", website="https://new.ae"))
+    await store.upsert(_rec(id="buyer:new.ae", role="buyer", name="New", email="y@new.ae", website="https://new.ae",
+                            last_seen_at=datetime.now(timezone.utc)))
     with patch("services.trade_min.relationships._deals", new=AsyncMock(return_value=[])), \
             patch("shared.audit_log.record", new=AsyncMock()):
         out = await personal_data.run_retention(by="ops@x")

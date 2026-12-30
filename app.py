@@ -188,6 +188,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _refusals.load()
         from services.trade_min import india_exports as _india_exports
         await _india_exports.load()
+        from services.trade_min import profit_inputs as _profit_inputs
+        await _profit_inputs.load()
     except Exception as exc:
         logger.error("Destination requirements / refusals not loaded: %s", exc)
 

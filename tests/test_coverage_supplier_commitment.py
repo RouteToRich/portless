@@ -186,7 +186,7 @@ async def test_handle_reply_after_the_po():
     sc._memory["D"] = _rec(po_ack="acknowledged", qc_ready_status="awaiting")
     with patch.object(sc, "record_qc_readiness", new=AsyncMock(return_value={"status": "recorded"})):
         assert "waits for its facility address" in await sc.handle_supplier_reply(
-            "D", "PO_ISSUED", "Goods ready on 2026-12-20", "E2")
+            "D", "PO_ISSUED", f"Goods ready on {(datetime.now(timezone.utc) + timedelta(days=20)).date()}", "E2")
     sc._memory["D"] = _rec(po_ack="acknowledged", facility_address_status="awaiting")
     with patch.object(sc, "_address_now_known", new=AsyncMock(return_value=True)), \
             patch.object(sc, "address_known", new=AsyncMock(return_value=SimpleNamespace(inspection_date="2026-12-22"))):

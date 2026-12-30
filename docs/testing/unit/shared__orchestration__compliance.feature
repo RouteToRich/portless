@@ -1421,7 +1421,8 @@ Feature: shared/orchestration/compliance — unit tests
     Scenario: Registration findings block the pi
       # tests/test_country_markets.py::test_registration_findings_block_the_pi
       Given monkeypatch.setenv('REGISTRATIONS_REQUIRED', 'true')
-      And monkeypatch.setenv('PORTLESS_REGISTRATIONS', 'iec:AAACP1234X:2026-11-25,lut:AD33:2026-01-01')
+      And soon = (datetime.now(timezone.utc) + timedelta(days=6)).date()
+      And monkeypatch.setenv('PORTLESS_REGISTRATIONS', f'iec:AAACP1234X:{soon},lut:AD33:2026-01-01')
       When found = {f.code: f.severity for f in await compliance.check_registrations(_deal())}
       And monkeypatch.setenv('REGISTRATIONS_REQUIRED', 'false')
       Then found['registration_expiring_iec'] == 'info'

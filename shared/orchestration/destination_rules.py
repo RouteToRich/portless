@@ -15,7 +15,7 @@ regulators) → each new measure kept with ``source=eping`` / the regulator, and
 then these rows, each with its source and date; ``preferential(hs, market)`` — the lowest
 preferential duty and its agreement: the radar's net gap uses it (``trade_min`` phase 3) and the
 shipment then needs the preferential certificate of origin (``export_certs.country_kinds``).
-Both jobs are off while their actor is not built (``APIFY_ACTOR_<KEY>_BUILT``) and while
+Both jobs are off while their actor is switched off (``apify_more.VERIFIED``) and while
 ``DESTINATION_RULES_ENABLED`` is off (pinned off in tests).
 """
 from __future__ import annotations
@@ -150,10 +150,26 @@ def requirements(hs: str, market: str) -> list[dict[str, Any]]:
     return out
 
 
+def _is_gsp(agreement: str | None) -> bool:
+    """A one-sided scheme for developing countries, not an agreement with India. The UK's (DCTS) ended for
+    India when CETA came into force on 15 July 2026."""
+    text = (agreement or "").lower()
+    return ("gsp" in text.split() or "dcts" in text or "developing countries trading scheme" in text
+            or "generalized system" in text or "generalised s" in text)
+
+
+def mfn(hs: str, market: str) -> float | None:
+    """The normal (MFN) duty the India Trade Portal gives there, when it is a percentage."""
+    return (_rows.get(_key(hs, market)) or {}).get("mfn_pct")
+
+
 def preferential(hs: str, market: str) -> dict[str, Any] | None:
     """The lowest preferential duty India pays there, with its agreement (None when unknown)."""
     row = _rows.get(_key(hs, market))
-    prefs = [p for p in (row or {}).get("preferential") or [] if p.get("rate_pct") is not None]
+    # A trade agreement only: GSP was withdrawn (US 2019) or graduated per product (EU), and the portal
+    # still lists it, so a GSP rate is never taken as the duty India pays.
+    prefs = [p for p in (row or {}).get("preferential") or [] if p.get("rate_pct") is not None
+             and not _is_gsp(p.get("agreement"))]
     if not prefs:
         return None
     best = min(prefs, key=lambda p: p["rate_pct"])

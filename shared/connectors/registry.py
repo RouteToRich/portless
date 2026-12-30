@@ -274,8 +274,8 @@ CONNECTOR_REGISTRY: dict[str, type[Connector]] = {
 }
 
 
-# Actors specified but not built yet (todo "Apify actors"): each runs only once its
-# APIFY_ACTOR_<KEY>_BUILT flag is set; until then quote() is the empty stub result.
+# The other PortLess actors (todo "Apify actors"): the verified ones run whenever there is a token, the
+# rest only with APIFY_ACTOR_<KEY>_BUILT=true; a slot that is off returns the empty stub result.
 from .apify_more import PENDING_CONNECTORS as _PENDING  # noqa: E402
 
 CONNECTOR_REGISTRY.update({cls.name: cls for cls in _PENDING})

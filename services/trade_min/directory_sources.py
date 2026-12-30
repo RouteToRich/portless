@@ -1,8 +1,8 @@
 """More buyers and suppliers from list actors — the PortLess side of A.2, A.5, A.9, A.10, A.11, A.12, A.13,
 A.14, A.15 and A.18 (todo 21.3 / 15.4).
 
-``run(connector, hs_code, market)`` calls one list actor (each runs only once it is built —
-``APIFY_ACTOR_<KEY>_BUILT``) and ``ingest`` puts its companies into the directory with the source as the
+``run(connector, hs_code, market)`` calls one list actor (those switched on in
+``apify_more.VERIFIED``) and ``ingest`` puts its companies into the directory with the source as the
 actor names it (``trade_fair:<fair>``, ``registry:<board>``, ``b2b:<site>``, ``apmc``,
 ``association:<name>``, ``article``, ``directory:<name>``, ``places``, ``competitor_client``,
 ``us_customs``), unverified until the normal check runs:
@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 LIST_CONNECTORS = ("apify_trade_fairs", "apify_exporter_registries", "apify_india_b2b", "apify_apmc_traders",
                    "apify_association_members", "apify_importer_lists", "apify_business_directories",
                    "apify_local_business", "apify_competitor_clients", "apify_us_import_records")
+SUPPLIER_CONNECTORS = ("apify_exporter_registries", "apify_india_b2b", "apify_apmc_traders")
 _last: dict[str, datetime] = {}
 
 
@@ -86,11 +87,15 @@ async def _lookup_contacts(companies: list[dict[str, Any]], market: str | None) 
 async def ingest(companies: list[dict[str, Any]], hs_code: str, market: str | None) -> dict[str, Any]:
     """Companies → directory records; listed supplier prices → the price book. Never raises."""
     from shared import pricebook
+    from shared.orchestration.trade_costs import exw_to_fob
     from .directory import get_directory
     await _lookup_contacts(companies, market)
     store = await get_directory()
     now = datetime.now(timezone.utc)
     out = {"stored": 0, "skipped": 0, "prices": 0}
+    month_ago = now - timedelta(days=30)
+    listed = {(o.counterparty_id, o.price_usd_per_mt) for o in await pricebook.observations(hs_code, "supplier")
+              if o.kind == "supplier_listed" and pricebook._aware(o.observed_at) > month_ago}  # noqa: SLF001
     for c in companies:
         try:
             rec = record_for(c, hs_code, market, now)
@@ -100,8 +105,14 @@ async def ingest(companies: list[dict[str, Any]], hs_code: str, market: str | No
             await store.upsert(rec)
             out["stored"] += 1
             if rec.role == "supplier" and c.get("price_usd_per_mt"):
+                # A listing is the price at the seller's door; the book keeps FOB. Read again unchanged, it is
+                # the same observation, not a second one.
+                fob = exw_to_fob(float(c["price_usd_per_mt"]), "EXW")
+                if (rec.id, fob) in listed:
+                    continue
+                listed.add((rec.id, fob))
                 if await pricebook.record(pricebook.PriceObservation(
-                        hs_code=hs_code, side="supplier", kind="supplier_listed", price_usd_per_mt=float(c["price_usd_per_mt"]),
+                        hs_code=hs_code, side="supplier", kind="supplier_listed", price_usd_per_mt=fob,
                         counterparty_id=rec.id, note=f"listed on {c.get('source')}")):
                     out["prices"] += 1
         except Exception as exc:  # noqa: BLE001
@@ -131,9 +142,10 @@ async def weekly(now: datetime | None = None) -> dict[str, Any] | None:
     out: list[dict[str, Any]] = []
     for line in catalogue.active_lines():
         name = getattr(line, "name", "") or ""
-        for market in (getattr(line, "markets", None) or [None]):
+        for i, market in enumerate(getattr(line, "markets", None) or [None]):
             queries = [f"top {name} importers in {market}"] if market and name else []
-            for conn in LIST_CONNECTORS:
+            # Indian suppliers do not depend on the market: one run per product, not one per market.
+            for conn in (LIST_CONNECTORS if i == 0 else [c for c in LIST_CONNECTORS if c not in SUPPLIER_CONNECTORS]):
                 try:
                     out.append(await run(conn, str(line.hs_code), market, products=[name] if name else [], queries=queries))
                 except Exception as exc:  # noqa: BLE001

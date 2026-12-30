@@ -191,8 +191,8 @@ async def apply_a32(*, by: str = "country_risk_feed_ai") -> dict[str, Any]:
     changed = []
     for r in res.get("countries", []):
         cc = r.get("country")
-        if not cc:
-            continue
+        if not cc or country_profiles.get(cc) is None:
+            continue  # a rating never creates a profile: a country without one stays held for review
         fields: dict[str, Any] = {}
         if r.get("ecgc_rating"):
             fields["ecgc_rating"] = r["ecgc_rating"]

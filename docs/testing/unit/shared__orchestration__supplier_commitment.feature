@@ -131,7 +131,7 @@ Feature: shared/orchestration/supplier_commitment — unit tests
       Then 'facility' in await sc.handle_supplier_reply('D', 'PO_ISSUED', 'We acknowledge the PO', 'E1')
       And 'goods are ready' in await sc.handle_supplier_reply('D', 'PO_ISSUED', 'We acknowledge the PO', 'E1')
       And await sc.handle_supplier_reply('D', 'PO_ISSUED', 'who are you?', 'E1') is None
-      And 'waits for its facility address' in await sc.handle_supplier_reply('D', 'PO_ISSUED', 'Goods ready on 2026-12-20', 'E2')
+      And 'waits for its facility address' in await sc.handle_supplier_reply('D', 'PO_ISSUED', f'Goods ready on {(datetime.now(timezone.utc) + timedelta(days=20)).date()…
       And '2026-12-22' in await sc.handle_supplier_reply('D', 'PO_ISSUED', 'Plot 4, Nashik 422001', 'E3')
       And await sc.handle_supplier_reply('D', 'PO_ISSUED', 'Plot 4, Nashik 422001', 'E3') is None
 

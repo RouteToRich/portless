@@ -233,7 +233,8 @@ async def test_record_assess_and_expiry(monkeypatch):
 
 async def test_registration_findings_block_the_pi(monkeypatch):
     monkeypatch.setenv("REGISTRATIONS_REQUIRED", "true")
-    monkeypatch.setenv("PORTLESS_REGISTRATIONS", "iec:AAACP1234X:2026-11-25,lut:AD33:2026-01-01")
+    soon = (datetime.now(timezone.utc) + timedelta(days=6)).date()
+    monkeypatch.setenv("PORTLESS_REGISTRATIONS", f"iec:AAACP1234X:{soon},lut:AD33:2026-01-01")
     found = {f.code: f.severity for f in await compliance.check_registrations(_deal())}
     assert found["registration_expiring_iec"] == "info"
     assert found["registration_expired_lut"] == "block"

@@ -260,6 +260,7 @@ def main() -> int:
     # guard refuses them, so a run would only log blocked connections. Their own scenarios turn them on.
     for name in ("COUNTRY_FEEDS_ENABLED", "REGULATORY_WATCH_ENABLED", "DESTINATION_RULES_ENABLED", "REFUSALS_ENABLED",
                  "REGISTRATION_CHECKS_ENABLED", "DEMAND_LEADS_ENABLED", "INDIA_EXPORTS_ENABLED", "DIRECTORY_SOURCES_ENABLED",
+                 "PROFIT_INPUTS_ENABLED",
                  "FREIGHT_PROCUREMENT_ENABLED", "DATA_JOBS_ENABLED", "MARKET_CHECK_ENABLED"):
         os.environ.setdefault(name, "false")
     os.environ.setdefault("DEALMAKER_STORAGE_DIR", str(work / "dealmaker"))

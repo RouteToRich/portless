@@ -210,3 +210,23 @@ Seller-side twin of the buyer actors. Brief for `/actor-researcher` →
 
 Until it exists Phase 4 keeps the IndiaMART / TradeIndia API connectors (stub
 without keys) and `TRADE_MIN_MOCK_MODE` serves canned actor rows.
+
+### 8.4 The second wave (2026-12-30) — contracts read from live runs
+
+`shared/connectors/apify_more.py` maps what each actor really returns. `VERIFIED` lists the slots that are on by
+default; `APIFY_ACTOR_<KEY>_BUILT=true|false` overrides one. An actor started without a filter answers with demo
+rows, so no connector starts a run without one.
+
+| On | Actor | What PortLess does with it |
+|---|---|---|
+| yes | `india-export-stats-ai` | radar buyer price: what the market paid for Indian goods in the last 12 months. One product per run: together the reader loses units |
+| yes | `india-b2b-suppliers-ai` | radar supplier price (median asking price) and new suppliers in the directory |
+| yes | `export-incentives-ai` | RoDTEP / drawback proposed, income once staff confirm |
+| yes | `import-tariff-lookup-ai` | US duty on Indian goods, additional duties included |
+| yes | `india-trade-portal-ai` | normal and trade-agreement duty, import requirements |
+| yes | `freight-rate-index-ai` | freight stress test (index out of Busan; none covers India) |
+| yes | `trade-regulation-watch-ai`, `destination-rule-watch-ai`, `import-refusals-ai`, `country-risk-feed-ai` | rule, refusal and country watches |
+| yes | `india-exporter-registries-ai` | MPEDA by number, APEDA by name. FSSAI and the Spices Board sit behind a captcha |
+| yes | `buy-leads-ai`, `trade-fair-exhibitors-ai`, `trade-association-members-ai` | demand leads, directory |
+| no | importer lists, local business, B2B directories, food tenders | rows were not usable for trade when tried |
+| no | APMC traders, competitor clients, US import records, courier tracking | needs a file, or not built |

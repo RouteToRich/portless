@@ -14,7 +14,8 @@ Stored in Mongo ``export_incentives`` next to the opportunities, else in memory.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -35,6 +36,8 @@ class ExportIncentive(BaseModel):
     rosctl_pct: float = Field(default=0.0, ge=0.0, le=20.0)
     """RoSCTL — apparel / made-ups (HS 61, 62, 63) instead of RoDTEP."""
     rosctl_cap_usd_per_mt: float | None = Field(default=None, ge=0.0)
+    rodtep_valid_until: date | None = None
+    """Last day the notified RoDTEP rate applies. After it the rate is not income until the DGFT extends it."""
     eligible_confirmed: bool = False
     """Only a confirmed entry is counted as income in the profit."""
     confirmed_by: str | None = None
@@ -114,14 +117,73 @@ async def list_entries() -> list[ExportIncentive]:
     return sorted(_memory.values(), key=lambda e: e.hs_code)
 
 
-async def entry_for(hs_code: str) -> ExportIncentive | None:
-    """The most specific entry covering the code (8 → 6 → 4 digits)."""
+def lapsed(entry: ExportIncentive, on: date | None = None) -> bool:
+    return entry.rodtep_valid_until is not None and (on or datetime.now(timezone.utc).date()) > entry.rodtep_valid_until
+
+
+async def entry_for(hs_code: str, *, as_stored: bool = False) -> ExportIncentive | None:
+    """The most specific entry covering the code (8 → 6 → 4 digits), with a lapsed RoDTEP rate at 0 so no
+    price or declaration counts on it. ``as_stored`` keeps the rate, for goods that shipped before it lapsed."""
     hs = _digits(hs_code)
     entries = {e.hs_code: e for e in await list_entries()}
     for n in (8, 6, 4):
         if len(hs) >= n and hs[:n] in entries:
-            return entries[hs[:n]]
+            entry = entries[hs[:n]]
+            return entry if as_stored or not lapsed(entry) else entry.model_copy(update={"rodtep_pct": 0.0})
     return None
+
+
+def _inr_cap_usd_per_mt(cap: float | None, unit: str | None) -> float | None:
+    """A cap in INR per kg / tonne as USD per MT (None for another unit)."""
+    if not cap:
+        return None
+    from shared.connectors import mandi
+    per_mt = {"kg": 1000.0, "kgs": 1000.0, "mt": 1.0, "tonne": 1.0, "ton": 1.0}.get((unit or "").lower())
+    rate = mandi._usd_inr()  # noqa: SLF001 - the shared USD/INR reference
+    return round(cap * per_mt / rate, 2) if per_mt and rate else None
+
+
+async def propose(hs_code: str, rows: list[dict[str, Any]]) -> ExportIncentive | None:
+    """The rates the ``export-incentives-ai`` actor read from the DGFT / CBIC schedules → an entry waiting
+    for confirmation. A confirmed entry whose rates still match keeps its confirmation (its end date moves
+    with the schedule); one whose rate changed has to be confirmed again. Nothing usable → None."""
+    by = {r["scheme"]: r for r in rows if r.get("rate_pct") is not None}
+    if not by:
+        return None
+    rod, dbk, ros = by.get("rodtep"), by.get("drawback"), by.get("rosctl")
+    if ros and _digits(hs_code)[:2] in ROSCTL_CHAPTERS:
+        rod = None  # never both on one item
+    else:
+        ros = None
+
+    def rate(r: dict[str, Any] | None) -> float:
+        return float(r["rate_pct"]) if r else 0.0
+
+    def cap(r: dict[str, Any] | None) -> float | None:
+        return _inr_cap_usd_per_mt(r.get("cap_inr_per_unit"), r.get("unit")) if r else None
+
+    until = date.fromisoformat(str(rod["effective_to"])[:10]) if rod and rod.get("effective_to") else None
+    old = await entry_for(hs_code, as_stored=True)
+    if old is not None and old.eligible_confirmed:
+        def same(have: float, r: dict[str, Any] | None) -> bool:
+            top = float((r or {}).get("rate_max_pct") or rate(r))
+            return rate(r) - 1e-9 <= have <= top + 1e-9
+        if same(old.rodtep_pct, rod) and same(old.drawback_pct, dbk) and same(old.rosctl_pct, ros):
+            return await set_entry(old.model_copy(update={"rodtep_valid_until": until}))
+    varies = [s for s, r in by.items() if r.get("rate_max_pct") and r["rate_max_pct"] > r["rate_pct"]]
+    return await set_entry(ExportIncentive(
+        hs_code=_digits(hs_code), rodtep_pct=rate(rod), rodtep_cap_usd_per_mt=cap(rod), rodtep_valid_until=until,
+        drawback_pct=rate(dbk), drawback_cap_usd_per_mt=cap(dbk), rosctl_pct=rate(ros), rosctl_cap_usd_per_mt=cap(ros),
+        eligible_confirmed=False,
+        source="; ".join(f"{s} {r.get('notification') or 'schedule'}" for s, r in sorted(by.items())),
+        note=(f"{', '.join(varies)}: the rate differs between 8-digit codes, the lowest is used" if varies else None)))
+
+
+def potential_per_mt(entry: ExportIncentive | None, fob_usd_per_mt: float | None) -> tuple[float | None, str | None]:
+    """What an unconfirmed entry would add per MT once staff confirm it (None when confirmed or empty)."""
+    if entry is None or entry.eligible_confirmed:
+        return None, None
+    return income_per_mt(entry.model_copy(update={"eligible_confirmed": True}), fob_usd_per_mt)
 
 
 def income_per_mt(entry: ExportIncentive | None, fob_usd_per_mt: float | None) -> tuple[float | None, str | None]:
@@ -144,7 +206,8 @@ def income_per_mt(entry: ExportIncentive | None, fob_usd_per_mt: float | None) -
         return None, None
     parts = []
     if rodtep:
-        parts.append(f"RoDTEP {entry.rodtep_pct:g}%")
+        parts.append(f"RoDTEP {entry.rodtep_pct:g}%"
+                     + (f" (until {entry.rodtep_valid_until.isoformat()})" if entry.rodtep_valid_until else ""))
     if rosctl:
         parts.append(f"RoSCTL {entry.rosctl_pct:g}%")
     if drawback:

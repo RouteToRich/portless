@@ -572,8 +572,9 @@ async def test_pending_connectors_stub_until_built(monkeypatch):
     from shared.connectors import apify_more as am
     for cls in am.PENDING_CONNECTORS:
         c = cls()
-        assert not c.configured and c.describe()["built"] is False
-        out = await c.quote({"lookups": [{"kind": "fssai", "number": "1"}], "parcels": [{"awb": "1"}]})
+        # No token in the suite: nothing runs, whether the actor is verified or not.
+        assert not c.configured and c.describe()["built"] is (cls.actor_key in am.VERIFIED)
+        out = await c.quote({"lookups": [{"kind": "mpeda", "number": "1"}], "parcels": [{"awb": "1"}]})
         assert out["stub"] is True
     assert (await am.ApifyRegistryLookupConnector().quote({}))["stub"]
     assert (await am.ApifyCourierTrackingConnector().quote({}))["stub"]
@@ -584,7 +585,7 @@ async def test_pending_connectors_run_once_built(monkeypatch):
     monkeypatch.setenv("APIFY_TOKEN", "t")
     rows = {"apify_regulation_watch": [{"title": "t"}], "apify_india_trade_portal": [{"hsCode": "0904"}],
             "apify_destination_rules": [{"country": "DE"}], "apify_import_refusals": [{"country": "DE"}],
-            "apify_registry_lookup": [{"kind": "fssai", "number": "1", "status": "active"}],
+            "apify_registry_lookup": [{"lookupKind": "mpeda", "lookupQuery": "1", "status": "active"}],
             "apify_courier_tracking": [{"trackingNumber": "1"}], "apify_buy_leads": [{"board": "b"}],
             "apify_food_tenders": [{"buyer": "WFP"}]}
     for cls in am.PENDING_CONNECTORS:
@@ -593,7 +594,8 @@ async def test_pending_connectors_run_once_built(monkeypatch):
         monkeypatch.setenv(f"APIFY_ACTOR_{cls.actor_key}_BUILT", "true")
         c = cls()
         monkeypatch.setattr(c, "run", AsyncMock(return_value=rows[cls.name]))
-        out = await c.quote({"lookups": [{"kind": "fssai", "number": "1"}], "parcels": [{"awb": "1", "courier": "dhl"}]})
+        out = await c.quote({"lookups": [{"kind": "mpeda", "number": "1"}], "parcels": [{"awb": "1", "courier": "dhl"}],
+                             "hs_codes": ["0904"], "countries": ["DE"], "products": ["pepper"]})
         assert out["total"] == 1 and not out.get("stub")
 
 

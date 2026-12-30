@@ -229,6 +229,10 @@ class TariffData(BaseModel):
     reclaims it, so it is not a cost of the trade."""
     verified: bool = True
     """False when no tariff source answered and the duty is an unconfirmed 0 %."""
+    extra_duty_pct: float | None = None
+    """The part of the duty that is an additional duty on Indian goods (US Section 301 …)."""
+    note: str | None = None
+    """Where the duty comes from, in one sentence."""
     source: DataSource = "macmap"
     fetched_at: datetime
 
@@ -549,10 +553,11 @@ class OpportunityProfit(BaseModel):
 
     buyer_price_usd_per_mt: float | None = None
     buyer_price_basis: str | None = None
-    """buyer_quote | price_book | india_to_market | market_average"""
+    """buyer_quote | price_book | india_exports | india_to_market | market_average"""
+    buyer_price_note: str | None = None
     supplier_price_usd_per_mt: float | None = None
     supplier_price_basis: str | None = None
-    """supplier_quote | price_book | mandi | india_export_average"""
+    """supplier_quote | price_book | supplier_listings | mandi | india_export_average"""
     supplier_price_note: str | None = None
     landed_cost_usd_per_mt: float | None = None
     freight_usd_per_mt: float | None = None
@@ -581,6 +586,13 @@ class OpportunityProfit(BaseModel):
     incentive_usd_per_mt: float | None = None
     """RoDTEP + duty drawback income per MT (export_incentives table), when confirmed."""
     incentive_basis: str | None = None
+    incentive_potential_usd_per_mt: float | None = None
+    """What the rates on file would add once staff confirm eligibility; never part of the margin."""
+    incentive_potential_basis: str | None = None
+    freight_benchmark_usd_per_mt: float | None = None
+    """Freight at the public container index of the region: a stress test, not this lane's price."""
+    freight_benchmark_note: str | None = None
+    margin_at_freight_benchmark_usd_per_mt: float | None = None
     freight_basis: str | None = None
     """``lane_quote`` (a forwarder quote for this lane, with its date) or ``region_estimate``."""
     container_type: str = "dry"

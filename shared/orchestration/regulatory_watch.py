@@ -14,7 +14,7 @@ name or a synonym) or one of its HS codes (4 / 6 / 8 digits) is a **hit**:
 The DGFT denied-entity list page (``REGULATORY_DENIED_LIST_URL``) is read too: a link dated after
 the loaded list (``denied_list.meta``) warns that a newer list is published.
 
-**With actor A.29** (``trade-regulation-watch-ai``, once ``APIFY_ACTOR_TRADE_REGULATION_WATCH_BUILT``)
+**With actor A.29** (``trade-regulation-watch-ai``)
 the daily run also takes its rows — number, date, type, PDF text and the HS codes / products found in
 the text, not only the title — with ``since`` = the last run; each is matched and acted on the same
 way. Until then staff record a notification by hand (``POST /deals/compliance/regulatory-items``) with
@@ -249,13 +249,14 @@ async def _ingest(item: dict[str, Any], lines: list[Any], now: datetime) -> dict
 
 
 async def run_actor(*, now: datetime | None = None) -> dict[str, Any]:
-    """A.29 rows since the last run (nothing while the actor is not built)."""
+    """A.29 rows since the last run (nothing while the actor is switched off)."""
     now = now or datetime.now(timezone.utc)
     from shared import catalogue
     from shared.connectors.registry import get_connector
     out: dict[str, Any] = {"new": 0, "hits": []}
+    codes = sorted({str(getattr(line, "hs_code", ""))[:4] for line in catalogue.active_lines() if getattr(line, "hs_code", "")})
     try:
-        res = await get_connector("apify_regulation_watch").quote({"since": _last_run.get("actor_since")})
+        res = await get_connector("apify_regulation_watch").quote({"since": _last_run.get("actor_since"), "hs_codes": codes})
     except Exception as exc:  # noqa: BLE001
         return {**out, "error": str(exc)[:200]}
     if res.get("stub"):

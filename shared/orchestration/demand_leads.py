@@ -11,7 +11,7 @@ Every lead is stored once (Mongo ``demand_leads``, key = source + buyer + produc
 - buy-request boards are full of brokers: those rows carry ``unverified_lead`` and never skip the check.
 
 ``daily`` (deal watcher, ``DEMAND_LEADS_ENABLED`` — pinned off in tests) runs the two actors for the
-catalogue's products once a day; each actor runs only once it is built (``APIFY_ACTOR_<KEY>_BUILT``).
+catalogue's products once a day; an actor that is switched off (``apify_more.VERIFIED``) gives nothing.
 """
 from __future__ import annotations
 

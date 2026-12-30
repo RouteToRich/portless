@@ -234,11 +234,12 @@ async def test_list_actor_quotes(monkeypatch):
     monkeypatch.setenv("APIFY_TOKEN", "t")
     for cls in (*am.DIRECTORY_CONNECTORS, am.ApifyIndiaExportStatsConnector, am.ApifyCountryRiskConnector):
         c = cls()
+        monkeypatch.setenv(f"APIFY_ACTOR_{cls.actor_key}_BUILT", "false")
         assert (await c.quote({}))["stub"]
         monkeypatch.setenv(f"APIFY_ACTOR_{cls.actor_key}_BUILT", "true")
         monkeypatch.setattr(c, "run", AsyncMock(return_value=[{"companyName": "X", "country": "DE", "period": "2026-01",
                                                                "hsCode": "0904"}]))
-        out = await c.quote({"products": ["pepper"]})
+        out = await c.quote({"products": ["pepper"], "queries": ["pepper"], "hs_codes": ["0904"], "countries": ["DE"]})
         assert out["total"] == 1
 
 
@@ -306,11 +307,12 @@ async def test_india_exports_latest_trend_mirror_and_supplier_check(monkeypatch)
     from services.trade_min.service import _Phase1Result
     p1 = _Phase1Result(data_period="2023", price_benchmark_usd_per_mt=3000)
     india_exports.apply_to_phase1(p1, "090411", "AE", NOW)
-    assert p1.price_benchmark_usd_per_mt == 5000.0 and p1.price_benchmark_source == "india_exports:mirror"
+    # India's figure is FOB; the buyer's price is CIF: + 45 freight to the Gulf, + 0.5 % insurance.
+    assert p1.price_benchmark_usd_per_mt == 5070.22 and p1.price_benchmark_source == "india_exports:mirror"
     assert "mirror_data" in p1.market_data_flags
     fresh = _Phase1Result(data_period="2026-09", price_benchmark_usd_per_mt=6000)
     india_exports.apply_to_phase1(fresh, "090411", "AE", NOW)
-    assert fresh.price_benchmark_usd_per_mt == 6000 and fresh.india_to_market_usd_per_mt == 5000.0
+    assert fresh.price_benchmark_usd_per_mt == 6000 and fresh.india_to_market_usd_per_mt == 5070.22
     chk = india_exports.supplier_check("090411", "AE", 3500)
     assert chk["flag"] == "supplier_far_below_india_average" and india_exports.supplier_check("090411", "AE", None) is None
     assert india_exports.supplier_check("090411", "AE", 8000)["flag"] == "supplier_far_above_india_average"

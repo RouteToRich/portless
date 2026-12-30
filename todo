@@ -17,9 +17,9 @@ accountant · (Biz) founder / business · (QA) quality.
 ---
 
 <!-- todo-metrics:start -->
-## To-do at a glance (2026-11-20)
+## To-do at a glance (2026-12-30)
 
-**335 open · 353 done** (51 % done).
+**328 open · 364 done** (53 % done).
 
 | Section | Open | Done |
 |---|---:|---:|
@@ -27,13 +27,13 @@ accountant · (Biz) founder / business · (QA) quality.
 | Go-live blockers | 11 | 0 |
 | Owner's track (accounts, keys) | 32 | 0 |
 | P0 — before the first real trade | 69 | 34 |
-| P1 — before more than a few deals a month | 138 | 296 |
+| P1 — before more than a few deals a month | 141 | 297 |
 | P2 — improvements | 21 | 23 |
-| Apify actors (outside this repo) | 40 | 0 |
+| Apify actors (outside this repo) | 30 | 10 |
 | Decisions needed | 23 | 0 |
-| **Total** | **335** | **353** |
+| **Total** | **328** | **364** |
 
-Open items by owner: Eng 41 · Apify 40 · Ops 26 · Legal 27 · Biz 43 · QA 32 (untagged items are not counted; an item can name more than one owner).
+Open items by owner: Eng 41 · Apify 30 · Ops 28 · Legal 27 · Biz 43 · QA 32 (untagged items are not counted; an item can name more than one owner).
 Recount: `python -X utf8 scripts/todo_metrics.py` (the test suite fails when this block is out of date).
 <!-- todo-metrics:end -->
 
@@ -763,6 +763,10 @@ Build each one with `/actor-pipeline` on the `rich_minds` account. That plan can
 - [ ] **(Ops/CA)** Enter the RoDTEP (DGFT Appendix 4R) and drawback (CBIC schedule) rates for each catalogue HS code and tick eligibility once the CA confirms it for PortLess as a merchant exporter (11.1) — until then incentives are "not counted".
 - [x] **(Eng)** **Freight per lane, not per region** — done 2026-11-17 (`services/trade_min/freight_lanes.py`, Mongo `freight_lane_rates`, `GET/PUT /trade-min/freight-lanes`): a forwarder quote per lane (asked at scan time only when `COGOPORT_API_KEY` / `FREIGHTOS_API_KEY` is real — never a placeholder, stub quotes ignored) or a quote staff entered, used for `LANE_QUOTE_MAX_AGE_DAYS` (14), else the regional estimate; basis shown on the freight line.
 - [x] **(Eng/Ops)** **Container fit per product** — done 2026-11-17 (engineering): catalogue `container_mt` and `container_type` (dry / reefer, reefer estimate × `REEFER_FREIGHT_FACTOR` 1.6) drive the margin per container, the default lot and the freight.
+- [x] **(Eng)** **Real prices behind the profit** — done 2026-12-30 (`services/trade_min/profit_inputs.py`, radar button "Refresh prices", after every scan and from the deal watcher): what the market paid for Indian goods in the last 12 months, what Indian sellers ask, RoDTEP / drawback proposed until confirmed, US duty with Section 301, trade-agreement duty, and the margin at the public container index.
+- [ ] **(Ops/CA) P1** Confirm the proposed RoDTEP / drawback rates on the radar ("Confirm we can claim it"). The notified RoDTEP rates run out on 2026-12-31: check that the DGFT extended them, then refresh prices.
+- [ ] **(Ops) P1** Ask a forwarder for the lanes the radar leads with (`PUT /trade-min/freight-lanes`): the regional sea-freight estimates are far below the public container index of 2026-12-28 (US East Coast 380 USD/MT on the index against 120 estimated).
+- [ ] **(Ops) P1** Keep the deployed backend awake: the scan schedule and the deal watcher last ran on 2026-11-18, so every opportunity on the radar expired.
 - [ ] **(Ops)** Fill `container_mt` / `container_type` per catalogue product and packing (fresh onion = reefer; ground spices 15–18 MT per 20') — part of area 10 "packing standards".
 - [x] **(Eng)** **A range, not one number** — done 2026-11-17: expected profit low / high from the supplier price spread (supplier prices min–max, price book p25–p75, mandi min / max, ±15 % on India's export average), shown under the expected profit and in the panel.
 - [x] **(Eng)** **Live USD/INR in the mandi price** — done 2026-11-17: the mandi connector converts at the live rate (`market_intel.fetch_usd_inr_rate`) and prints the rate and its source; fallback rate when the live one is unavailable.
@@ -1105,7 +1109,7 @@ PortLess's own actors live in the agent-pool repos on the `rich_minds` account. 
 
 ### Lists of buyers and suppliers (21.3, 18.1, 12)
 
-- [ ] **(Apify)** A.1 **`india-export-stats-ai` (new)** — India's own export statistics from DGCI&S TradeStat.
+- [x] **(Apify)** A.1 **`india-export-stats-ai` (new)** — India's own export statistics from DGCI&S TradeStat. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Why**: the freshest record of what India already sells to a market, at 8 digits and monthly. Comtrade is annual and often two years old. It feeds the merge rule (17.1) and the radar's demand and price prior.
   - **Source**: tradestat.commerce.gov.in → Export → Commodity-wise / Country-wise (web form, no API, no download link). Monthly and annual views; value in USD and INR, quantity with unit.
   - **Input**: `hsCodes[]` (ITC-HS 2–8 digit), `countries[]` (ISO-2, empty = all), `fromMonth` / `toMonth` (YYYY-MM, default the last 13 published months), `frequency` (`monthly` | `annual`).
@@ -1136,7 +1140,7 @@ PortLess's own actors live in the agent-pool repos on the `rich_minds` account. 
   - **Rules**: a decision comes only from words on the site, recorded in `matchedTerms` / `evidenceUrls`. A certification named on the site is a claim, not a check (it is labelled `claimed`).
   - **Done when**: 20 sampled supplier sites give no false `listsProduct=true` on a site that does not show the product.
   - **PortLess side**: 21.2 "product range" (directory fit score, `product_mismatch` replaced by the actor's evidence, certification claims shown next to the A.34 check).
-- [ ] **(Apify)** A.5 **`trade-fair-exhibitors-ai` (new)** — buyers and suppliers from trade-fair exhibitor lists.
+- [x] **(Apify)** A.5 **`trade-fair-exhibitors-ai` (new)** — buyers and suppliers from trade-fair exhibitor lists. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Why**: exhibitors at food fairs are real, active companies that already trade internationally, and their product categories are given.
   - **Source**: public exhibitor directories. Buyers: Gulfood (Dubai), Anuga (Cologne), SIAL (Paris), Biofach, Fruit Logistica, Seafood Expo Global, Sial Middle East. Suppliers: World Food India, AAHAR, India International Seafood Show, World Spice Congress, IIJS-type commodity fairs.
   - **Input**: `fairs[]` (ids from a fixed list in the README), `edition` (year, default latest), `categories[]` (fair category names or keywords), `countries[]` (exhibitor country filter), `role` (`buyer` | `supplier`, used only to label rows).
@@ -1171,7 +1175,7 @@ PortLess's own actors live in the agent-pool repos on the `rich_minds` account. 
   - **Rules**: when a registry publishes PDFs, parse them and record the PDF date in `publishedOn`. When a registry has no product filter, filter by keyword on the products field.
   - **Done when**: the Spices Board and APEDA lists both return ≥ 100 rows for pepper / basmati.
   - **PortLess side**: 21.3 "registered exporters" (directory suppliers, registration recorded as verified fact).
-- [ ] **(Apify) P1** A.10 **`india-b2b-suppliers-ai` (new; fills the never-built `india-supplier-finder-ai` slot)** — suppliers with a listed price from Indian B2B marketplaces.
+- [x] **(Apify) P1** A.10 **`india-b2b-suppliers-ai` (new; fills the never-built `india-supplier-finder-ai` slot)** — suppliers with a listed price from Indian B2B marketplaces. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Why**: gives the supplier-side price estimate before any RFQ (price book prior) and many small suppliers the search misses. No paid IndiaMART keys are needed.
   - **Source**: public seller and product pages on IndiaMART, TradeIndia and ExportersIndia (no sign-in, no buy-lead pages).
   - **Input**: `products[]`, `hsCodes[]`, `states[]`, `maxPerSite`, `sites[]` (default all three).
@@ -1209,7 +1213,7 @@ PortLess's own actors live in the agent-pool repos on the `rich_minds` account. 
   - **Row**: `name`, `address`, `country`, `phone` (E.164), `website`, `rating`, `reviewCount`, `placeId`, `types[]`, `businessStatus`.
   - **Rules**: keep Google's terms (no storing beyond what they allow; `placeId` may be kept).
   - **PortLess side**: 21.3 (source `places`).
-- [ ] **(Apify) P2** A.16 **`buy-leads-ai` (new; absorbs `alibaba-rfq-leads-ai`, see A.28)** — buyers who are asking right now.
+- [x] **(Apify) P2** A.16 **`buy-leads-ai` (new; absorbs `alibaba-rfq-leads-ai`, see A.28)** — buyers who are asking right now. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Source**: public buy-offer boards: go4WorldBusiness, TradeKey, ExportersIndia buy leads, Alibaba RFQ public pages.
   - **Input**: `products[]`, `countries[]`, `postedWithinDays` (default 14).
   - **Row**: `buyerName` (when shown), `country`, `product`, `quantity`, `unit`, `quantityMt`, `incoterm`, `destination`, `postedOn`, `deadline`, `leadUrl`, `board`, `contactShown` (bool).
@@ -1283,7 +1287,7 @@ PortLess's own actors live in the agent-pool repos on the `rich_minds` account. 
 
 Rule for actor or not: an actor only where the source is a web page with no API or download (DGFT, CBIC, India Trade Portal, ECGC, FoSCoS, the commodity boards, Ministry of Textiles). Where an official file or API exists, PortLess reads it directly with a plain connector, which is cheaper and needs no Apify run: UN / OFAC / EU / UK sanctions lists, the FATF lists page, the OECD country risk table, WTO tariff data, ECB rates, US FDA import refusal data. The PortLess side of each actor is in 23.3.
 
-- [ ] **(Apify) P0** A.29 **`trade-regulation-watch-ai` (new)** — every new Indian export rule, the day it is published.
+- [x] **(Apify) P0** A.29 **`trade-regulation-watch-ai` (new)** — every new Indian export rule, the day it is published. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Why**: one missed ban or minimum export price can make a whole container illegal to ship. Replaces the manual weekly review (3.1). PortLess's `regulatory_watch` today reads only the list pages' text.
   - **Source**: DGFT notifications, public notices and trade notices; CBIC customs notifications (tariff and non-tariff, export duty); APEDA, Spices Board, MPEDA and FSSAI circulars; Ministry of Textiles notifications (RoSCTL rates); the RoDTEP schedule (Appendix 4R) changes.
   - **Input**: `since` (date of the last run), `sources[]` (default all).
@@ -1291,30 +1295,30 @@ Rule for actor or not: an actor only where the source is a web page with no API 
   - **Rules**: output only items newer than `since` (by number + date). PDF text is extracted from scanned PDFs too (OCR only when there is no text layer). Hindi-only notices keep the Hindi title plus an English title when one is published.
   - **Done when**: the last 30 days of DGFT notifications are all listed, with HS codes found in a ban notice.
   - **PortLess side**: 23.3 "Regulation watch on A.29".
-- [ ] **(Apify) P1** A.30 **`india-trade-portal-ai` (new)** — what the importing country asks of an Indian product.
+- [x] **(Apify) P1** A.30 **`india-trade-portal-ai` (new)** — what the importing country asks of an Indian product. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Source**: indiantradeportal.in per ITC-HS code × importing country. Check the site's terms first (some pages need a free sign-in).
   - **Input**: `hsCodes[]`, `countries[]`.
   - **Row** (one per HS × country): `mfnTariffPct`, `preferentialTariffs[] { agreement, ratePct, rulesOfOrigin }`, `spsMeasures[]`, `tbtMeasures[]`, `otherNtm[]`, `importLicensing`, `borderDocuments[]`, `pageUrl`, `readOn`, `sectionHashes { tariff, sps, tbt, documents }`.
   - **Rules**: a section that changed since the last run is flagged `changed_sections[]`. Cache a month.
   - **PortLess side**: 23.3 "Destination requirements from A.30 + A.31".
-- [ ] **(Apify) P1** A.31 **`destination-rule-watch-ai` (new)** — rule changes on the importing side.
+- [x] **(Apify) P1** A.31 **`destination-rule-watch-ai` (new)** — rule changes on the importing side. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Source**: WTO ePing SPS / TBT notifications by country and product (new limits, bans, labelling, certificates); the rule pages of the main preferred-market regulators: EU food and feed rules, US FDA import alerts, SFDA (Saudi), UAE MOCCAE / Dubai Municipality, Japan MHLW, FSANZ.
   - **Input**: `countries[]`, `hsCodes[]`, `since`.
   - **Row**: `country`, `regulator`, `hsCodes[]`, `products[]`, `measure` (text), `measureType` (`mrl` | `ban` | `labelling` | `certificate` | `testing` | `other`), `publishedOn`, `inForceFrom`, `commentDeadline`, `link`.
   - **Rules**: runs weekly.
   - **PortLess side**: 23.3 (catalogue `import_requirements` re-checked; open deals to that market get a review finding).
-- [ ] **(Apify) P1** A.32 **`country-risk-feed-ai` (new)** — the country facts that are only web pages, including the **ECGC country categories A1 … D**.
+- [x] **(Apify) P1** A.32 **`country-risk-feed-ai` (new)** — the country facts that are only web pages, including the **ECGC country categories A1 … D**. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Source**: ECGC country risk classification (A1, A2, B1, B2, C1, C2, D — published quarterly), India's country-specific trade notices (DGFT / MEA), the escrow providers' supported-country pages (Tazapay, Escrow.com), and embassy / chamber attestation rules for invoices and certificates of origin (Gulf markets).
   - **Input**: `countries[]` (default all).
   - **Row** (one per ISO-2 country): `ecgcRating`, `ecgcRatingDate`, `ecgcCoverRestrictions` (e.g. "cover on restrictive terms"), `indiaTradeNotices[] { number, date, title, link }`, `escrowProviders[]` (`tazapay`, `escrow_com` — supported for buyers in that country), `attestation { required (bool), documents[], authority, feeNote }`, `source`, `fetchedAt` per field.
   - **Rules**: runs monthly. FATF, OECD risk and the sanctions programmes are read directly (see the rule above).
   - **PortLess side**: `COUNTRY_RISK_FEED_URL` / country profiles, plus the ECGC tier suggestion (3.4 "ECGC in the buyer and country checks").
-- [ ] **(Apify) P1** A.33 **`import-refusals-ai` (new)** — refusals and alerts against Indian goods.
+- [x] **(Apify) P1** A.33 **`import-refusals-ai` (new)** — refusals and alerts against Indian goods. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Source**: EU RASFF notifications (RASFF Window), US FDA import refusals and import alerts (where the FDA download does not cover it), Japan MHLW import violations.
   - **Input**: `originCountry` (IN), `hsCodes[]` / `products[]`, `since`.
   - **Row**: `country`, `authority`, `date`, `product`, `hsCode`, `exporterName` (when published), `exporterCity`, `hazard` (pesticide residue / ethylene oxide / aflatoxin / salmonella / …), `hazardDetail` (substance + level), `action` (border rejection / recall / alert), `reference`, `link`.
   - **PortLess side**: 23.3 "Refusal history" (what to test for per HS × market; a supplier with refusals → review).
-- [ ] **(Apify) P1** A.34 **`india-exporter-registries-ai` (A.9) — lookup mode (change)** — check one registration number at its source.
+- [x] **(Apify) P1** A.34 **`india-exporter-registries-ai` (A.9) — lookup mode (change)** — check one registration number at its source. — done 2026-12-30: published on rich_minds, run live, contract mapped in `apify_more.py`, on by default.
   - **Source**: FSSAI licence search (FoSCoS), APEDA RCMC, Spices Board CRES, MPEDA registration, Tea / Coffee Board, and any EPC RCMC lookup.
   - **Input**: `lookups[] { kind, number }`.
   - **Row**: `kind`, `number`, `status` (`active` | `expired` | `suspended` | `not_found`), `validUntil`, `companyName`, `address`, `products[]` / `licenceCategory` (FSSAI: central / state / registration, kind of business), `checkedAt`, `sourceUrl`.

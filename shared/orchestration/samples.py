@@ -139,7 +139,7 @@ async def record_verdict(deal_id: str, sample_id: str, *, verdict: str, note: st
 async def poll_couriers(deals: list[Any] | None = None) -> dict[str, Any]:
     """Shipped samples tracked by their AWB (A.38 courier mode): a delivered parcel is recorded
     (``courier_status``, ``delivered_at``, ``signed_by``) and the sample waits for the buyer's verdict.
-    Nothing runs while the actor is not built. Never raises."""
+    Nothing runs while the actor is switched off. Never raises."""
     out: dict[str, Any] = {"polled": 0, "delivered": []}
     try:
         if deals is None:

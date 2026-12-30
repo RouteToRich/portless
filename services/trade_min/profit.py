@@ -11,9 +11,11 @@ worth what that margin times a likely lot times the chance of closing is worth:
 Every input carries its basis, best first:
 
 * buyer price    — a buyer's own price (signal) → the price book (quotes, targets,
-                   counters, agreed prices) → what the market pays for INDIA's goods
+                   counters, agreed prices) → India's own export statistics of the last
+                   12 months when newer → what the market pays for INDIA's goods (Comtrade)
                    → the market's all-origin average.
-* supplier price — a supplier listing / quote → the price book → Agmarknet mandi
+* supplier price — a supplier listing / quote → the price book → the median asking price
+                   of Indian sellers (profit_inputs.py) → Agmarknet mandi
                    price + export mark-up → India's average export price (Comtrade,
                    every grade: the weakest).
 * lot            — the catalogue's default quantity → one container.
@@ -32,13 +34,14 @@ import statistics
 import time
 from typing import Any
 
+from . import india_exports
 from .config import DEFAULT_CONFIG, TradeMinConfig
 from .schemas import BuyerSignal, EnrichedOpportunity, OpportunityProfit, SellerCandidate
 
 logger = logging.getLogger(__name__)
 
 # Bump when the computation changes: listed opportunities are recomputed once.
-PROFIT_VERSION = 4
+PROFIT_VERSION = 5
 
 PRICE_CHECK_NEEDED = "price_check_needed"
 TARIFF_UNVERIFIED = "tariff_unverified"
@@ -51,6 +54,8 @@ EXPORT_REVIEW = "export_review"
 NEWS_AVOID = "market_news_avoid"
 NEWS_CAUTION = "market_news_caution"
 STALE_DATA = "stale_market_data"
+FREIGHT_SENSITIVE = "freight_sensitive"
+LISTING_MIN_OF_EXPORT_PRICE = 0.75
 
 _OUTCOME_TTL = 300.0
 _outcome_cache: tuple[float, list[Any]] | None = None
@@ -111,6 +116,15 @@ def supplier_quotes(sellers: list[SellerCandidate]) -> list[float]:
             and "product_mismatch" not in s.flags and (s.price_unit or "USD/MT").upper() == "USD/MT"]
 
 
+def _export_stats(opp: EnrichedOpportunity) -> dict[str, Any] | None:
+    """India's exports of the product to the market when they are newer than the opportunity's own figure and
+    more than a trial shipment (one container): a few samples have no market price."""
+    stats = india_exports.latest(opp.hs_code, opp.market)
+    if not stats or not stats.get("unit_value_usd_per_mt") or stats["quantity_mt"] < 20:
+        return None
+    return stats if stats["period_to"] >= str(opp.data_period or "") else None
+
+
 async def buyer_price(opp: EnrichedOpportunity) -> tuple[float | None, str | None]:
     quoted = _median(buyer_quotes(opp.buyer_signals))
     if quoted:
@@ -118,6 +132,8 @@ async def buyer_price(opp: EnrichedOpportunity) -> tuple[float | None, str | Non
     book = await _price_book(opp.hs_code, "buyer", opp.market)
     if book:
         return book, "price_book"
+    if _export_stats(opp):
+        return india_exports.buyer_price_cif(_export_stats(opp), opp.market), "india_exports"
     if opp.india_to_market_usd_per_mt:
         return round(opp.india_to_market_usd_per_mt, 2), "india_to_market"
     if opp.price_benchmark_usd_per_mt:
@@ -127,6 +143,7 @@ async def buyer_price(opp: EnrichedOpportunity) -> tuple[float | None, str | Non
 
 async def supplier_inputs(opp: EnrichedOpportunity) -> dict[str, Any]:
     """The supplier price with its basis, plus its spread and the mandi summary when used."""
+    from . import profit_inputs
     usable = [s for s in opp.seller_candidates if "product_mismatch" not in s.flags]
     prices = supplier_quotes(opp.seller_candidates)
     listed = _median(prices)
@@ -137,6 +154,14 @@ async def supplier_inputs(opp: EnrichedOpportunity) -> dict[str, Any]:
     if book:
         return {"price": book["median"], "basis": "price_book", "note": "PortLess price book (quotes and agreed prices)",
                 "low": book.get("p25"), "high": book.get("p75")}
+    # Indian sellers list for the home market. Far below what India's exporters are paid it is another grade
+    # (small shrimp, industrial instead of food grade): no margin is built on it.
+    exported = _india_export_fob(opp)
+    asking = profit_inputs.listing_price(opp.hs_code)
+    other_grade = bool(asking and exported and asking["median"] < exported * LISTING_MIN_OF_EXPORT_PRICE)
+    if asking and not other_grade:
+        return {"price": asking["median"], "basis": "supplier_listings", "note": asking["note"],
+                "low": asking["low"], "high": asking["high"]}
     mandi = await _mandi(opp.hs_code)
     if mandi.get("fob_estimate_usd_per_mt"):
         note = (f"{mandi.get('commodity')} median INR {mandi.get('modal_inr_per_quintal'):,.0f}/quintal "
@@ -148,17 +173,25 @@ async def supplier_inputs(opp: EnrichedOpportunity) -> dict[str, Any]:
     rescored = _median([s.fob_estimate_usd_per_mt for s in usable if s.fob_estimate_usd_per_mt])
     if rescored:
         return {"price": rescored, "basis": "price_book", "note": "price-book estimate from the pre-deal rescore"}
-    india = opp.india_world_fob_usd_per_mt
-    if not india and opp.price_benchmark_usd_per_mt and opp.price_gap_pct is not None and opp.price_gap_pct > -90:
+    if exported:
+        # Every grade averaged together: assume ±15 % until a supplier quotes.
+        return {"price": round(exported, 2), "basis": "india_export_average",
+                "note": "India's average export price to the world (every grade) — the weakest basis"
+                        + (f". Indian sellers list it at {asking['median']:,.0f} USD/MT, too far below to be export "
+                           "grade: ask for a quote, it may be cheaper" if asking and other_grade else ""),
+                "low": round(exported * 0.85, 2), "high": round(exported * 1.15, 2)}
+    return {"price": None, "basis": None, "note": None}
+
+
+def _india_export_fob(opp: EnrichedOpportunity) -> float | None:
+    """India's average export price of the product to the world."""
+    if opp.india_world_fob_usd_per_mt:
+        return opp.india_world_fob_usd_per_mt
+    if opp.price_benchmark_usd_per_mt and opp.price_gap_pct is not None and opp.price_gap_pct > -90:
         # Scanned before the export price was stored: the gross gap was measured
         # against it, so it is benchmark / (1 + gap) — as the price book's prior.
-        india = opp.price_benchmark_usd_per_mt / (1 + opp.price_gap_pct / 100.0)
-    if india:
-        # Every grade averaged together: assume ±15 % until a supplier quotes.
-        return {"price": round(india, 2), "basis": "india_export_average",
-                "note": "India's average export price to the world (every grade) — the weakest basis",
-                "low": round(india * 0.85, 2), "high": round(india * 1.15, 2)}
-    return {"price": None, "basis": None, "note": None}
+        return opp.price_benchmark_usd_per_mt / (1 + opp.price_gap_pct / 100.0)
+    return None
 
 
 async def supplier_price(opp: EnrichedOpportunity) -> tuple[float | None, str | None, str | None]:
@@ -169,7 +202,7 @@ async def supplier_price(opp: EnrichedOpportunity) -> tuple[float | None, str | 
 async def _price_book_estimate(hs_code: str, side: str, market: str) -> dict[str, Any] | None:
     try:
         from shared import pricebook
-        est = await pricebook.estimate(hs_code, side, market=market, priors={})  # type: ignore[arg-type]
+        est = await pricebook.estimate(hs_code, side, market=market, priors={}, include_listed=False)  # type: ignore[arg-type]
         if est.n_observations > 0 and est.median:
             return {"median": round(float(est.median), 2), "p25": est.p25, "p75": est.p75}
     except Exception as exc:  # noqa: BLE001
@@ -238,19 +271,22 @@ def _annual(opp: EnrichedOpportunity, margin_per_mt: float, lot: float, p: float
 def _missing(opp: EnrichedOpportunity, out: OpportunityProfit, flags: list[str]) -> list[dict[str, str]]:
     """What the estimate lacks and where to get it."""
     tips: list[dict[str, str]] = []
-    if out.supplier_price_basis not in ("supplier_quote", "price_book"):
+    if out.supplier_price_basis == "supplier_listings":
+        tips.append({"what": "Supplier price is an asking price",
+                     "how": "Start the prospect: the RFQ asks the suppliers for a firm FOB price", "action": "start"})
+    elif out.supplier_price_basis not in ("supplier_quote", "price_book"):
         tips.append({"what": "No supplier price",
-                     "how": "Set DATA_GOV_IN_API_KEY for mandi prices, Rescore for a price-book estimate, "
+                     "how": "Refresh prices to read what Indian sellers ask, set DATA_GOV_IN_API_KEY for mandi prices, "
                             "or start the prospect: the RFQ asks suppliers for a firm FOB",
-                     "action": "rescore"})
-    if out.buyer_price_basis in ("india_to_market", "market_average"):
+                     "action": "refresh"})
+    if out.buyer_price_basis in ("india_exports", "india_to_market", "market_average"):
         tips.append({"what": "No buyer price",
-                     "how": "Comtrade average only — the buyer introduction asks each buyer for its target price",
+                     "how": "Trade statistics only — the buyer introduction asks each buyer for its target price",
                      "action": "start"})
     if TARIFF_UNVERIFIED in flags:
         tips.append({"what": "Duty unverified",
-                     "how": "World Bank WITS has no line for this product and market: check Access2Markets (EU) "
-                            "or MacMap (MACMAP_API_KEY)", "action": "settings"})
+                     "how": "World Bank WITS has no line for this product and market: Refresh prices reads the US "
+                            "tariff and the India Trade Portal", "action": "refresh"})
     if PRICE_CHECK_NEEDED in flags:
         tips.append({"what": "Price check needed",
                      "how": "The gap is implausible: compare with a supplier quote before trusting the margin",
@@ -259,7 +295,11 @@ def _missing(opp: EnrichedOpportunity, out: OpportunityProfit, flags: list[str])
         tips.append({"what": "Freight is an estimate",
                      "how": "Set COGOPORT_API_KEY / FREIGHTOS_API_KEY for lane quotes, or enter a quote you received "
                             "(PUT /trade-min/freight-lanes)", "action": "settings"})
-    if out.incentive_usd_per_mt is None:
+    if out.incentive_potential_usd_per_mt is not None:
+        tips.append({"what": f"Export incentive of ${out.incentive_potential_usd_per_mt:,.0f}/MT not counted",
+                     "how": f"{out.incentive_potential_basis}. Check with the CA that PortLess can claim it, then confirm",
+                     "action": "confirm_incentive"})
+    elif out.incentive_usd_per_mt is None:
         tips.append({"what": "Export incentives not counted",
                      "how": "Enter the RoDTEP / drawback rate for this HS code from the DGFT / CBIC schedule and confirm "
                             "eligibility with the CA (PUT /trade-min/incentives/{hs})", "action": "settings"})
@@ -282,7 +322,7 @@ def _this_year() -> int:
 async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CONFIG) -> tuple[OpportunityProfit, list[str]]:
     from shared.orchestration import landed_cost as lc
 
-    from . import accuracy, freight_lanes, incentives, mandi_history, ranking
+    from . import accuracy, freight_lanes, incentives, mandi_history, profit_inputs, ranking
     if not opp.gap_suspect and ranking.is_suspect_gap(opp.price_gap_pct or 0.0, config):
         # Scanned before the check existed: flag it now, the same way a scan would.
         opp.gap_suspect = True
@@ -294,6 +334,8 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
         flags.append(PRICE_CHECK_NEEDED)
     if opp.tariff_data is not None and not opp.tariff_data.verified:
         flags.append(TARIFF_UNVERIFIED)
+    if opp.tariff_data is not None and opp.tariff_data.extra_duty_pct:
+        flags.append(profit_inputs.EXTRA_DUTY)
     if opp.india_price_advantage_pct is not None and opp.india_price_advantage_pct > 0:
         flags.append(INDIA_CHEAPER)
     ep = opp.export_policy or {}
@@ -312,7 +354,7 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
     bp, bbasis = await buyer_price(opp)
     sup = await supplier_inputs(opp)
     sp, sbasis, snote = sup["price"], sup["basis"], sup["note"]
-    if sbasis not in ("supplier_quote", "price_book"):
+    if sbasis not in ("supplier_quote", "price_book", "supplier_listings"):
         flags.append(NO_SUPPLIER_PRICE)
     container_mt, container_type = container_for(opp.hs_code, config)
     lot, lot_basis = lot_for(opp.hs_code, opp.buyer_signals, config, bp, container_mt)
@@ -325,6 +367,9 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
         estimated=not (bbasis == "buyer_quote" and sbasis == "supplier_quote"),
         margin_floor_pct=floor, version=PROFIT_VERSION,
     )
+    if bbasis == "india_exports" and (stats := _export_stats(opp)):
+        out.buyer_price_note = (f"India shipped {stats['quantity_mt']:,.0f} MT there in {stats['period'].replace('..', ' to ')} "
+                                f"at {stats['unit_value_usd_per_mt']:,.0f} USD/MT FOB; freight and insurance added")
     if sup.get("mandi"):
         m = sup["mandi"]
         out.usd_inr, out.usd_inr_source = m.get("usd_inr"), m.get("usd_inr_source")
@@ -359,15 +404,17 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
 
     if bp and sp:
         freight, out.freight_basis = await freight_lanes.freight_per_mt(opp.market, container_type)
-        incentive, out.incentive_basis = incentives.income_per_mt(await incentives.entry_for(opp.hs_code), sp)
+        entry = await incentives.entry_for(opp.hs_code)
+        incentive, out.incentive_basis = incentives.income_per_mt(entry, sp)
+        out.incentive_potential_usd_per_mt, out.incentive_potential_basis = incentives.potential_per_mt(entry, sp)
         out.incentive_usd_per_mt = incentive
 
         landed = lc.cif_estimate(bp, sp, opp.market, lot, floor, freight)
         out.buyer_min_cif_usd_per_mt = landed.buyer_min
         out.supplier_max_fob_usd_per_mt = landed.supplier_max
 
-        def margin_at(supplier: float) -> float:
-            cost = lc.cif_estimate(bp, supplier, opp.market, lot, floor, freight).cost
+        def margin_at(supplier: float, sea: float = freight) -> float:
+            cost = lc.cif_estimate(bp, supplier, opp.market, lot, floor, sea).cost
             return bp - cost + incentives.income_per_mt_value(incentive, supplier, sp)
 
         margin = round(bp - landed.cost + (incentive or 0.0), 2)
@@ -388,6 +435,13 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
             flags.append(BELOW_MARGIN_FLOOR)
             p *= 0.5
             basis.append(f"margin under the {floor:.0f}% floor (×0.5)")
+        # A regional freight figure can be far under today's market: what is left at the public index?
+        bench = profit_inputs.freight_benchmark(opp.market, container_type)
+        if bench and out.freight_basis.startswith("region_estimate") and bench["usd_per_mt"] > freight:
+            out.freight_benchmark_usd_per_mt, out.freight_benchmark_note = bench["usd_per_mt"], bench["note"]
+            out.margin_at_freight_benchmark_usd_per_mt = round(margin_at(sp, bench["usd_per_mt"]), 2)
+            if margin > 0 >= out.margin_at_freight_benchmark_usd_per_mt:
+                flags.append(FREIGHT_SENSITIVE)
 
     if EXPORT_BLOCKED in flags:
         p = 0.0
@@ -425,6 +479,10 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
         out.expected_profit_high_usd = round(hi_m * lot * p, 2)
         out.range_basis = (f"supplier price {lo_sp:,.0f}–{hi_sp:,.0f} USD/MT"
                            if (lo_sp, hi_sp) != (sp, sp) else "single price, no spread known")
+        stress = out.margin_at_freight_benchmark_usd_per_mt
+        if stress is not None and stress < lo_m:
+            out.expected_profit_low_usd = round(stress * (cf if stress > 0 else 1.0) * lot * p, 2)
+            out.range_basis += "; low end at the container index's freight"
         out.annual_potential_usd, out.annual_basis = _annual(opp, out.margin_usd_per_mt, lot, p, config)
     out.missing = _missing(opp, out, flags)
     return out, flags

@@ -527,6 +527,7 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
         ("demand_leads", "shared.orchestration.demand_leads", "daily"),
         ("india_exports", "services.trade_min.india_exports", "monthly"),
         ("directory_sources", "services.trade_min.directory_sources", "weekly"),
+        ("profit_inputs", "services.trade_min.profit_inputs", "weekly"),
         ("freight_procurement", "shared.orchestration.freight_procurement", "sweep"),
         ("country_feeds", "shared.country_feeds", "daily"),
     )
