@@ -24,7 +24,8 @@ def test_the_inspector_is_the_one_we_can_book(monkeypatch):
 
 def test_no_template_promises_what_is_not_yet_true():
     """Phrases that were wrong for some deals must not come back in any e-mail source."""
-    banned = ("reorder through us", "by the agency you choose", "inspection agency you choose\"")
+    banned = ("reorder through us", "by the agency you choose", "inspection agency you choose\"",
+              "have a lower offer", "have a better offer", "have a cheaper offer")
     files = list((ROOT / "shared").rglob("*.py")) + list((ROOT / "services").rglob("*.py")) + \
         list((ROOT / "agents").rglob("*.py")) + list((ROOT / "services").rglob("*.j2"))
     hits = [f"{p.relative_to(ROOT)}: {b}" for p in files for b in banned if b in p.read_text(encoding="utf-8", errors="ignore")]

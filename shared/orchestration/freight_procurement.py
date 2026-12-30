@@ -319,7 +319,10 @@ def counter_target(best_usd: float, second_usd: float | None, lane_usd: float | 
 
 
 async def counter(deal_id: str, *, by: str) -> dict[str, Any]:
-    """Counter the best quote once (never twice to the same forwarder)."""
+    """Counter the best quote once (never twice to the same forwarder).
+
+    The e-mail only asks: this forwarder usually has the lowest quote already, and the lane rate can be
+    our own estimate, so it claims neither another offer nor a market rate."""
     deal = await _deal(deal_id)
     rfq = dict(getattr(deal, "freight_rfq", None) or {})
     top = best(rfq)
@@ -345,8 +348,8 @@ async def counter(deal_id: str, *, by: str) -> dict[str, Any]:
     from shared import company_profile
     await send_email(SendEmailRequest(
         to_address=top["email"], subject=f"Re: Freight quote request — {deal_id} [FRT:{deal_id}]",
-        body=(f"Thank you for your quote of USD {top['total_usd']:,.0f}. We have a lower offer on this lane — can you do "
-              f"USD {target:,.0f} all-in for the same boxes and sailing? We can confirm the booking quickly.\n\n"
+        body=(f"Thank you for your quote of USD {top['total_usd']:,.0f}. Can you do USD {target:,.0f} "
+              "all-in for the same boxes and sailing? If so, please reply with the rate and how long it is valid.\n\n"
               + company_profile.signature()), email_id=f"FRTC{deal_id.replace('-', '')[-8:]}{top['forwarder_id'][-6:]}"))
     row = {"forwarder_id": top["forwarder_id"], "target_usd": target, "from_usd": top["total_usd"], "by": by,
            "at": datetime.now(timezone.utc).isoformat()}

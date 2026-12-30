@@ -476,7 +476,7 @@ Feature: shared/connectors/qc_providers — unit tests
     @unit @true_claims
     Scenario: Phrases that were wrong for some deals must not come back in any e-mail source
       # tests/test_true_claims.py::test_no_template_promises_what_is_not_yet_true
-      Given banned = ('reorder through us', 'by the agency you choose', 'inspection agency you choose"')
+      Given banned = ('reorder through us', 'by the agency you choose', 'inspection agency you choose"', 'have a lower offer', 'have a better offer', 'have a cheaper offer…
       And files = list((ROOT / 'shared').rglob('*.py')) + list((ROOT / 'services').rglob('*.py')) + list((ROOT / 'agents').rglob('*.py')) + list((ROOT / 'services').rglo…
       When hits = [f'{p.relative_to(ROOT)}: {b}' for p in files for b in banned if b in p.read_text(encoding='utf-8', errors='ignore')]
       Then hits == []

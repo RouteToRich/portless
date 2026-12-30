@@ -348,6 +348,21 @@ def test_parse_freight_quotes():
     assert freight_procurement._iso("bad") is None and freight_procurement.parse_token("x") is None
 
 
+@pytest.mark.parametrize("lane_usd", [None, 1200.0])
+async def test_the_counter_to_a_forwarder_only_asks(repo, sent, monkeypatch, lane_usd):
+    """The forwarder asked is the cheapest one, so there is no lower offer to speak of; other quotes stay unsaid."""
+    monkeypatch.setattr("services.trade_min.freight_lanes.lane",
+                        AsyncMock(return_value=SimpleNamespace(usd_per_container=lane_usd) if lane_usd else None))
+    quotes = [{"forwarder_id": "F1", "forwarder": "Alpha", "email": "a@alpha.in", "total_usd": 1400.0},
+              {"forwarder_id": "F2", "forwarder": "Beta", "email": "b@beta.in", "total_usd": 1500.0}]
+    await repo.save(make(DealRecord, deal_id="DEAL-ASK", market="AE", freight_rfq={"boxes": {"20GP": 1}, "quotes": quotes}))
+    target = (await freight_procurement.counter("DEAL-ASK", by="o"))["target_usd"]
+    body = sent[-1].body
+    assert sent[-1].to_address == "a@alpha.in" and f"Can you do USD {target:,.0f}" in body
+    for claim in ("lower", "offer", "market rate", "Beta", "1,500", "1,200"):
+        assert claim not in body.split("\n\n")[0]
+
+
 async def test_freight_procurement_flow(repo, sent, monkeypatch):
     with pytest.raises(ValueError):
         await freight_procurement.put_forwarder({"name": "", "email": "x"}, by="o")
