@@ -371,7 +371,10 @@ async def test_the_app_answers_the_watchers_workflow(monkeypatch):
         try:
             monkeypatch.setattr("shared.auth.middleware.resolve_user", AsyncMock(return_value=SimpleNamespace(
                 is_portless=True, email="ops@portless.in", user_id="u", org_id=None)))
-            assert (await c.post("/scheduled/watchers", headers={"Authorization": "Bearer x"})).json() == {"done": True}
+            staff = {"Authorization": "Bearer x"}
+            assert "own loops" in (await c.post("/scheduled/watchers", headers=staff)).json()["detail"]
+            monkeypatch.setattr("shared.hosting.serverless", lambda: True)
+            assert (await c.post("/scheduled/watchers", headers=staff)).json() == {"done": True}
         finally:
             app.dependency_overrides.clear()
 
@@ -399,3 +402,20 @@ async def test_a_mail_already_kept_is_not_downloaded_again(monkeypatch):
     assert await gateway._already_stored("<1>") is True
     find.side_effect = RuntimeError("away")
     assert await gateway._already_stored("<1>") is False
+
+
+@pytest.mark.parametrize("setting,sent,status", [
+    ("s" * 32, "s" * 32, 200), ("s" * 32, "t" * 32, 401), ("short", "short", 401), ("", "", 401)])
+async def test_a_cron_service_with_the_secret_wakes_the_watchers_and_opens_nothing_else(monkeypatch, setting, sent, status):
+    from httpx import ASGITransport, AsyncClient
+
+    from app import app
+    from shared.auth.identity import IdentityError
+    monkeypatch.setenv("SCHEDULER_SECRET", setting)
+    monkeypatch.setattr("shared.hosting.serverless", lambda: True)
+    monkeypatch.setattr(watch_tick, "step", AsyncMock(return_value={"done": True}))
+    monkeypatch.setattr("shared.auth.middleware.resolve_user", AsyncMock(side_effect=IdentityError(401, "no")))
+    headers = {"Authorization": f"Bearer {sent}"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        assert (await c.post("/scheduled/watchers", headers=headers)).status_code == status
+        assert (await c.get("/deals", headers=headers)).status_code == 401

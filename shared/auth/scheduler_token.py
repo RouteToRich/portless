@@ -7,6 +7,9 @@ signature against GitHub's public keys and that the token is for exactly these w
 issued for this purpose (audience). A fork, a pull request or another workflow gets a token with
 other names in it and is refused.
 
+GitHub starts a frequent schedule hours late, so a cron service may call the same routes with
+``Authorization: Bearer <SCHEDULER_SECRET>`` (32 characters or more; unset or shorter: closed).
+
 It opens those two routes only, and they only do work that is due. PortLess staff may call it
 with their own sign-in. ``SCHEDULER_GITHUB_WORKFLOW`` names other workflows, comma-separated
 (``owner/repo/.github/workflows/file.yml@refs/heads/main``); empty closes this door.
@@ -14,6 +17,7 @@ with their own sign-in. ``SCHEDULER_GITHUB_WORKFLOW`` names other workflows, com
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
 from typing import Any
@@ -35,6 +39,11 @@ _jwks: Any = None
 
 def allowed_workflows() -> tuple[str, ...]:
     return tuple(w.strip() for w in os.getenv("SCHEDULER_GITHUB_WORKFLOW", DEFAULT_WORKFLOWS).split(",") if w.strip())
+
+
+def is_scheduler_secret(token: str | None) -> bool:
+    secret = os.getenv("SCHEDULER_SECRET", "").strip()
+    return len(secret) >= 32 and bool(token) and hmac.compare_digest(str(token).encode(), secret.encode())
 
 
 def is_github_token(token: str | None) -> bool:

@@ -119,6 +119,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # The scheduled jobs: our GitHub workflows prove themselves with GitHub's signed token.
         if request.method == "POST" and request.url.path.endswith(scheduler_token.PATH_SUFFIXES):
             token = bearer_token(request)
+            if scheduler_token.is_scheduler_secret(token):
+                request.state.scheduler = {"sub": "cron"}
+                return await call_next(request)
             if scheduler_token.is_github_token(token):
                 limited = _limited(request)
                 if limited:

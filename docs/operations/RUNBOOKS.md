@@ -127,6 +127,10 @@ negotiation drafts marked degraded / template.
 The backend runs on Vercel functions, so nothing runs between requests. Two GitHub workflows call it:
 `watchers.yml` (every 10 minutes) and `scheduled-scans.yml` (four times a day).
 
+- **What wakes the watchers**: an open console of PortLess staff (every 10 minutes), the GitHub workflow (planned every
+  10 minutes, in practice every few hours), and a cron service when `SCHEDULER_SECRET` is set: `POST
+  /scheduled/watchers` with `Authorization: Bearer <SCHEDULER_SECRET>` every 10 minutes. Without the cron service
+  replies and deadlines can wait for hours at night.
 - **`inbound mail` says the mailbox refused the sign-in**: create a new Gmail app password, set `IMAP_PASSWORD` and
   `GMAIL_APP_PASSWORD` in Vercel, redeploy. Mail of the last 3 days is read on the next run.
 - **System Health shows watchers as not running**: open the workflow's last run on GitHub. A red run prints which

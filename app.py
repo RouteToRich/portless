@@ -451,7 +451,10 @@ def create_app() -> FastAPI:
     @app.post("/scheduled/watchers", tags=["meta"])
     async def scheduled_watchers(_by: str = Depends(require_scheduler)) -> dict:
         """Run the background watchers that are due (.github/workflows/watchers.yml, or staff)."""
+        from shared.hosting import serverless
         from shared.orchestration import watch_tick
+        if not serverless():
+            return {"done": True, "job": "watchers", "detail": "this server runs its own loops"}
         return await watch_tick.step()
 
     @app.get("/health", tags=["meta"])
