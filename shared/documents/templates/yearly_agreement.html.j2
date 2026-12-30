@@ -1,0 +1,43 @@
+{% extends "_base.html.j2" %}
+{% import "_macros.html.j2" as m %}
+{% block kind %}Yearly Supply Agreement{% endblock %}
+{% block number %}{{ c.contract_id }}{% endblock %}
+{% block facts %}
+  {{ m.fact("Date", c.created_at | date) }}
+  {{ m.fact("Each delivery", (c.quantity_mt | qty) ~ " MT") }}
+  {{ m.fact("First order", c.start | date) }}
+  {{ m.fact("Until", c.end | date) }}
+{% endblock %}
+{% block content %}
+<h2>Parties</h2>
+<div class="grid-2">
+  {{ m.exporter_card(exporter, "Seller") }}
+  {{ m.party("Buyer", buyer.legal_name, [buyer.address, buyer.country, buyer.email], {"VAT / Tax ID": buyer.vat_number}) }}
+</div>
+
+<h2>Goods and price</h2>
+<table>
+  <thead><tr><th>Commodity</th><th>HS code</th><th class="num">Each delivery (MT)</th><th class="num">Price today ({{ c.currency }}/MT)</th></tr></thead>
+  <tbody><tr><td><strong>{{ product }}</strong><div class="small muted">{{ quality_spec }}</div></td><td class="mono">{{ c.hs_code }}</td>
+    <td class="num">{{ c.quantity_mt | qty }}</td><td class="num">{{ c.base_price_usd | money(None, 2) }}</td></tr></tbody>
+</table>
+
+<h2>Terms</h2>
+<ol class="clauses">
+  <li><strong>Deliveries.</strong> The seller opens an order of {{ c.quantity_mt | qty }} MT every {% if c.interval > 1 %}{{ c.interval }} {{ c.every }}s{% else %}{{ c.every }}{% endif %}, the first on {{ c.start | date }} and the last not after {{ c.end | date }}.</li>
+  <li><strong>Each order.</strong> For each order the seller sends a proforma invoice. An order binds both sides once the buyer has accepted its invoice. Until then either side may leave out that delivery by telling the other in writing; the agreement goes on.</li>
+  <li><strong>Price.</strong> {% if c.rule == "fixed" %}{{ c.base_price_usd | money(c.currency) }} per MT for every delivery.{% else %}{{ c.base_price_usd | money(c.currency) }} per MT on the date of this agreement. For each order the price moves by {{ "%g" | format(c.share_pct) }}% of the change, in percent, of {{ index_label }} between the date of this agreement and the day the order is opened. The value on the date of this agreement is {{ "%g" | format(c.index_base) }}. The price is never below {{ c.floor_usd | money(c.currency) }} and never above {{ c.ceiling_usd | money(c.currency) }} per MT.{% endif %} Delivery {{ incoterm_named(c.incoterm, port_of_destination) }}.</li>
+  <li><strong>Quality and inspection.</strong> As in the order {{ deal_id }} between the parties, unless an invoice says otherwise. An independent inspector checks each delivery before it is loaded.</li>
+  <li><strong>Payment.</strong> For each order the buyer pays the invoice amount into a neutral escrow account, released to the seller in stages:
+    {{ m.timeline(tranches, None, c.currency) }}</li>
+  <li><strong>Ending it.</strong> Either side may end this agreement at any time by writing to the other. Orders whose invoice was accepted before are carried out.</li>
+  <li><strong>Compliance.</strong> Each party complies with applicable sanctions, export control and anti-bribery laws. The seller may leave out a delivery that would breach them, or that an export restriction forbids.</li>
+  <li><strong>Law and disputes.</strong> {{ governing_law or "To be completed." }}</li>
+</ol>
+<p class="small muted">The buyer accepts this agreement on its private page within {{ answer_days }} days of receiving it. The page records the name, the time and the fingerprint of this document.</p>
+
+<div class="signs">
+  {{ m.exporter_sign(exporter, "For the Seller") }}
+  {{ m.sign("For the Buyer — " ~ (buyer.legal_name or ""), "", "Accepted on the private page") }}
+</div>
+{% endblock %}

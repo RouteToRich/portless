@@ -1,0 +1,26 @@
+{% extends "base.html.j2" %}{% import "shared.html.j2" as s %}
+{% block title %}{{ _("Ask for an offer") }} · {{ brand }}{% endblock %}
+{% block body %}<header><b>{{ brand }}</b></header>{{ s.languages("/request") }}
+<h1>{{ _("Ask for an offer") }}</h1>
+<p class="soft">{{ _("Tell us what you need. We look for a checked supplier in India, have the goods inspected before they ship, and your payment stays in escrow until each step is proven.") }}</p>
+{% if problem %}<p class="note bad" role="alert">{{ problem }}</p>{% endif %}
+<form method="post" action="/request"><input type="hidden" name="lang" value="{{ lang }}"><input type="hidden" name="started" value="{{ started }}">
+<div class="trap" aria-hidden="true"><label>Leave this empty<input name="fax" tabindex="-1" autocomplete="off"></label></div>
+<section><h2>{{ _("The goods") }}</h2>
+{% if products %}<label>{{ _("Product") }}<select name="product" required><option value="">{{ _("Please choose") }}</option>{% for p in products %}<option value="{{ p.id }}"{% if form.product == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}<option value="other"{% if form.product == "other" %} selected{% endif %}>{{ _("Another product") }}</option></select></label>
+<label>{{ _("Which product, grade or quality?") }}<input name="details" maxlength="300" value="{{ form.details or '' }}"></label>
+{% else %}<label>{{ _("Which product, grade or quality?") }}<input name="details" required minlength="3" maxlength="300" value="{{ form.details or '' }}"></label>{% endif %}
+<label>{{ _("Quantity in tonnes (MT)") }}<input name="quantity_mt" inputmode="decimal" required maxlength="10" value="{{ form.quantity_mt or '' }}"></label>
+<label>{{ _("Country the goods go to") }}<select name="country" required><option value="">{{ _("Please choose") }}</option>{% for code, name in countries %}<option value="{{ code }}"{% if form.country == code %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+<label>{{ _("Port") }}<input name="port" required minlength="2" maxlength="60" value="{{ form.port or '' }}"></label>
+<label>{{ _("When do you need them?") }}<input name="when" maxlength="80" value="{{ form.when or '' }}"></label>
+<label>{{ _("Your target price in USD per MT (if you have one)") }}<input name="target_price" inputmode="decimal" maxlength="10" value="{{ form.target_price or '' }}"></label></section>
+<section><h2>{{ _("Your company") }}</h2>
+<label>{{ _("Company name") }}<input name="company" required minlength="2" maxlength="120" autocomplete="organization" value="{{ form.company or '' }}"></label>
+<label>{{ _("Your name") }}<input name="name" required minlength="2" maxlength="80" autocomplete="name" value="{{ form.name or '' }}"></label>
+<label>{{ _("E-mail address at your company") }}<input name="email" type="email" dir="ltr" required maxlength="120" autocomplete="email" value="{{ form.email or '' }}"></label>
+<label>{{ _("Phone with country code") }}<input name="phone" type="tel" dir="ltr" maxlength="24" autocomplete="tel" value="{{ form.phone or '' }}"></label>
+<label>{{ _("Website") }}<input name="website" dir="ltr" maxlength="120" value="{{ form.website or '' }}"></label>
+<label class="tick"><input type="checkbox" name="agree" value="yes" required><span>{{ _("{brand} may check my company and write to me about this request.", brand=brand) }}</span></label>
+<button type="submit">{{ _("Send the request") }}</button></section></form>
+<p class="small soft foot">{{ _("We send a link to your mailbox first. We start only after you open it and confirm.") }}</p>{% endblock %}

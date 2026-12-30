@@ -11,6 +11,7 @@ settings with proposed defaults — they need the lawyer / CA's confirmation (to
 | Personal contact data of counterparties never contacted | 730 days after last seen | DPDP Act 2023 — keep only what is needed | `PERSONAL_DATA_RETENTION_DAYS`; `POST /trade-min/personal-data/retention` |
 | Personal data on request | erased at once, except what signed deals' statutory records need | DPDP right to erasure vs statutory retention | `POST /trade-min/{buyers|suppliers}/{id}/erase` reports what is held and until when |
 | WhatsApp number and files sent on a private page | with the deal; the number is removed on STOP or an erase request | consent, statutory records | Mongo `party_pages` |
+| Requests from the public page | unconfirmed and refused ones are deleted by the clean-up; started ones stay with the deal; erased on request | consent on the form | Mongo `buyer_requests` |
 | Prospects (no contract) | closed after 60 days untouched; records kept | trading history | `PROSPECT_RETENTION_DAYS` |
 | Scan data, price book, caches | rebuilt by the next scans | no legal need | TTLs per cache |
 

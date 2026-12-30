@@ -1,0 +1,38 @@
+{% extends "base.html.j2" %}{% import "shared.html.j2" as s %}
+{% block body %}
+{{ s.top(v, message, problem) }}
+{% if v.lost %}<p class="note warn">This shipment has gone to another forwarder. Thank you for your offer.</p>{% endif %}
+
+{% if v.can_quote %}<section class="{{ 'next' if not v.quote }}"><h2>Your rates</h2>
+{% if v.quote_total %}<p>We have your rates: <b>{{ v.quote_total }}</b> in total, valid until {{ v.valid_until }}. You can change them here.</p>{% endif %}
+<form method="post" action="{{ v.path }}/quote">
+{% for b in v.boxes %}<label>{{ b.count }} × {{ b.name }}: all-in rate per container in USD<input name="rate_{{ b.code }}" inputmode="decimal" required maxlength="12" value="{{ '%g'|format(b.rate) if b.rate else '' }}"></label>{% endfor %}
+<label>Valid until<input type="date" name="valid_until" required min="{{ v.today }}" value="{{ v.quote.valid_until or '' if v.quote else '' }}"></label>
+<label>Next sailing<input type="date" name="sailing" value="{{ v.quote.sailing or '' if v.quote else '' }}"></label>
+<label>Days at sea<input name="transit_days" inputmode="numeric" maxlength="3" value="{{ v.quote.transit_days or '' if v.quote else '' }}"></label>
+<label>Free days at destination<input name="free_days" inputmode="numeric" maxlength="3" value="{{ v.quote.free_days or '' if v.quote else '' }}"></label>
+<button type="submit">Send the rates</button></form></section>{% endif %}
+
+{% if v.chosen %}<section class="{{ 'next' if v.can_book }}"><h2>Booking</h2>
+{% if v.booking %}{% set b = v.booking %}<dl><dt>Booking number</dt><dd>{{ b.number }}</dd><dt>Shipping line</dt><dd>{{ b.carrier }}{% if b.vessel %}, {{ b.vessel }}{% endif %}</dd>
+<dt>Leaves</dt><dd>{{ b.etd }}</dd><dt>Arrives</dt><dd>{{ b.eta }}</dd>{% if b.bill_of_lading %}<dt>Bill of lading</dt><dd>{{ b.bill_of_lading }}</dd>{% endif %}</dl>
+{% if v.can_tell %}<form method="post" action="{{ v.path }}/news"><p><b>Tell us what happened</b></p>
+{% for key, label in v.can_tell %}<label class="tick"><input type="radio" name="what" value="{{ key }}" required><span>{{ label }}</span></label>{% endfor %}
+<label>On<input type="date" name="date" required max="{{ v.today }}" value="{{ v.today }}"></label><button type="submit">Save</button></form>{% endif %}
+{% elif v.can_book %}<p>We take your quote of <b>{{ v.agreed }}</b>. Please book and enter the booking here.</p>
+<form method="post" action="{{ v.path }}/booking">
+<label>Shipping line<input name="carrier" required minlength="2" maxlength="80"></label><label>Booking number<input name="booking_reference" required minlength="3" maxlength="60"></label>
+<label>Vessel<input name="vessel" maxlength="80"></label><label>Voyage<input name="voyage" maxlength="40"></label>
+<label>Leaves<input type="date" name="etd" required></label><label>Arrives<input type="date" name="eta" required></label>
+<label>Bill of lading number (if you have it)<input name="bill_of_lading" maxlength="60"></label><button type="submit">Save the booking</button></form>
+{% else %}<p>We take your quote of <b>{{ v.agreed }}</b>.</p>{% endif %}</section>{% endif %}
+
+<section><h2>The shipment</h2>
+<dl><dt>Containers</dt><dd>{% for b in v.boxes %}{{ b.count }} × {{ b.name }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+<dt>Goods</dt><dd>{{ v.product }}, HS {{ v.hs_code }}, {{ "%g"|format(v.quantity_mt) }} MT</dd>
+{% if v.from %}<dt>From</dt><dd>{{ v.from }}</dd>{% endif %}<dt>To</dt><dd>{{ v.to }}</dd>{% if v.ready %}<dt>Goods ready</dt><dd>{{ v.ready }}</dd>{% endif %}
+{% if v.chosen and v.containers %}<dt>Loaded in</dt><dd>{{ v.containers|join(", ") }}</dd>{% endif %}{% if v.chosen and v.seals %}<dt>Seals</dt><dd>{{ v.seals|join(", ") }}</dd>{% endif %}</dl></section>
+
+{{ s.documents(v) }}
+{{ s.bottom(v, nonce, "The booking confirmation, the draft bill of lading, your invoice.") }}
+{% endblock %}

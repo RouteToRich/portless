@@ -1,46 +1,46 @@
 {% extends "base.html.j2" %}{% import "shared.html.j2" as s %}
 {% macro site_fields(site) %}
-<label>Date the goods are fully produced and at least {{ site.min_packed_pct }} % packed<input type="date" name="ready_date" value="{{ site.ready_date }}"></label>
-{% if site.address_fixed %}<p class="small">Inspection address: {{ site.address }}</p>{% else %}
-<label>Full address where the goods are inspected (street, town, PIN code)<textarea name="address" maxlength="300">{{ site.address }}</textarea></label>{% endif %}
+<label>{{ _("Date the goods are fully produced and at least {pct}% packed", pct=site.min_packed_pct) }}<input type="date" name="ready_date" value="{{ site.ready_date }}"></label>
+{% if site.address_fixed %}<p class="small">{{ _("Inspection address") }}: {{ site.address }}</p>{% else %}
+<label>{{ _("Full address where the goods are inspected (street, town, PIN code)") }}<textarea name="address" maxlength="300">{{ site.address }}</textarea></label>{% endif %}
 {% endmacro %}
 {% block body %}
 {{ s.top(v, message, problem) }}
 {% set o = v.order %}
 
-{% if o %}<section class="{{ 'next' if o.open }}"><h2>The order</h2>
-<dl><dt>Quantity</dt><dd>{{ "%g"|format(o.quantity_mt) }} MT</dd><dt>Your price</dt><dd>{{ o.price }} per MT, {{ o.terms }}</dd><dt>Total</dt><dd><b>{{ o.total }}</b></dd>
-{% if o.packing %}<dt>Packing</dt><dd>{{ o.packing }}</dd>{% endif %}</dl>
+{% if o %}<section class="{{ 'next' if o.open }}"><h2>{{ _("The order") }}</h2>
+<dl><dt>{{ _("Quantity") }}</dt><dd><bdi>{{ "%g"|format(o.quantity_mt) }} MT</bdi></dd><dt>{{ _("Your price") }}</dt><dd>{{ o.price }} {{ _("per MT") }}, {{ o.terms }}</dd><dt>{{ _("Total") }}</dt><dd><b>{{ o.total }}</b></dd>
+{% if o.packing %}<dt>{{ _("Packing") }}</dt><dd><bdi>{{ o.packing }}</bdi></dd>{% endif %}</dl>
 {% if o.open %}
-<p>Please answer within {{ o.hours }} hours. The purchase order follows once the payment is secured in escrow.</p>
+<p>{{ _("Please answer within {hours} hours. The purchase order follows once the payment is secured in escrow.", hours=o.hours) }}</p>
 <form method="post" action="{{ v.path }}/confirm"><input type="hidden" name="order" value="{{ o.ref }}">
-{{ s.who() }}{{ s.tick("We confirm this order at this price and quantity" ~ (", with this packing." if o.packing else ".")) }}<button type="submit">Confirm the order</button></form>
-<details><summary>We cannot take this order</summary><form method="post" action="{{ v.path }}/decline"><input type="hidden" name="order" value="{{ o.ref }}">
-<label>Why? Another price or date you could accept helps us.<textarea name="text" required minlength="3" maxlength="300"></textarea></label>
-<p class="small soft">We may then ask another supplier. If you only have a question, use "Ask us" below instead.</p><button class="quiet" type="submit">Decline the order</button></form></details>
-{% elif o.waiting %}<p>Your confirmation has reached us.</p>
-{% elif o.answer == "confirmed" %}<p>You confirmed this order.</p>
-{% elif o.answer in ("declined", "no_reply", "replaced", "cancelled") %}<p>This order is no longer open for you.</p>{% endif %}</section>
-{% elif not v.po %}<section><h2>The order</h2><p class="soft">Your order appears here once it is firm.</p></section>{% endif %}
+{{ s.who() }}{{ s.tick(_("We confirm this order at this price and quantity, with this packing.") if o.packing else _("We confirm this order at this price and quantity.")) }}<button type="submit">{{ _("Confirm the order") }}</button></form>
+<details><summary>{{ _("We cannot take this order") }}</summary><form method="post" action="{{ v.path }}/decline"><input type="hidden" name="order" value="{{ o.ref }}">
+<label>{{ _("Why? Another price or date you could accept helps us.") }}<textarea name="text" required minlength="3" maxlength="300"></textarea></label>
+<p class="small soft">{{ _("We may then ask another supplier. If you only have a question, use \"Ask us\" below instead.") }}</p><button class="quiet" type="submit">{{ _("Decline the order") }}</button></form></details>
+{% elif o.waiting %}<p>{{ _("Your confirmation has reached us.") }}</p>
+{% elif o.answer == "confirmed" %}<p>{{ _("You confirmed this order.") }}</p>
+{% elif o.answer in ("declined", "no_reply", "replaced", "cancelled") %}<p>{{ _("This order is no longer open for you.") }}</p>{% endif %}</section>
+{% elif not v.po %}<section><h2>{{ _("The order") }}</h2><p class="soft">{{ _("Your order appears here once it is firm.") }}</p></section>{% endif %}
 
-{% if v.po %}<section class="{{ 'next' if v.po.open }}"><h2>Purchase order</h2>
-<dl><dt>Number</dt><dd>{{ v.po.id }}</dd><dt>Total</dt><dd><b>{{ v.po.total }}</b> for {{ "%g"|format(v.po.quantity_mt) }} MT</dd>
-<dt>Port of loading</dt><dd>{{ v.po.port }}</dd><dt>Goods at port by</dt><dd>{{ v.po.deadline }}</dd>
-{% if v.po.packing %}<dt>Packing</dt><dd>{{ v.po.packing }}</dd>{% endif %}</dl>
-<p><a href="{{ v.path }}/doc/order" target="_blank" rel="noopener">Read the full purchase order</a></p>
+{% if v.po %}<section class="{{ 'next' if v.po.open }}"><h2>{{ _("Purchase order") }}</h2>
+<dl><dt>{{ _("Number") }}</dt><dd>{{ v.po.id }}</dd><dt>{{ _("Total") }}</dt><dd><b>{{ v.po.total }}</b>, <bdi>{{ "%g"|format(v.po.quantity_mt) }} MT</bdi></dd>
+<dt>{{ _("Port of loading") }}</dt><dd><bdi>{{ v.po.port }}</bdi></dd><dt>{{ _("Goods at port by") }}</dt><dd>{{ v.po.deadline }}</dd>
+{% if v.po.packing %}<dt>{{ _("Packing") }}</dt><dd><bdi>{{ v.po.packing }}</bdi></dd>{% endif %}</dl>
+<p><a href="{{ v.path }}/doc/order" target="_blank" rel="noopener">{{ _("Read the full purchase order") }}</a></p>
 {% if v.po.open %}<form method="post" action="{{ v.path }}/acknowledge"><input type="hidden" name="po" value="{{ v.po.id }}">
-{{ site_fields(v.site) }}{{ s.who() }}<button type="submit">Accept the purchase order</button></form>
-{% elif v.po.acknowledged %}<p>You accepted it.</p>{% endif %}</section>{% endif %}
+{{ site_fields(v.site) }}{{ s.who() }}<button type="submit">{{ _("Accept the purchase order") }}</button></form>
+{% elif v.po.acknowledged %}<p>{{ _("You accepted it.") }}</p>{% endif %}</section>{% endif %}
 
-{% if v.site.open and not (v.po and v.po.open) %}<section class="{{ 'next' if v.po and not (v.site.ready and v.site.complete) }}"><h2>Ready date and address</h2>
-<p class="soft">The inspector comes to this address once the goods are ready.</p>
-<form method="post" action="{{ v.path }}/site">{{ site_fields(v.site) }}<button type="submit">Save</button></form></section>
-{% elif v.site.booked or v.inspection.rows %}<section><h2>Inspection</h2>{{ s.inspections(v.inspection.rows) }}
-<dl>{% if v.site.ready %}<dt>Goods ready</dt><dd>{{ v.site.ready }}</dd>{% endif %}{% if v.site.address %}<dt>Address</dt><dd>{{ v.site.address }}</dd>{% endif %}</dl>
-<p class="small soft">To change the date or the address now, write to us below.</p></section>{% endif %}
+{% if v.site.open and not (v.po and v.po.open) %}<section class="{{ 'next' if v.po and not (v.site.ready and v.site.complete) }}"><h2>{{ _("Ready date and address") }}</h2>
+<p class="soft">{{ _("The inspector comes to this address once the goods are ready.") }}</p>
+<form method="post" action="{{ v.path }}/site">{{ site_fields(v.site) }}<button type="submit">{{ _("Save") }}</button></form></section>
+{% elif v.site.booked or v.inspection.rows %}<section><h2>{{ _("Inspection") }}</h2>{{ s.inspections(v.inspection.rows) }}
+<dl>{% if v.site.ready %}<dt>{{ _("Goods ready") }}</dt><dd>{{ v.site.ready }}</dd>{% endif %}{% if v.site.address %}<dt>{{ _("Address") }}</dt><dd><bdi>{{ v.site.address }}</bdi></dd>{% endif %}</dl>
+<p class="small soft">{{ _("To change the date or the address now, write to us below.") }}</p></section>{% endif %}
 
-{% if v.payments %}<section><h2>Payments to you</h2><ul class="list">{% for p in v.payments %}<li><b>{{ p.amount }}</b> {{ p.date }}{% if p.ref %} <span class="soft small">{{ p.ref }}</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% if v.payments %}<section><h2>{{ _("Payments to you") }}</h2><ul class="list">{% for p in v.payments %}<li><b>{{ p.amount }}</b> {{ p.date }}{% if p.ref %} <span class="soft small">{{ p.ref }}</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
 
 {{ s.documents(v) }}
-{{ s.bottom(v, nonce, "Photos of the production and packing, test reports, certificates.") }}
+{{ s.bottom(v, nonce, _("Photos of the production and packing, test reports, certificates.")) }}
 {% endblock %}

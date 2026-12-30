@@ -1,0 +1,44 @@
+{% extends "base.html.j2" %}{% import "shared.html.j2" as s %}
+{% macro schemes(all, ticked) %}{% for key, name in all.items() %}<label class="tick"><input type="checkbox" name="{{ key }}" value="yes"{% if name in ticked %} checked{% endif %}><span>{{ name }} is declared</span></label>{% endfor %}{% endmacro %}
+{% block body %}
+{{ s.top(v, message, problem) }}
+
+{% if v.can_send_checklist %}<section class="next"><h2>Shipping Bill checklist</h2>
+<p>Enter what your checklist says. We compare it with our papers; a person approves it before you file.</p>
+<form method="post" action="{{ v.path }}/checklist">
+<label>HS code on the checklist (8 digits)<input name="hs_code" inputmode="numeric" required maxlength="12"></label>
+<label>FOB value in {{ v.currency }}<input name="fob_value" inputmode="decimal" required maxlength="20"></label>
+{{ schemes(v.schemes, []) }}
+<label>Anything we should know<textarea name="text" maxlength="1000"></textarea></label>
+{{ s.who() }}<button type="submit">Send the checklist</button></form>
+<p class="small soft">You can also send the checklist as a PDF under "Photos and documents".</p></section>
+{% elif v.waiting %}<section><h2>Shipping Bill checklist</h2><p>We are checking it. Please do not file before we approve it.</p></section>
+{% elif not v.approved and not v.over %}<section><h2>Shipping Bill checklist</h2><p class="soft">The form opens here once the goods have passed the inspection.</p></section>{% endif %}
+
+{% if v.can_file %}<section class="next"><h2>Shipping Bill</h2>
+<p>{% if v.bill %}Shipping Bill {{ v.bill.number }} of {{ v.bill_day }} is recorded. Please add the Let Export Order date when customs gives it.{% else %}The checklist is approved. Please file, then enter the number here.{% endif %}</p>
+<form method="post" action="{{ v.path }}/shipping-bill">
+<label>Shipping Bill number<input name="number" inputmode="numeric" required maxlength="10" value="{{ v.bill.number if v.bill else '' }}"></label>
+<label>Shipping Bill date<input type="date" name="date" required value="{{ v.bill.date if v.bill else '' }}"></label>
+<label>Port code<input name="port_code" maxlength="6" placeholder="INNSA1" value="{{ (v.bill.port_code or '') if v.bill else '' }}"></label>
+<label>Let Export Order date (when given)<input type="date" name="leo_date"></label>
+{% if not v.bill %}{{ schemes(v.schemes, v.declare) }}{% endif %}
+<button type="submit">Save</button></form></section>
+{% elif v.bill %}<section><h2>Shipping Bill</h2><p>Number <b>{{ v.bill.number }}</b> of {{ v.bill_day }}{% if v.leo_day %}, Let Export Order on {{ v.leo_day }}{% endif %}.</p></section>{% endif %}
+
+<section><h2>What to declare</h2>
+<dl><dt>HS code</dt><dd>{{ v.hs_code }}</dd><dt>Quantity</dt><dd>{{ "%g"|format(v.quantity_mt) }} MT</dd>
+{% if v.invoice_value %}<dt>Invoice value</dt><dd>{{ v.invoice_value }}, {{ v.incoterm }}</dd>{% endif %}{% if v.fob_value %}<dt>FOB value</dt><dd>{{ v.fob_value }}</dd>{% endif %}
+{% if v.declare %}<dt>Incentives</dt><dd><b>{{ v.declare|join(", ") }}</b> (not declared means lost)</dd>{% endif %}
+{% if v.from %}<dt>Port of loading</dt><dd>{{ v.from }}</dd>{% endif %}<dt>Destination</dt><dd>{{ v.to }}</dd>
+{% if v.containers %}<dt>Containers</dt><dd>{{ v.containers|join(", ") }}</dd>{% endif %}{% if v.seals %}<dt>Seals</dt><dd>{{ v.seals|join(", ") }}</dd>{% endif %}</dl>
+<h2>Exporter</h2><dl>{% for key, label in (("name", "Name"), ("address", "Address"), ("iec", "IEC"), ("gstin", "GSTIN"), ("pan", "PAN"), ("ad_code", "AD code"), ("lut_arn", "LUT")) %}{% if v.exporter[key] %}<dt>{{ label }}</dt><dd>{{ v.exporter[key] }}</dd>{% endif %}{% endfor %}</dl></section>
+
+{% if v.can_charge %}<section><h2>Your invoice</h2><form method="post" action="{{ v.path }}/charges">
+<label>Total amount<input name="amount" inputmode="decimal" required maxlength="16"></label>
+<label>Currency<select name="currency"><option>INR</option><option>USD</option></select></label>
+<button class="quiet" type="submit">Save</button></form><p class="small soft">Please also send the invoice as a PDF below.</p></section>{% endif %}
+
+{{ s.documents(v) }}
+{{ s.bottom(v, nonce, "The checklist, the Shipping Bill, the Let Export Order, your invoice.") }}
+{% endblock %}

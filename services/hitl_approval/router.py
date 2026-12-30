@@ -441,6 +441,13 @@ async def api_kill_switch_set(body: KillSwitchRequest, user: AuthUser = Depends(
 # Daily operator digest
 # ---------------------------------------------------------------------------
 
+@router.get("/daily-list")
+async def api_daily_list(_user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """Everything that waits for a person, the most money first, each with a suggested answer."""
+    from shared.orchestration import daily_list
+    return await daily_list.build()
+
+
 @router.get("/digest")
 async def api_digest(format: str = "json") -> Any:
     """Preview today's operator digest (pending gates, deals per stage, stalls,

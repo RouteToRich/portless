@@ -243,7 +243,20 @@ async def handle_update(update: dict[str, Any]) -> str:
     message = update.get("message")
     if isinstance(message, dict) and str(message.get("text") or "").startswith("/start"):
         return await _start(message)
+    if isinstance(message, dict) and str(message.get("text") or "").split("@")[0].strip().lower() in ("today", "/today"):
+        return await _today(message)
     return "ignored"
+
+
+async def _today(message: dict[str, Any]) -> str:
+    """The daily list, for linked staff, in their own chat with the bot or in the operator chat."""
+    from shared.orchestration import daily_list
+    chat = message.get("chat") or {}
+    who = await _get(f"user:{(message.get('from') or {}).get('id')}")
+    if who is None or not _is_staff(who["email"]) or (chat.get("type") != "private" and str(chat.get("id")) != telegram.chat_id()):
+        return "ignored"
+    await telegram.send_message(daily_list.render(await daily_list.build(), most=12), to=chat["id"])
+    return "today"
 
 
 async def _start(message: dict[str, Any]) -> str:

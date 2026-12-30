@@ -91,6 +91,22 @@ Switch first (see `RUNBOOKS.md`).
   Telegram and there, whether it may do that step by itself. Payments and compliance are never offered. One rejection or one
   failure and it asks again.
 
+- **Today** (first page in the menu). Everything that waits for you, the most money first, with a suggestion and an Open button.
+  The same list comes with the morning Telegram message, or write `today` to the bot. The suggestion comes from fixed rules; you
+  decide. If a part could not be read, the page says which.
+- **Files from the other side.** A PDF is compared with the order when it arrives. Only a difference needs you: "Ask to correct
+  it" or "Fine as it is". A scan or a photo cannot be compared; look at a scan yourself.
+- **Customs agent and forwarders.** Each gets its own link in our e-mail. The agent enters the checklist, the Shipping Bill and the
+  clearance; you approve the checklist before it files. Forwarders enter rates; after the inspection, "Take this quote" on the
+  deal page asks that one to book.
+- **Requests from buyers** (Prospects). Put the page address on your website, signature and business card. A company must confirm
+  its mailbox first. A company whose checks are clear becomes a prospect by itself; the rest wait for "Start prospect" or "Refuse".
+- **Yearly agreement** (completed deal, Logistics tab). Quantity, rhythm, period and price rule; read the document, then Send. The
+  buyer accepts on its page. With a named index, enter its new value before each delivery ("New value"), or the next order waits.
+  Have a lawyer read the first one.
+- **Languages.** Buyers and suppliers can switch their page to Arabic, Hindi or Tamil; our order e-mails then follow. Invoices and
+  agreements stay in English, and the English text counts. Have a native speaker read each language once.
+
 ## WhatsApp (optional)
 
 Buyers and suppliers can ask for WhatsApp news on their private page. The message says there is news and carries the link to the
@@ -101,6 +117,7 @@ page, no price. Setup, once:
 2. Create a message template named `order_update`, category Utility, language English (`en`), with this body:
    `News on your order {{1}}: {{2}}. Your private page: {{3}} . Reply STOP to get no more messages.`
    Sample values: `DEAL-1234`, `your invoice is ready to read and accept`, and a page link. Wait for Meta's approval.
+   For Arabic, Hindi or Tamil add the same template in that language and list the approved ones in `WHATSAPP_TEMPLATE_LANGUAGES`.
 3. Create a system user with a permanent token for `whatsapp_business_messaging`. Set `WHATSAPP_ACCESS_TOKEN`,
    `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` and a long random `WHATSAPP_VERIFY_TOKEN` on the server and redeploy.
 4. System Health > Connections > WhatsApp shows the webhook address. Enter it with the verify token in the app's WhatsApp

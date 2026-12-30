@@ -1,0 +1,5 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ _("Confirm your request") }}{% endblock %}
+{% block body %}<header><b>{{ brand }}</b></header><section class="next"><h1>{{ _("Confirm your request") }}</h1>
+<dl><dt>{{ _("Product") }}</dt><dd><bdi>{{ row.product }}</bdi></dd><dt>{{ _("Quantity") }}</dt><dd><bdi>{{ "%g"|format(row.quantity_mt) }} MT</bdi></dd><dt>{{ _("Port") }}</dt><dd><bdi>{{ row.port }}</bdi></dd><dt>{{ _("Company name") }}</dt><dd><bdi>{{ row.company }}</bdi></dd></dl>
+<form method="post" action="{{ path }}"><button type="submit">{{ _("Yes, look for an offer") }}</button></form></section>{% endblock %}

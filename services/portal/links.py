@@ -1,6 +1,7 @@
 """The private page of one party of one deal: its link, and what we keep about it.
 
-``{public address}/p/{deal}/{role}/{signature}``, role ``buyer`` | ``supplier`` | ``leg-<leg id>``.
+``{public address}/p/{deal}/{role}/{signature}``, role ``buyer`` | ``supplier`` | ``leg-<leg id>`` |
+``customs`` (the customs agent) | ``freight-<forwarder id>``.
 There is no sign-in: whoever holds the link acts for that company, exactly like whoever can read its
 mailbox. So the link goes only to that mailbox, and the signature covers the deal, the role, the
 address it was sent to and a version number. A replaced supplier or a corrected address ends the old
@@ -27,8 +28,10 @@ logger = logging.getLogger(__name__)
 
 PREFIX = "/p/"
 BUYER, SUPPLIER, LEG = "buyer", "supplier", "leg-"
+CUSTOMS, FREIGHT = "customs", "freight"
+_FORWARDER = f"{FREIGHT}-"
 _COLLECTION = "party_pages"
-_ROLE = re.compile(r"^(buyer|supplier|leg-[A-Za-z0-9_-]{1,60})$")
+_ROLE = re.compile(r"^(buyer|supplier|customs|(?:leg|freight)-[A-Za-z0-9_-]{1,60})$")
 _memory: dict[str, dict[str, Any]] = {}
 
 
@@ -46,11 +49,22 @@ class Page:
 
     @property
     def side(self) -> str:
-        return BUYER if self.role == BUYER else SUPPLIER
+        return side_of(self.role)
 
     @property
     def leg_id(self) -> str | None:
         return self.role[len(LEG):] if self.role.startswith(LEG) else None
+
+    @property
+    def forwarder_id(self) -> str | None:
+        return self.role[len(_FORWARDER):] if self.role.startswith(_FORWARDER) else None
+
+
+def side_of(role: str) -> str:
+    """buyer | supplier | customs | freight"""
+    if role.startswith(_FORWARDER):
+        return FREIGHT
+    return role if role in (BUYER, CUSTOMS) else SUPPLIER
 
 
 def now() -> datetime:
@@ -94,11 +108,31 @@ async def change(deal_id: str, role: str, *, set_: dict[str, Any] | None = None,
     await col.update_one({"_id": key}, update, upsert=True)
 
 
+async def change_file(deal_id: str, role: str, file_id: str, fields: dict[str, Any]) -> bool:
+    """Set fields on one sent file, leaving the others alone."""
+    key, col = f"{deal_id}:{role}", _collection()
+    if col is None:
+        row = next((f for f in _memory.get(key, {}).get("files", []) if f["id"] == file_id), None)
+        if row is not None:
+            row.update(fields)
+        return row is not None
+    done = await col.update_one({"_id": key, "files.id": file_id}, {"$set": {f"files.$.{k}": v for k, v in fields.items()}})
+    return done.matched_count > 0
+
+
 async def states(deal_id: str) -> list[dict[str, Any]]:
     col = _collection()
     if col is None:
         return [dict(v) for v in _memory.values() if v.get("deal_id") == deal_id]
     return [d async for d in col.find({"deal_id": deal_id})]
+
+
+async def with_files() -> set[str]:
+    """The deals somebody sent a file for."""
+    col = _collection()
+    if col is None:
+        return {str(v["deal_id"]) for v in _memory.values() if v.get("files")}
+    return {str(x) for x in await col.distinct("deal_id", {"files.0": {"$exists": True}})}
 
 
 async def states_with_phone(e164: str) -> list[dict[str, Any]]:
@@ -146,7 +180,10 @@ def roles(deal: Any) -> list[str]:
     """The pages this deal has: with several suppliers, one per supplier."""
     from shared.orchestration import supplier_legs
     legs = supplier_legs.active_legs(deal) if deal.supplier_legs else []
-    return [BUYER, *([f"{LEG}{x.leg_id}" for x in legs] if legs else [SUPPLIER])]
+    out = [BUYER, *([f"{LEG}{x.leg_id}" for x in legs] if legs else [SUPPLIER])]
+    if deal.cha.get("agent_email"):
+        out.append(CUSTOMS)
+    return out + [f"{_FORWARDER}{r['forwarder_id']}" for r in deal.freight_rfq.get("requests") or []]
 
 
 async def recipient(deal: Any, role: str) -> str | None:
@@ -156,6 +193,10 @@ async def recipient(deal: Any, role: str) -> str | None:
     if role.startswith(LEG):
         from shared.orchestration import supplier_legs
         email = getattr(supplier_legs.leg(deal, role[len(LEG):]), "email", None)
+    elif role == CUSTOMS:
+        email = deal.cha.get("agent_email")
+    elif role.startswith(_FORWARDER):
+        email = next(r["email"] for r in deal.freight_rfq["requests"] if r["forwarder_id"] == role[len(_FORWARDER):])
     else:
         session = await _session(deal.deal_id)
         email = getattr(session, "buyer_email" if role == BUYER else "seller_email", None) if session else None
@@ -164,10 +205,10 @@ async def recipient(deal: Any, role: str) -> str | None:
     return email if "@" in email else None
 
 
-async def role_of(deal: Any, side: str, address: str | None) -> str | None:
-    """Which page of the deal belongs to this address, if any."""
+async def role_of(deal: Any, side: str | None, address: str | None) -> str | None:
+    """Which page of the deal (of any side when ``side`` is None) belongs to this address, if any."""
     for role in roles(deal):
-        if (role == BUYER) == (side == BUYER) and await recipient(deal, role) == str(address or "").strip().lower():
+        if side in (None, side_of(role)) and await recipient(deal, role) == str(address or "").strip().lower():
             return role
     return None
 
@@ -178,41 +219,65 @@ async def _sign(deal_id: str, role: str, email: str) -> str:
     return hmac.new(await _secret(), text.encode(), hashlib.sha256).hexdigest()[:40]
 
 
-async def link(deal: Any, role: str) -> str | None:
-    """The full address of the page, or None when it cannot be reached or has no owner."""
+async def url(deal_id: str, role: str, email: str | None) -> str | None:
+    """The page's address for this mailbox. It opens only while the mailbox is still the page's own."""
     base = public_url.base()
-    email = await recipient(deal, role)
     if not public_url.is_public_https(base) or not email:
         return None
-    return f"{base}{PREFIX}{deal.deal_id}/{role}/{await _sign(deal.deal_id, role, email)}"
+    return f"{base}{PREFIX}{deal_id}/{role}/{await _sign(deal_id, role, email.strip().lower())}"
 
 
-async def link_to(deal_id: str, side: str, address: str | None) -> str | None:
-    """The link for an e-mail about to go to ``address``: only when the page is that address's own."""
+async def link(deal: Any, role: str) -> str | None:
+    """The full address of the page, or None when it cannot be reached or has no owner."""
+    return await url(deal.deal_id, role, await recipient(deal, role))
+
+
+_DOES = {
+    BUYER: "Your private page for this order, where you can read and accept the invoice, pay, and follow the shipment:",
+    SUPPLIER: "Your private page for this order, where you can confirm the order, give the ready date and address, and send "
+              "photos and documents:",
+    CUSTOMS: "Your private page for this shipment, where you can download the papers, send us the checklist, and enter the "
+             "Shipping Bill:",
+    FREIGHT: "Your private page for this shipment, where you can enter your rates and, once we book with you, the booking:",
+}
+_KEEP = "It needs no password, so please share it only inside your company."
+
+
+async def line_for(deal_id: str, side: str, address: str | None, news: str | None = None) -> str:
+    """The paragraph for an e-mail, empty when there is no link. A party that reads its page in
+    another language gets the news of this e-mail in that language too, above the English one."""
     from services.deals.service import get_deal  # type: ignore[import]
+
+    from . import i18n
     try:
         deal = await get_deal(deal_id)
         role = await role_of(deal, side, address)
-        return await link(deal, role) if role else None
+        page = await link(deal, role) if role else None
+        lang = (await state(deal_id, role)).get("lang") if role else None
     except Exception as exc:  # noqa: BLE001 - the e-mail goes out without a link
         logger.warning("Private page: no link for the %s of %s (%s)", side, deal_id, type(exc).__name__)
-    return None
-
-
-async def line_for(deal_id: str, side: str, address: str | None) -> str:
-    """The paragraph for an e-mail, empty when there is no link."""
-    url = await link_to(deal_id, side, address)
-    if not url:
         return ""
-    does = ("read and accept the invoice, pay, and follow the shipment" if side == BUYER else
-            "confirm the order, give the ready date and address, and send photos and documents")
-    return (f"\n\nYour private page for this order, where you can {does}:\n{url}\n"
-            "It needs no password, so please share it only inside your company.")
+    if not page:
+        return ""
+    para = f"\n\n{_DOES[side]}\n{page}\n{_KEEP}"
+    if lang and lang != "en":
+        told = f"{i18n.t('News on your order {order}: {news}', lang, order=deal_id, news=i18n.t(news, lang))}\n" if news else ""
+        para += f"\n\n{told}{i18n.t(_DOES[side], lang)}\n{page}\n{i18n.t(_KEEP, lang)}"
+    return para
 
 
-async def add_to_body(body: str, deal_id: str, side: str, address: str | None) -> str:
+async def paragraph(deal_id: str, role: str, email: str) -> str:
+    """The same for a customs agent or forwarder who is only now being given the job."""
+    page = await url(deal_id, role, email)
+    return f"\n\n{_DOES[side_of(role)]}\n{page}\n{_KEEP}" if page else ""
+
+
+async def add_to_body(body: str, deal_id: str, side: str, address: str | None, news: str | None = None) -> str:
     """The e-mail with the page paragraph just above its signature."""
-    para = await line_for(deal_id, side, address)
+    return with_paragraph(body, await line_for(deal_id, side, address, news))
+
+
+def with_paragraph(body: str, para: str) -> str:
     if not para:
         return body
     from shared import company_profile

@@ -248,6 +248,8 @@ async def send_pack(deal_id: str, *, by: str, port: str | None = None) -> dict[s
     kyc = await kyc_status(agent["agent_id"])
     schemes = await incentives_to_declare(getattr(deal, "hs_code", None))
     body = pack_body(deal, agent, await _documents(deal_id), schemes, await _loading(deal_id))
+    from services.portal import links  # type: ignore[import]
+    body = links.with_paragraph(body, await links.paragraph(deal_id, links.CUSTOMS, agent["email"]))
     subject = f"Shipping Bill — {deal_id} {subject_token(deal_id)}"
     delivered = False
     try:
@@ -325,18 +327,23 @@ async def handle_reply(deal_id: str, from_address: str, body: str | None) -> dic
     return {"handled": False, "reason": "no Shipping Bill number or checklist in the reply"}
 
 
-async def open_checklist_gate(deal: Any, cha: dict[str, Any], body: str) -> Any:
+async def open_checklist_gate(deal: Any, cha: dict[str, Any], body: str, *, differences: list[str] | None = None) -> Any:
+    """``differences``: the checklist was filled in on the agent's page and compared with our papers
+    (an empty list: everything equals); None: it came as free text and has to be read."""
     from shared.orchestration.continuations import _create_gate
     cha.update(checklist_received_at=datetime.now(timezone.utc).isoformat(), status="checklist_received")
     await _save(deal.deal_id, cha)
     return await _create_gate(
         deal.deal_id, ACTION, f"{cha.get('agent_firm') or 'CHA'} sent the Shipping Bill checklist for {deal.deal_id} — "
-        "check HS code, FOB value, incentives declared, then approve filing",
+        + ("check HS code, FOB value, incentives declared, then approve filing" if differences is None else
+           f"it differs from our papers: {'; '.join(differences)}" if differences else
+           "HS code, FOB value and incentives equal our papers"),
         None, {"deal_id": deal.deal_id, "agent_email": cha.get("agent_email"), "checklist": body[:4000],
                "incentives_to_declare": cha.get("incentives_to_declare") or []},
         f"cha-checklist-{deal.deal_id}-{cha.get('checklist_received_at', '')[:16]}", autonomy_level="L0", deal=deal,
-        risk_flags=["incentive_not_in_checklist"] if any(
-            not _SCHEMES[s].search(body) for s in cha.get("incentives_to_declare") or [] if s in _SCHEMES) else None)
+        risk_flags=(["incentive_not_in_checklist"] if any(
+            not _SCHEMES[s].search(body) for s in cha.get("incentives_to_declare") or [] if s in _SCHEMES) else [])
+        + ([] if differences is None else ["checklist_differs"] if differences else ["checklist_equals_papers"]))
 
 
 async def approve_filing(deal_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -346,12 +353,14 @@ async def approve_filing(deal_id: str, payload: dict[str, Any]) -> dict[str, Any
     try:
         from services.email_gateway.schemas import SendEmailRequest  # type: ignore[import]
         from services.email_gateway.sender import send_email  # type: ignore[import]
+        from services.portal import links  # type: ignore[import]
         from shared import company_profile
         await send_email(SendEmailRequest(
             to_address=cha.get("agent_email") or payload.get("agent_email"),
             subject=f"Re: Shipping Bill — {deal_id} {subject_token(deal_id)} — checklist approved",
-            body="The checklist is approved — please file the Shipping Bill and reply with its number, date, "
-                 "port code and LEO date.\n\n" + company_profile.signature(),
+            body=await links.add_to_body(
+                "The checklist is approved — please file the Shipping Bill and reply with its number, date, "
+                "port code and LEO date.\n\n" + company_profile.signature(), deal_id, links.CUSTOMS, cha.get("agent_email")),
             email_id=f"CHAOK{deal_id.replace('-', '')[-10:]}"))
     except Exception as exc:  # noqa: BLE001
         logger.warning("CHA: filing approval for %s not e-mailed: %s", deal_id, exc)

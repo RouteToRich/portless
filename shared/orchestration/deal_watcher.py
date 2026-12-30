@@ -598,6 +598,15 @@ async def sweep_stalled_deals(now: datetime | None = None, *, data_jobs: bool = 
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: standing orders failed: %s", exc)
 
+    # Requests from the public page nobody confirmed, or refused, are deleted (buyer_requests.py).
+    try:
+        from services.portal import buyer_requests  # type: ignore[import]
+        gone = await _once("buyer_requests_clean_up", _DAY, lambda: buyer_requests.clean_up(now))
+        if gone:
+            counts["buyer_requests_deleted"] = gone
+    except Exception as exc:  # noqa: BLE001
+        logger.error("DealWatcher: clean-up of buyer requests failed: %s", exc)
+
     # Interested buyer, no supplier quote after the stall period: widen the RFQ (sourcing_agent.py).
     try:
         from shared.orchestration import sourcing_agent

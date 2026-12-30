@@ -62,6 +62,8 @@ class StandingOrder(StandingOrderIn):
     market: str
     day: int
     """Day of the month it was started on, so 31 January is followed by 28 February and 31 March."""
+    contract_id: str | None = None
+    """The yearly agreement whose price rule sets each price (contracts.py)."""
     status: Literal["active", "paused", "ended"] = "active"
     opened: int = 0
     running_since: datetime | None = None
@@ -155,7 +157,8 @@ async def get(order_id: str) -> StandingOrder:
 
 # -- make / change -----------------------------------------------------------
 
-async def create(deal_id: str, body: StandingOrderIn, *, by: str) -> StandingOrder:
+async def create(deal_id: str, body: StandingOrderIn, *, by: str, contract_id: str | None = None,
+                 day: int | None = None) -> StandingOrder:
     from services.deals.service import get_deal  # type: ignore[import]
     from shared.orchestration import deal_limits
     from shared.orchestration.reorders import _party, _status
@@ -180,7 +183,7 @@ async def create(deal_id: str, body: StandingOrderIn, *, by: str) -> StandingOrd
     order = StandingOrder(
         **body.model_dump(), order_id=f"SO-{uuid4().hex[:8].upper()}", source_deal_id=deal_id, buyer=buyer.legal_name,
         buyer_email=buyer.email.lower(), supplier=getattr(supplier, "legal_name", None), hs_code=deal.hs_code,
-        market=deal.market, day=body.next_date.day, created_by=by, created_at=_now(), updated_at=_now())
+        market=deal.market, day=day or body.next_date.day, contract_id=contract_id, created_by=by, created_at=_now(), updated_at=_now())
     await _insert(order)
     return order
 
@@ -218,7 +221,7 @@ async def _last_done(order: StandingOrder) -> tuple[str, str | None]:
 
 async def open_next(order_id: str, *, by: str = "standing_order", now: datetime | None = None) -> StandingRun | None:
     """Open the due order. None when another instance took it, or it is not active."""
-    from shared.orchestration import deal_limits, kill_switch, reorder_agent
+    from shared.orchestration import contracts, deal_limits, kill_switch, reorder_agent
     order = await get(order_id)
     now = now or _now()
     if order.status != "active":
@@ -244,12 +247,17 @@ async def open_next(order_id: str, *, by: str = "standing_order", now: datetime 
 
     try:
         source, wait = await _last_done(order)
+        price, basis = order.buyer_price_usd, None
+        if order.contract_id and not wait:
+            price, basis = await contracts.price_now(await contracts.get(order.contract_id), now.date())
         if wait:
             run.problem = f"Not opened: {wait}."
+        elif order.contract_id and price is None:
+            run.problem = f"No offer sent: {basis}."
         else:
             res = await reorder_agent.offer_repeat(source, by=by, quantity_mt=order.quantity_mt,
-                                                   buyer_price_usd=order.buyer_price_usd, on_opened=prepare,
-                                                   regular=True)
+                                                   buyer_price_usd=price, on_opened=prepare,
+                                                   regular=True, price_basis=basis)
             if not res.get("offered"):
                 run.problem = f"No offer sent: {res.get('reason')}."
     except Exception as exc:  # noqa: BLE001

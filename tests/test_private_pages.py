@@ -524,10 +524,10 @@ def test_only_photos_and_pdfs_up_to_four_megabytes(world, monkeypatch):
     kept = AsyncMock(return_value="file:///kept")
     monkeypatch.setattr("services.shield_link.qc.store_report", kept)
     url = _url(world, "supplier") + "/files"
-    assert world.client.post(url + "?name=../../etc/pa<b>.exe", content=JPG).json() == {"saved": True}
+    assert world.client.post(url + "?name=../../etc/pa<b>.exe", content=JPG).json() == {"saved": True, "differs": False}
     [row] = run(links.state("D-1", "supplier"))["files"]
     assert row["name"].endswith(".jpg") and "/" not in row["name"] and "<" not in row["name"] and row["mime"] == "image/jpeg"
-    assert world.client.post(url, content=JPG).json() == {"saved": False}
+    assert world.client.post(url, content=JPG).json() == {"saved": False, "differs": False}
     assert world.client.post(url, content=b"<html>").status_code == 422
     assert world.client.post(url, content=JPG + b"0" * files.MAX_BYTES).status_code == 413
     for data in (b"\x89PNG\r\n\x1a\n1", b"RIFF1234WEBP", b"%PDF-1.7"):

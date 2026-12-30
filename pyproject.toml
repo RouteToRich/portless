@@ -27,6 +27,8 @@ dependencies = [
     "google-api-python-client>=2.100",
     "google-auth>=2.23",
     "google-auth-oauthlib>=1.2",
+    "python-multipart>=0.0.9",
+    "pypdf>=5.1",
 ]
 
 [tool.setuptools.packages.find]

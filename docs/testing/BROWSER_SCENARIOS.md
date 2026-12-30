@@ -712,6 +712,48 @@ Feature: Trading with fewer clicks
     Given 20 negotiation e-mails on 3 deals were approved without a change
     When I click "Do it by itself" on Autonomy Settings and confirm
     Then the next one goes out without asking, and one with a warning still waits
+
+  @TC-WEB-064 @P0 @positive
+  Scenario: A wrong certificate is noticed at once
+    Given I open the supplier's page of deal "D1" with an order of 100 MT
+    When I send a PDF invoice that says 90 MT
+    Then the page says the document says 90 MT and the order says 100 MT, and the console Today page lists it
+
+  @TC-WEB-065 @P0 @positive
+  Scenario: Start the day from one list
+    Given an approval over 77000 USD and a request without a price wait
+    When I open Today
+    Then the approval is first with its suggestion, and "Open" shows that approval
+
+  @TC-WEB-066 @P0 @security
+  Scenario: The customs agent files with our approval
+    Given the papers of deal "D1" went to the customs agent and I open its link
+    When I send a checklist with another FOB value
+    Then the approval names the difference, and I cannot enter the Shipping Bill before it is approved
+
+  @TC-WEB-067 @P1 @positive
+  Scenario: Take a forwarder's quote
+    Given two forwarders entered rates on their pages and the goods passed the inspection
+    When I click "Take this quote" on the deal page and confirm
+    Then that forwarder sees the booking form, and the other never sees a rate that is not its own
+
+  @TC-WEB-068 @P1 @positive
+  Scenario: A yearly agreement
+    Given deal "D1" is PAID and I made and sent a yearly agreement
+    When the buyer accepts it on its page
+    Then a standing order starts and each delivery still gets its own invoice
+
+  @TC-WEB-069 @P0 @security
+  Scenario: A company asks for an offer
+    Given I open "/request" without signing in
+    When I send the form, open the link from the mailbox and press the button
+    Then a verified company becomes a prospect, and one with a free mailbox waits on the Prospects page
+
+  @TC-WEB-070 @P1 @positive
+  Scenario: The buyer reads Arabic
+    Given I open the buyer's page at 390 px width
+    When I choose Arabic
+    Then the page reads from right to left, the figures are unchanged and the next order e-mail is in Arabic
 ```
 
 ## 5. Order of work

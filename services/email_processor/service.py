@@ -316,8 +316,12 @@ async def _process_inbound(
         return ProcessingResult(inbound_id=inbound_id, status=status, message=note)
 
     # ── Third-party threads: customs broker, Indian missions, government enquiry portals ──
+    from services.portal import files  # type: ignore[import]
     third = await _third_party_thread(record, raw)
     if third is not None:
+        from shared.orchestration import cha, freight_procurement
+        await files.from_email(cha.parse_token(raw.subject) or freight_procurement.parse_token(raw.subject),
+                               raw.from_address, raw.attachments)
         return third
 
     # ── Map to negotiation session ─────────────────────────────────────────
@@ -351,6 +355,7 @@ async def _process_inbound(
 
     # ── A supplier leg of a composed deal answering on its own thread ──────
     if getattr(mapping, "leg_id", None) and not mapping.negotiation_id:
+        await files.from_email(mapping.leg_deal_id, raw.from_address, raw.attachments)
         return await _handle_leg_reply(record, raw, mapping)
 
     # ── Supplier quote replying to an RFQ e-mail (sourcing stage) ──────────
@@ -417,6 +422,9 @@ async def _process_inbound(
         )
     except Exception as exc:
         logger.debug("record_inbound_email (non-fatal): %s", exc)
+
+    # Certificates, invoices and reports attached to it are compared with the order.
+    await files.from_email(deal_id, raw.from_address, raw.attachments)
 
     # The deal's own supplier, verified: its facility address (where the goods are
     # inspected) is read from whatever it writes, at any stage.

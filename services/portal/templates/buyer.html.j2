@@ -3,64 +3,75 @@
 {{ s.top(v, message, problem) }}
 {% set inv = v.invoice %}
 
+{% if v.contract %}{% set c = v.contract %}<section class="{{ 'next' if c.can_accept }}"><h2>{{ _("Yearly agreement") }}</h2>
+<dl><dt>{{ _("Each delivery") }}</dt><dd><bdi>{{ "%g"|format(c.quantity_mt) }} MT</bdi>, {{ c.rhythm }}</dd><dt>{{ _("From") }}</dt><dd>{{ c.start }}</dd><dt>{{ _("Until") }}</dt><dd>{{ c.end }}</dd>
+<dt>{{ _("Price today") }}</dt><dd>{{ c.price }} {{ _("per MT") }}, {{ c.incoterm }}</dd>
+{% if c.indexed %}<dt>{{ _("Price rule") }}</dt><dd>{{ _("It follows {index}: {share}% of each change is passed on, never below {low} and never above {high}.", index=c.index_name, share=c.share, low=c.low, high=c.high) }}</dd>
+{% else %}<dt>{{ _("Price rule") }}</dt><dd>{{ _("The price is fixed for the whole agreement.") }}</dd>{% endif %}</dl>
+<p><a href="{{ v.path }}/doc/contract" target="_blank" rel="noopener">{{ _("Read the full agreement {id}", id=c.id) }}</a></p>
+{% if c.can_accept %}<form method="post" action="{{ v.path }}/accept-contract"><input type="hidden" name="document" value="{{ c.hash }}">
+{{ s.who() }}{{ s.tick(_("I have read the agreement and accept it for my company.")) }}<button type="submit">{{ _("Accept the agreement") }}</button></form>
+{% elif c.accepted %}<p>{{ _("Accepted on {date}.", date=c.accepted) }} {{ _("Before each delivery you get an invoice to accept, as before.") }}</p>
+{% else %}<p>{{ _("This agreement is no longer open.") }}</p>{% endif %}</section>{% endif %}
+
 {% if v.goods and (v.goods.open or v.goods.waiting or v.goods.disputed or v.goods.accepted) %}
-<section class="{{ 'next' if v.goods.open }}"><h2>The goods</h2>
-{% if v.goods.accepted %}<p>You accepted the goods on {{ v.goods.accepted }}.</p>
-{% elif v.goods.disputed %}<p>You reported a problem. The remaining payment is on hold while we solve it with you. Photos help: send them below.</p>
+<section class="{{ 'next' if v.goods.open }}"><h2>{{ _("The goods") }}</h2>
+{% if v.goods.accepted %}<p>{{ _("You accepted the goods on {date}.", date=v.goods.accepted) }}</p>
+{% elif v.goods.disputed %}<p>{{ _("You reported a problem. The remaining payment is on hold while we solve it with you. Photos help: send them below.") }}</p>
 {% else %}
-{% if v.goods.waiting %}<p>Your acceptance has reached us.</p>{% else %}
-<p>Please check the goods{% if v.goods.until %} by <b>{{ v.goods.until }}</b>{% endif %}. After that date they count as accepted and the last part of the payment is released.</p>
-<form method="post" action="{{ v.path }}/accept-goods">{{ s.who() }}{{ s.tick("The goods arrived as ordered and we accept them.") }}<button type="submit">Accept the goods</button></form>{% endif %}
-<details><summary>There is a problem with the goods</summary>
-<form method="post" action="{{ v.path }}/problem">{{ s.who() }}<label>What is wrong?<textarea name="text" required minlength="10" maxlength="2000"></textarea></label>
-<p class="small soft">This stops the release of the remaining payment until it is solved.</p><button class="quiet" type="submit">Report the problem</button></form></details>
+{% if v.goods.waiting %}<p>{{ _("Your acceptance has reached us.") }}</p>{% else %}
+<p>{% if v.goods.until %}{{ _b("Please check the goods by {date}.", date=v.goods.until) }}{% else %}{{ _("Please check the goods.") }}{% endif %} {{ _("After that date they count as accepted and the last part of the payment is released.") }}</p>
+<form method="post" action="{{ v.path }}/accept-goods">{{ s.who() }}{{ s.tick(_("The goods arrived as ordered and we accept them.")) }}<button type="submit">{{ _("Accept the goods") }}</button></form>{% endif %}
+<details><summary>{{ _("There is a problem with the goods") }}</summary>
+<form method="post" action="{{ v.path }}/problem">{{ s.who() }}<label>{{ _("What is wrong?") }}<textarea name="text" required minlength="10" maxlength="2000"></textarea></label>
+<p class="small soft">{{ _("This stops the release of the remaining payment until it is solved.") }}</p><button class="quiet" type="submit">{{ _("Report the problem") }}</button></form></details>
 {% endif %}</section>{% endif %}
 
-<section class="{{ 'next' if inv and inv.can_accept }}"><h2>Invoice</h2>
-{% if not inv %}<p class="soft">Your invoice appears here once the price is agreed.</p>
+<section class="{{ 'next' if inv and inv.can_accept }}"><h2>{{ _("Invoice") }}</h2>
+{% if not inv %}<p class="soft">{{ _("Your invoice appears here once the price is agreed.") }}</p>
 {% else %}
-<dl><dt>Price</dt><dd>{{ inv.price }} per MT, {{ inv.terms }}</dd><dt>Total</dt><dd><b>{{ inv.total }}</b></dd>
-{% if inv.packing %}<dt>Packing</dt><dd>{{ inv.packing }}</dd>{% endif %}
-<dt>Inspection</dt><dd>{{ v.inspection.plan }}</dd>
-{% if v.escrow.name %}<dt>Payment held by</dt><dd>{{ v.escrow.name }}</dd>{% endif %}
-{% if not inv.accepted %}<dt>Valid until</dt><dd>{{ inv.valid_until }}</dd>{% endif %}</dl>
-<p><a href="{{ v.path }}/doc/invoice" target="_blank" rel="noopener">Read the full invoice {{ inv.id }}</a></p>
-{% if inv.accepted %}<p>Accepted{% if inv.accepted_on %} on {{ inv.accepted_on }}{% endif %}.</p>
-{% elif inv.waiting %}<p>Your acceptance has reached us. The payment details follow here and by e-mail.</p>
-{% elif inv.expired %}<p class="note warn">This invoice is no longer valid. Write to us below and we will renew it.</p>
+<dl><dt>{{ _("Price") }}</dt><dd>{{ inv.price }} {{ _("per MT") }}, {{ inv.terms }}</dd><dt>{{ _("Total") }}</dt><dd><b>{{ inv.total }}</b></dd>
+{% if inv.packing %}<dt>{{ _("Packing") }}</dt><dd><bdi>{{ inv.packing }}</bdi></dd>{% endif %}
+<dt>{{ _("Inspection") }}</dt><dd>{{ v.inspection.plan }}</dd>
+{% if v.escrow.name %}<dt>{{ _("Payment held by") }}</dt><dd>{{ v.escrow.name }}</dd>{% endif %}
+{% if not inv.accepted %}<dt>{{ _("Valid until") }}</dt><dd>{{ inv.valid_until }}</dd>{% endif %}</dl>
+<p><a href="{{ v.path }}/doc/invoice" target="_blank" rel="noopener">{{ _("Read the full invoice {id}", id=inv.id) }}</a></p>
+{% if inv.accepted %}<p>{% if inv.accepted_on %}{{ _("Accepted on {date}.", date=inv.accepted_on) }}{% else %}{{ _("Accepted.") }}{% endif %}</p>
+{% elif inv.waiting %}<p>{{ _("Your acceptance has reached us. The payment details follow here and by e-mail.") }}</p>
+{% elif inv.expired %}<p class="note warn">{{ _("This invoice is no longer valid. Write to us below and we will renew it.") }}</p>
 {% elif inv.can_accept %}
 {% if v.escrow.can_choose and v.escrow.options|length > 1 %}
-<form method="post" action="{{ v.path }}/escrow"><p>Who should hold your payment until each step is proven?</p>
+<form method="post" action="{{ v.path }}/escrow"><p>{{ _("Who should hold your payment until each step is proven?") }}</p>
 {% for o in v.escrow.options %}<label class="tick"><input type="radio" name="provider" value="{{ o.key }}"{% if o.key == v.escrow.chosen %} checked{% endif %} required><span>{{ o.name }}</span></label>{% endfor %}
-<button class="quiet" type="submit">Use this one</button></form><br>{% endif %}
+<button class="quiet" type="submit">{{ _("Use this one") }}</button></form><br>{% endif %}
 <form method="post" action="{{ v.path }}/accept-invoice"><input type="hidden" name="document" value="{{ inv.hash }}">
-{{ s.who() }}{{ s.tick("I have read the invoice and accept it for my company.") }}<button type="submit">Accept the invoice</button></form>
+{{ s.who() }}{{ s.tick(_("I have read the invoice and accept it for my company.")) }}<button type="submit">{{ _("Accept the invoice") }}</button></form>
 {% endif %}{% endif %}</section>
 
-{% if v.payment %}<section class="{{ 'next' if v.payment.url }}"><h2>Payment</h2>
-{% if v.payment.refunded %}<p>Your payment was returned to you.</p>
-{% elif v.payment.paid %}<p>Received: <b>{{ v.payment.received }}</b>. {{ v.escrow.name }} holds it and releases it step by step.</p>
-{% else %}{% if v.payment.partly %}<p>{{ v.payment.received }} has arrived. Still open: <b>{{ v.payment.due }}</b>.</p>
-{% else %}<p>Please pay <b>{{ v.payment.due }}</b> to {{ v.escrow.name }}. It holds the money and releases it only as each step is proven.</p>{% endif %}
-{% if v.payment.url %}<p><a class="button" href="{{ v.payment.url }}" rel="noopener noreferrer">Pay at {{ v.escrow.name }}</a></p>{% else %}<p class="soft">The payment link follows by e-mail.</p>{% endif %}{% endif %}</section>{% endif %}
+{% if v.payment %}<section class="{{ 'next' if v.payment.url }}"><h2>{{ _("Payment") }}</h2>
+{% if v.payment.refunded %}<p>{{ _("Your payment was returned to you.") }}</p>
+{% elif v.payment.paid %}<p>{{ _b("Received: {amount}. {holder} holds it and releases it step by step.", amount=v.payment.received, holder=v.escrow.name) }}</p>
+{% else %}{% if v.payment.partly %}<p>{{ _b("{received} has arrived. Still open: {due}.", received=v.payment.received, due=v.payment.due) }}</p>
+{% else %}<p>{{ _b("Please pay {amount} to {holder}. It holds the money and releases it only as each step is proven.", amount=v.payment.due, holder=v.escrow.name) }}</p>{% endif %}
+{% if v.payment.url %}<p><a class="button" href="{{ v.payment.url }}" rel="noopener noreferrer">{{ _("Pay at {holder}", holder=v.escrow.name) }}</a></p>{% else %}<p class="soft">{{ _("The payment link follows by e-mail.") }}</p>{% endif %}{% endif %}</section>{% endif %}
 
-<section><h2>Inspection</h2>
+<section><h2>{{ _("Inspection") }}</h2>
 {% if v.inspection.rows %}{{ s.inspections(v.inspection.rows) }}{% else %}<p>{{ v.inspection.plan }}</p>{% endif %}
-{% if v.inspection.can_change or v.inspection.can_ask %}<details><summary>{{ "Choose" if v.inspection.can_change else "Ask for" }} another inspection</summary>
+{% if v.inspection.can_change or v.inspection.can_ask %}<details><summary>{{ _("Choose another inspection") if v.inspection.can_change else _("Ask for another inspection") }}</summary>
 <form method="post" action="{{ v.path }}/inspection">
-{% for t in v.inspection.all %}<label class="tick"><input type="checkbox" name="{{ t.key }}" value="yes"{% if t.key in v.inspection.types %} checked{% endif %}{% if t.key == "PSI" %} disabled{% endif %}><span>{{ t.label }}{% if t.key == "PSI" %} (always included){% endif %}</span></label>{% endfor %}
-{% if v.inspection.can_ask %}<p class="small soft">The price on the invoice includes the inspection above, so we answer you first if you change it.</p>{% endif %}
-<button class="quiet" type="submit">{{ "Save" if v.inspection.can_change else "Ask for it" }}</button></form></details>{% endif %}</section>
+{% for t in v.inspection.all %}<label class="tick"><input type="checkbox" name="{{ t.key }}" value="yes"{% if t.key in v.inspection.types %} checked{% endif %}{% if t.key == "PSI" %} disabled{% endif %}><span>{{ _(t.label) }}{% if t.key == "PSI" %} ({{ _("always included") }}){% endif %}</span></label>{% endfor %}
+{% if v.inspection.can_ask %}<p class="small soft">{{ _("The price on the invoice includes the inspection above, so we answer you first if you change it.") }}</p>{% endif %}
+<button class="quiet" type="submit">{{ _("Save") if v.inspection.can_change else _("Ask for it") }}</button></form></details>{% endif %}</section>
 
-{% if v.shipment %}{% set f = v.shipment %}<section><h2>Shipment</h2>
-<dl><dt>Carrier</dt><dd>{{ f.carrier }}{% if f.vessel %}, {{ f.vessel }}{% endif %}</dd>
-{% if f.from or f.to %}<dt>Route</dt><dd>{{ [f.from, f.to]|select|join(" to ") }}</dd>{% endif %}
-{% if f.etd %}<dt>Leaves</dt><dd>{{ f.etd }}</dd>{% endif %}{% if f.eta %}<dt>Arrives</dt><dd>{{ f.eta }}</dd>{% endif %}
-{% if f.delivered %}<dt>Delivered</dt><dd>{{ f.delivered }}</dd>{% endif %}
-{% if f.bill_of_lading %}<dt>Bill of lading</dt><dd>{{ f.bill_of_lading }}</dd>{% endif %}
-{% if f.containers %}<dt>Containers</dt><dd>{{ f.containers|join(", ") }}</dd>{% endif %}</dl>
-{% if f.events %}<ul class="list">{% for e in f.events %}<li>{{ e.what }}{% if e.where %}, {{ e.where }}{% endif %} <span class="soft small">{{ e.date }}</span></li>{% endfor %}</ul>{% endif %}</section>{% endif %}
+{% if v.shipment %}{% set f = v.shipment %}<section><h2>{{ _("Shipment") }}</h2>
+<dl><dt>{{ _("Carrier") }}</dt><dd>{{ f.carrier }}{% if f.vessel %}, {{ f.vessel }}{% endif %}</dd>
+{% if f.from or f.to %}<dt>{{ _("Route") }}</dt><dd><bdi>{{ [f.from, f.to]|select|join(" – ") }}</bdi></dd>{% endif %}
+{% if f.etd %}<dt>{{ _("Leaves") }}</dt><dd>{{ f.etd }}</dd>{% endif %}{% if f.eta %}<dt>{{ _("Arrives") }}</dt><dd>{{ f.eta }}</dd>{% endif %}
+{% if f.delivered %}<dt>{{ _("Delivered") }}</dt><dd>{{ f.delivered }}</dd>{% endif %}
+{% if f.bill_of_lading %}<dt>{{ _("Bill of lading") }}</dt><dd>{{ f.bill_of_lading }}</dd>{% endif %}
+{% if f.containers %}<dt>{{ _("Containers") }}</dt><dd><bdi>{{ f.containers|join(", ") }}</bdi></dd>{% endif %}</dl>
+{% if f.events %}<ul class="list">{% for e in f.events %}<li>{{ _(e.what) }}{% if e.where %}, {{ e.where }}{% endif %} <span class="soft small">{{ e.date }}</span></li>{% endfor %}</ul>{% endif %}</section>{% endif %}
 
 {{ s.documents(v) }}
-{{ s.bottom(v, nonce, "For example an import permit, or photos of the goods when they arrive.") }}
+{{ s.bottom(v, nonce, _("For example an import permit, or photos of the goods when they arrive.")) }}
 {% endblock %}

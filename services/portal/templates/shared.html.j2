@@ -1,53 +1,58 @@
-{% macro who() %}<label>Your name<input name="name" required minlength="2" maxlength="80" autocomplete="name"></label>{% endmacro %}
+{% macro who() %}<label>{{ _("Your name") }}<input name="name" required minlength="2" maxlength="80" autocomplete="name"></label>{% endmacro %}
 {% macro tick(text) %}<label class="tick"><input type="checkbox" name="agree" value="yes" required><span>{{ text }}</span></label>{% endmacro %}
-{% macro steps(rows) %}<ol class="steps">{% for s in rows %}<li class="{{ s.state }}"{% if s.state == "now" %} aria-current="step"{% endif %}>{{ s.label }}</li>{% endfor %}</ol>{% endmacro %}
+{% macro steps(rows) %}<ol class="steps">{% for s in rows %}<li class="{{ s.state }}"{% if s.state == "now" %} aria-current="step"{% endif %}>{{ _(s.label) }}</li>{% endfor %}</ol>{% endmacro %}
+
+{% macro languages(path) %}<nav class="langs" aria-label="{{ _('Language') }}">{% for code, name in languages_all.items() %}{% if code == lang_now() %}<b lang="{{ code }}">{{ name }}</b>{% else %}<a href="{{ path }}?lang={{ code }}" lang="{{ code }}">{{ name }}</a>{% endif %}{% endfor %}</nav>{% endmacro %}
 
 {% macro top(v, message, problem) %}
-<header><b>{{ v.brand }}</b><span>Order {{ v.deal_id }}</span></header>
+<header><b>{{ v.brand }}</b><span>{{ _("Order {order}", order=v.deal_id) }}</span></header>
+{% if v.side in ("buyer", "supplier") %}{{ languages(v.path) }}{% endif %}
 <h1>{{ v.product }}{% if v.quantity_mt %}, {{ "%g"|format(v.quantity_mt) }} MT{% endif %}</h1>
-<p class="soft">{% if v.company %}Private page for {{ v.company }}{% else %}Your private page{% endif %}</p>
-{% if v.stopped %}<p class="note warn">This order was closed. If you have a question, write to us below.</p>{% else %}{{ steps(v.steps) }}{% endif %}
+<p class="soft">{% if v.company %}{{ _("Private page for {company}", company=v.company) }}{% else %}{{ _("Your private page") }}{% endif %}</p>
+{% if v.stopped %}<p class="note warn">{{ _("This order was closed. If you have a question, write to us below.") }}</p>{% else %}{{ steps(v.steps) }}{% endif %}
 {% if message %}<p class="note" role="status">{{ message }}</p>{% endif %}
 {% if problem %}<p class="note bad" role="alert">{{ problem }}</p>{% endif %}
 {% endmacro %}
 
 {% macro documents(v) %}{% if v.documents %}
-<section><h2>Documents</h2><ul class="list">
-{% for d in v.documents %}<li><a href="{{ v.path }}/doc/{{ d.id }}" target="_blank" rel="noopener">{{ d.title }}</a> <span class="soft small">{{ d.date }}</span></li>{% endfor %}
+<section><h2>{{ _("Documents") }}</h2><ul class="list">
+{% for d in v.documents %}<li><a href="{{ v.path }}/doc/{{ d.id }}" target="_blank" rel="noopener">{{ _(d.title) }}</a> <span class="soft small">{{ d.date }}</span></li>{% endfor %}
 </ul></section>{% endif %}{% endmacro %}
 
 {% macro inspections(rows) %}{% if rows %}<ul class="list">
-{% for r in rows %}<li>{{ r.label }}{% if r.date %}, {{ r.date }}{% endif %}: <b>{{ r.result }}</b></li>{% endfor %}
+{% for r in rows %}<li>{{ _(r.label) }}{% if r.date %}, {{ r.date }}{% endif %}: <b>{{ _(r.result) }}</b></li>{% endfor %}
 </ul>{% endif %}{% endmacro %}
 
 {% macro bottom(v, nonce, files_hint) %}
-<section><h2>Photos and documents</h2>
-<p class="small soft">{{ files_hint }} JPG, PNG, WebP or PDF, up to 4 MB each.</p>
-{% if v.files %}<ul class="list" aria-label="Files you sent">{% for f in v.files %}<li>{{ f.name }} <span class="soft small">{{ f.date }}</span></li>{% endfor %}</ul>{% endif %}
-<label>Choose files<input id="files" type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf"></label>
+<section><h2>{{ _("Photos and documents") }}</h2>
+<p class="small soft">{{ files_hint }} {{ _("JPG, PNG, WebP or PDF, up to 4 MB each. We compare a PDF with the order at once and tell you here if something does not match.") }}</p>
+{% if v.files %}<ul class="list" aria-label="{{ _('Files you sent') }}">{% for f in v.files %}<li>{{ f.name }} <span class="soft small">{{ f.date }}{% if f.fits %} · {{ _("matches the order") }}{% endif %}</span>
+{% if f.differences %}<div class="differs">{% for d in f.differences %}{{ d }}<br>{% endfor %}{{ _("Please send a corrected document, or write to us below if the order is wrong.") }}</div>{% endif %}</li>{% endfor %}</ul>{% endif %}
+<label>{{ _("Choose files") }}<input id="files" type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf"></label>
 <p id="files-state" class="small" role="status"></p>
-<noscript><p class="small">Sending files here needs JavaScript. You can also attach them to our e-mail.</p></noscript>
+<noscript><p class="small">{{ _("Sending files here needs JavaScript. You can also attach them to our e-mail.") }}</p></noscript>
 </section>
 
-{% if v.whatsapp_on %}<section><h2>News on WhatsApp</h2>
-{% if v.whatsapp_number %}<p>We send news on this order to <b>{{ v.whatsapp_number }}</b>. Answer STOP there, or stop it here.</p>
-<form method="post" action="{{ v.path }}/whatsapp-off"><button class="quiet" type="submit">Stop WhatsApp messages</button></form>
+{% if v.whatsapp_on %}<section><h2>{{ _("News on WhatsApp") }}</h2>
+{% if v.whatsapp_number %}<p>{{ _b("We send news on this order to {number}. Answer STOP there, or stop it here.", number=v.whatsapp_number) }}</p>
+<form method="post" action="{{ v.path }}/whatsapp-off"><button class="quiet" type="submit">{{ _("Stop WhatsApp messages") }}</button></form>
 {% else %}<form method="post" action="{{ v.path }}/whatsapp-on">
-<label>Mobile number with country code<input name="number" type="tel" required maxlength="24" autocomplete="tel" placeholder="+971 50 123 4567"></label>
-<label class="tick"><input type="checkbox" name="agree" value="yes" required><span>{{ v.brand }} may send WhatsApp messages about this order to this number. I can stop them at any time.</span></label>
-<button class="quiet" type="submit">Send me news on WhatsApp</button></form>{% endif %}</section>{% endif %}
+<label>{{ _("Mobile number with country code") }}<input name="number" type="tel" dir="ltr" required maxlength="24" autocomplete="tel" placeholder="+971 50 123 4567"></label>
+<label class="tick"><input type="checkbox" name="agree" value="yes" required><span>{{ _("{brand} may send WhatsApp messages about this order to this number. I can stop them at any time.", brand=v.brand) }}</span></label>
+<button class="quiet" type="submit">{{ _("Send me news on WhatsApp") }}</button></form>{% endif %}</section>{% endif %}
 
-<section><h2>Ask us</h2>
-<form method="post" action="{{ v.path }}/ask"><label>Your message<textarea name="text" required maxlength="2000"></textarea></label>
-<button class="quiet" type="submit">Send</button></form>
-{% if v.contact %}<p class="small soft contact">{% for line in v.contact %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
+<section><h2>{{ _("Ask us") }}</h2>
+<form method="post" action="{{ v.path }}/ask"><label>{{ _("Your message") }}<textarea name="text" required maxlength="2000"></textarea></label>
+<button class="quiet" type="submit">{{ _("Send") }}</button></form>
+{% if v.contact %}<p class="small soft contact" dir="ltr">{% for line in v.contact %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>{% endif %}
 </section>
-<p class="small soft foot">This page needs no password. Please share the link only inside your company. We never ask for passwords or card numbers here, and we never change payment details on this page.</p>
+{% if lang_now() != "en" %}<p class="small soft foot">{{ _("The documents are in English, and the English text is the one that counts.") }}</p>{% endif %}<p class="small soft foot">{{ _("This page needs no password. Please share the link only inside your company. We never ask for passwords or card numbers here, and we never change payment details on this page.") }}</p>
 <script nonce="{{ nonce }}">
 (function(){
   document.querySelectorAll("form").forEach(function(f){f.addEventListener("submit",function(){
     setTimeout(function(){f.querySelectorAll("button").forEach(function(b){b.disabled=true})},0)})});
   var box=document.getElementById("files"),say=document.getElementById("files-state"),max=3900000;
+  var words={{ {"sending": _("Sending {n} of {all}…"), "large": _("This file is larger than 4 MB. Please send a smaller one."), "failed": _("it did not arrive, please try again")}|tojson }};
   function smaller(file){return new Promise(function(done){
     if(file.type==="application/pdf"||file.size<=1500000)return done(file);
     var url=URL.createObjectURL(file),img=new Image();
@@ -57,15 +62,17 @@
       URL.revokeObjectURL(url);c.toBlob(function(b){done(b||file)},"image/jpeg",.85)};
     img.src=url})}
   box.addEventListener("change",async function(){
-    var list=Array.from(box.files),bad=[];box.disabled=true;
-    for(var i=0;i<list.length;i++){say.textContent="Sending "+(i+1)+" of "+list.length+"…";
+    var list=Array.from(box.files),bad=[],differs=false;box.disabled=true;
+    for(var i=0;i<list.length;i++){say.textContent=words.sending.replace("{n}",i+1).replace("{all}",list.length);
       try{var body=await smaller(list[i]);
-        if(body.size>max)throw new Error("it is larger than 4 MB");
+        if(body.size>max)throw new Error(words.large);
         var r=await fetch({{ (v.path ~ "/files")|tojson }}+"?name="+encodeURIComponent(list[i].name),{method:"POST",body:body,headers:{"Content-Type":"application/octet-stream"}});
-        if(!r.ok){var d=await r.json().catch(function(){return{}});throw new Error(d.detail||"it did not arrive, please try again")}
+        var d=await r.json().catch(function(){return{}});
+        if(!r.ok)throw new Error(d.detail||words.failed);
+        if(d.differs)differs=true;
       }catch(e){bad.push(list[i].name+": "+e.message)}}
     if(bad.length){say.textContent=bad.join(" ");box.disabled=false;box.value=""}
-    else location.href={{ v.path|tojson }}+"?done=file_saved"});
+    else location.href={{ v.path|tojson }}+"?done="+(differs?"file_differs":"file_saved")});
 })();
 </script>
 {% endmacro %}

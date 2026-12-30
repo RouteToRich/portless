@@ -14,7 +14,7 @@ from datetime import timedelta
 from typing import Any
 
 from . import facts, links
-from .links import BUYER, Page
+from .links import Page
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,11 @@ QUESTIONS_PER_DAY = 10
 
 
 class Refused(Exception):
-    """Not possible now; the text is shown to the person on the page."""
+    """Not possible now; the text is shown to the person on the page, in its language."""
+
+    def __init__(self, text: str, **values: Any) -> None:
+        super().__init__(text.format(**values) if values else text)
+        self.text, self.values = text, values
 
 
 _CHANGED = "Something changed since you opened this page. Please read it again and answer once more."
@@ -170,6 +174,24 @@ async def report_problem(page: Page, form: Form) -> str:
     return "problem_reported"
 
 
+async def accept_contract(page: Page, form: Form) -> str:
+    """Exactly the agreement staff sent; every delivery still needs its own accepted invoice."""
+    from shared.orchestration import contracts
+    name = _name(form)
+    _need(form.get("agree") == "yes", "Please tick the box to accept the agreement.")
+    c = await contracts.for_page(page.deal_id)
+    if c is not None and c.status == "accepted":
+        return "contract_accepted"  # a second press
+    _need(c is not None and contracts.can_accept(c) and c.buyer_email == page.email and form.get("document") == c.document_hash)
+    assert c is not None
+    try:
+        await contracts.accept(c.contract_id, by=f"{name} <{page.email}>")
+    except contracts.ContractError as exc:
+        raise Refused(_CHANGED) from exc
+    await _audit(page, "contract_accepted", name=name, contract=c.contract_id, document=c.document_hash)
+    return "contract_accepted"
+
+
 # -- supplier -----------------------------------------------------------------
 
 async def confirm_order(page: Page, form: Form) -> str:
@@ -294,7 +316,8 @@ async def ask(page: Page, form: Form) -> str:
     mine = f"asked_{links.now():%Y%m%d}"
     _need((await links.state(page.deal_id, page.role)).get(mine, 0) < QUESTIONS_PER_DAY, "You have sent many messages today. Please answer our e-mail instead.")
     await links.change(page.deal_id, page.role, inc={mine: 1})
-    who = "buyer" if page.side == BUYER else "supplier"
+    from .files import WHO
+    who = WHO[page.side]
     await _to_a_person(page, f"The {who} writes on its private page", text, key=f"{links.now():%Y%m%d%H%M%S%f}")
     return "asked"
 
@@ -317,9 +340,14 @@ async def whatsapp_off(page: Page, form: Form) -> str:
     return "whatsapp_off"
 
 
+def _of(side: str) -> dict[str, Callable[[Page, Form], Awaitable[str]]]:
+    from . import outside
+    return outside.ACTIONS.get(side) or _ACTIONS[side]
+
+
 _ACTIONS: dict[str, dict[str, Callable[[Page, Form], Awaitable[str]]]] = {
     "buyer": {"accept-invoice": accept_invoice, "escrow": choose_escrow, "inspection": choose_inspection,
-              "accept-goods": accept_goods, "problem": report_problem},
+              "accept-goods": accept_goods, "problem": report_problem, "accept-contract": accept_contract},
     "supplier": {"confirm": confirm_order, "decline": decline_order, "acknowledge": acknowledge_order, "site": save_site},
 }
 _BOTH = {"ask": ask, "whatsapp-on": whatsapp_on, "whatsapp-off": whatsapp_off}
@@ -338,12 +366,18 @@ DONE = {
     "site_saved": "Saved.", "asked": "Your message has reached us. A person will answer by e-mail.",
     "whatsapp_on": "You will get a WhatsApp message when there is news on this order.",
     "whatsapp_off": "No more WhatsApp messages.", "file_saved": "Your files have arrived.",
+    "file_differs": "Your files have arrived. One of them does not match the order: please see the note next to it.",
+    "checklist_sent": "Thank you. We check it and tell you here and by e-mail when you may file.",
+    "bill_saved": "Thank you. The Shipping Bill is recorded.", "charges_saved": "Thank you. Your invoice amount is recorded.",
+    "quote_saved": "Thank you. Your rates are recorded.", "booking_saved": "Thank you. The booking is recorded.",
+    "news_saved": "Thank you. It is recorded.",
+    "contract_accepted": "Thank you. The yearly agreement is accepted. We send you each order before its month.",
 }
 
 
 async def run(page: Page, action: str, form: Form) -> str:
     """Do it and return the key of the message to show; ``Refused`` says why not."""
-    act = _BOTH.get(action) or _ACTIONS[page.side].get(action)
+    act = _BOTH.get(action) or _of(page.side).get(action)
     if act is None:
         raise LookupError(action)
     if action not in _WHILE_PAUSED:

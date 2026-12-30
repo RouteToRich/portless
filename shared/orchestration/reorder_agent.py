@@ -65,10 +65,10 @@ async def _prices(old: Any) -> dict[str, float | None]:
 
 
 async def offer_repeat(deal_id: str, *, by: str = "reorder_agent", quantity_mt: float | None = None,
-                       buyer_price_usd: float | None = None, regular: bool = False,
+                       buyer_price_usd: float | None = None, regular: bool = False, price_basis: str | None = None,
                        on_opened: Callable[[str], Awaitable[None]] | None = None) -> dict[str, Any]:
     """``buyer_price_usd``: a price already agreed (standing order), offered as it is or not at all.
-    ``on_opened`` gets the new deal's id before its first approval is opened."""
+    ``price_basis`` tells the buyer what that price rests on. ``on_opened`` gets the new deal's id before its first approval is opened."""
     from services.deals.schemas import BuyerCandidate  # type: ignore[import]
     from services.deals.service import add_buyer_candidate, get_deal  # type: ignore[import]
     from shared.orchestration import landed_cost as lc
@@ -114,7 +114,7 @@ async def offer_repeat(deal_id: str, *, by: str = "reorder_agent", quantity_mt: 
                f"Thank you again for your last order of {_product_label(old)}. Based on your "
                "usual ordering rhythm, you may be planning the next one.")
     body = (f"{_greeting(cand)}\n\n{opening}\n\nFor {qty:g} MT on the same terms, our "
-            f"{'price' if buyer_price_usd else 'indicative price'} is {price_text} per MT CIF, with the same supplier, the same "
+            f"{'price' if buyer_price_usd else 'indicative price'} is {price_text} per MT CIF{f' ({price_basis})' if price_basis else ''}, with the same supplier, the same "
             "pre-shipment inspection and your payment protected in escrow as before.\n\nShall I prepare the "
             "proforma invoice? A short reply with the quantity and the shipment month is enough." + cp.signature())
     gid = await matchmaking._create_gate(  # noqa: SLF001

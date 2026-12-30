@@ -25,3 +25,5 @@ google-auth>=2.23
 google-auth-oauthlib>=1.2
 cryptography>=42.0
 python-multipart>=0.0.9
+# Reads the text of PDF files that suppliers and buyers send (services/portal/reader.py)
+pypdf>=5.1

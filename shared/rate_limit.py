@@ -71,6 +71,8 @@ def door(path: str) -> str:
         return "proof"
     if path.startswith("/p/"):
         return "private_page"
+    if path == "/request" or path.startswith("/request/"):
+        return "request_page"
     if path.rstrip("/").endswith("/unsubscribe"):
         return "unsubscribe"
     return "public"

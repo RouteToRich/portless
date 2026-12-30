@@ -13,12 +13,12 @@ from typing import Any
 
 from shared.connectors import whatsapp as wa
 
-from . import links
+from . import i18n, links
 from .links import Page
 
 logger = logging.getLogger(__name__)
 
-_NEWS = {
+NEWS = {
     "pi_issued": "your invoice is ready to read and accept", "pi_reminder": "your invoice is waiting for your answer",
     "escrow_opened": "the payment details are ready", "escrow_reminder": "the payment is still open",
     "funding_shortfall": "a part of the payment is still open", "escrow_funded": "your payment has arrived",
@@ -36,6 +36,7 @@ _NEWS = {
     "free_days_warning": "the container's free days are running out",
     "inspection_window_open": "please check the goods and tell us if they are fine",
     "payout_sent": "a payment to you is on its way", "deal_completed": "the order is complete",
+    "yearly_agreement": "your yearly agreement is ready to read and accept",
 }
 """Kinds of e-mail that are worth a message; the others stay e-mail only."""
 _STOP = re.compile(r"^\W*(stop|unsubscribe|cancel|opt\s*out)\W*$", re.IGNORECASE)
@@ -66,21 +67,23 @@ async def withdraw(deal_id: str, role: str) -> None:
 
 async def tell(deal_id: str, side: str, kind: str, address: str | None) -> bool:
     """News for the party an e-mail just went to. Never raises: the e-mail is the real notice."""
-    if kind not in _NEWS or not enabled():
+    if kind not in NEWS or not enabled():
         return False
     try:
         from services.deals.service import get_deal  # type: ignore[import]
         from shared.orchestration import kill_switch
         deal = await get_deal(deal_id)
         role = await links.role_of(deal, side, address)
-        consent = (await links.state(deal_id, role)).get("whatsapp") if role else None
+        kept = await links.state(deal_id, role) if role else {}
+        consent, lang = kept.get("whatsapp"), kept.get("lang")
+        lang = lang if lang in wa.template_languages() else None
         # agreed by the company that has the page now, not by one it replaced
         if not role or not consent or consent["email"] != await links.recipient(deal, role) or await kill_switch.is_paused():
             return False
         url = await links.link(deal, role)
         assert url is not None
         try:
-            await wa.send_template(consent["number"], [deal_id, _NEWS[kind], url])
+            await wa.send_template(consent["number"], [deal_id, i18n.t(NEWS[kind], lang or "en"), url], lang)
             await links.change(deal_id, role, set_={"whatsapp_sent_at": links.now().isoformat(), "whatsapp_error": None})
             return True
         except Exception as exc:  # noqa: BLE001
@@ -137,7 +140,7 @@ async def _read(message: dict[str, Any]) -> str:
     if _STOP.match(text):
         for row in rows:
             await withdraw(row["deal_id"], row["role"])
-        await _answer(number, "You will get no more WhatsApp messages from us. Our e-mails go on as before.")
+        await _answer(number, i18n.t("You will get no more WhatsApp messages from us. Our e-mails go on as before.", rows[0].get("lang")))
         return "stopped"
     row = max(rows, key=lambda r: (r.get("whatsapp") or {}).get("agreed_at") or "")
     from services.deals.service import get_deal  # type: ignore[import]
@@ -152,8 +155,8 @@ async def _read(message: dict[str, Any]) -> str:
                        key=f"wa-{message.get('id')}")
     if await once(f"whatsapp-answer:{number}", 6 * 3600):
         url = await links.link(deal, row["role"])
-        await _answer(number, "Thank you, a person reads your message and answers by e-mail. To accept, confirm or "
-                              f"send files, please use your private page: {url}")
+        await _answer(number, i18n.t("Thank you, a person reads your message and answers by e-mail. To accept, confirm or "
+                                     "send files, please use your private page: {url}", row.get("lang"), url=url))
     return "to_a_person"
 
 

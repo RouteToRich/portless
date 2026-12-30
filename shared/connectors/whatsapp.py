@@ -38,6 +38,12 @@ def template() -> str:
     return _env("WHATSAPP_TEMPLATE", "order_update")
 
 
+def template_languages() -> list[str]:
+    """The languages Meta has approved the template in (WHATSAPP_TEMPLATE_LANGUAGES), the usual one first."""
+    more = _env("WHATSAPP_TEMPLATE_LANGUAGES").split(",")
+    return list(dict.fromkeys([_env("WHATSAPP_TEMPLATE_LANGUAGE", "en"), *[x.strip() for x in more if x.strip()]]))
+
+
 def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=f"https://graph.facebook.com/{_env('WHATSAPP_API_VERSION', 'v27.0')}",
                              headers={"Authorization": f"Bearer {_env('WHATSAPP_ACCESS_TOKEN')}"}, timeout=15.0)
@@ -63,10 +69,10 @@ async def _send(to: str, body: dict[str, Any]) -> str:
     return str((resp.json().get("messages") or [{}])[0].get("id") or "")
 
 
-async def send_template(to: str, values: list[str]) -> str:
+async def send_template(to: str, values: list[str], language: str | None = None) -> str:
     """The approved template with its variables {{1}}, {{2}}… A value may hold no line break."""
     return await _send(to, {"type": "template", "template": {
-        "name": template(), "language": {"code": _env("WHATSAPP_TEMPLATE_LANGUAGE", "en")},
+        "name": template(), "language": {"code": language or template_languages()[0]},
         "components": [{"type": "body", "parameters": [{"type": "text", "text": " ".join(v.split())} for v in values]}]}})
 
 

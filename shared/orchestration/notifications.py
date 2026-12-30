@@ -1010,8 +1010,8 @@ async def notify_party(
         ctx = {"deal_id": deal_id, **context}
         await _local_terms(ctx, deal_id, party, deal)
         subject, body = _TEMPLATES[kind](ctx)
-        from services.portal import links  # type: ignore[import]
-        body = await links.add_to_body(body, deal_id, party, to_address)
+        from services.portal import links, whatsapp  # type: ignore[import]
+        body = await links.add_to_body(body, deal_id, party, to_address, whatsapp.NEWS.get(kind))
         now = datetime.now(timezone.utc)
         record = EmailHistoryRecord(
             email_id=email_id,

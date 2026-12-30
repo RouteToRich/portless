@@ -195,10 +195,12 @@ async def request_quotes(deal_id: str, *, by: str, ready_date: str | None = None
     requests = []
     from services.email_gateway.schemas import SendEmailRequest  # type: ignore[import]
     from services.email_gateway.sender import send_email  # type: ignore[import]
+    from services.portal import links  # type: ignore[import]
     for f in fwd:
         delivered = False
         try:
-            res = await send_email(SendEmailRequest(to_address=f["email"], subject=subject, body=body,
+            own = links.with_paragraph(body, await links.paragraph(deal_id, f"{links.FREIGHT}-{f['forwarder_id']}", f["email"]))
+            res = await send_email(SendEmailRequest(to_address=f["email"], subject=subject, body=own,
                                                     email_id=f"FRT{deal_id.replace('-', '')[-8:]}{f['forwarder_id'][-6:]}"))
             delivered = str(getattr(getattr(res, "outcome", None), "value", "")) not in ("logged", "failed")
         except Exception as exc:  # noqa: BLE001
@@ -220,13 +222,61 @@ async def handle_reply(deal_id: str, from_address: str, body: str | None) -> dic
     q = parse_quote(body)
     if q is None:
         return {"handled": False, "reason": "no rate in the reply"}
+    return {"handled": True, "quote": await record_quote(deal, asked, q)}
+
+
+async def record_quote(deal: Any, asked: dict[str, Any], q: dict[str, Any]) -> dict[str, Any]:
+    """A forwarder's rates, from its e-mail or its page; a newer quote replaces its earlier one."""
+    rfq = dict(deal.freight_rfq)
     q.update(forwarder_id=asked["forwarder_id"], forwarder=asked["name"], email=asked["email"],
              received_at=datetime.now(timezone.utc).isoformat())
     q["total_usd"] = total_usd(q, rfq.get("boxes") or {})
     rfq["quotes"] = [x for x in rfq.get("quotes") or [] if x["forwarder_id"] != asked["forwarder_id"]] + [q]
-    await _save(deal_id, rfq)
+    await _save(deal.deal_id, rfq)
     await _lane_rate(deal, q)
-    return {"handled": True, "quote": q}
+    return q
+
+
+async def choose(deal_id: str, forwarder_id: str, *, by: str) -> dict[str, Any]:
+    """Staff take one forwarder's quote. It is told by e-mail and enters the booking on its page, so
+    this is offered only when a booking may follow: the goods have passed and nothing holds them."""
+    from shared.orchestration import compliance, kill_switch
+    await kill_switch.assert_running("Choosing a forwarder")
+    deal = await _deal(deal_id)
+    rfq = dict(getattr(deal, "freight_rfq", None) or {})
+    quote = next((q for q in rfq.get("quotes") or [] if q["forwarder_id"] == forwarder_id), None)
+    if quote is None or not quote.get("total_usd"):
+        raise LookupError("this forwarder has given no price for the planned containers")
+    if str(getattr(deal.status, "value", deal.status)) != "QC_PASSED":
+        raise ValueError("a forwarder is chosen once the goods have passed the inspection and before freight is booked")
+    if quote.get("valid_until") and date.fromisoformat(quote["valid_until"]) < datetime.now(timezone.utc).date():
+        raise ValueError(f"the quote was valid until {quote['valid_until']}; ask for a new one")
+    blocks = await compliance.open_blocks(deal_id)
+    if blocks:
+        raise ValueError(f"compliance holds this shipment: {', '.join(blocks)}")
+    if (rfq.get("chosen") or {}).get("forwarder_id") == forwarder_id:
+        return rfq["chosen"]
+    from services.email_gateway.schemas import SendEmailRequest  # type: ignore[import]
+    from services.email_gateway.sender import send_email  # type: ignore[import]
+    from services.portal import links  # type: ignore[import]
+    from shared import company_profile
+    before = rfq.get("chosen")
+    rfq["chosen"] = {"forwarder_id": forwarder_id, "forwarder": quote["forwarder"], "email": quote["email"],
+                     "total_usd": quote["total_usd"], "by": by, "at": datetime.now(timezone.utc).isoformat()}
+    body = links.with_paragraph(
+        f"Thank you for your quote of USD {quote['total_usd']:,.0f}. We take it: please book the shipment for order {deal_id} "
+        "and enter the booking on your page below, or reply with the booking number, vessel and dates.\n\n" + company_profile.signature(),
+        await links.paragraph(deal_id, f"{links.FREIGHT}-{forwarder_id}", quote["email"]))
+    res = await send_email(SendEmailRequest(
+        to_address=quote["email"], subject=f"Please book: freight for {deal_id} [FRT:{deal_id}]", body=body,
+        email_id=f"FRTB{deal_id.replace('-', '')[-8:]}{forwarder_id[-6:]}"))
+    await _save(deal_id, rfq)
+    if before:
+        await send_email(SendEmailRequest(
+            to_address=before["email"], subject=f"Freight for {deal_id} [FRT:{deal_id}]",
+            body="The shipment has gone to another forwarder, so please do not book it. Thank you for your offer.\n\n"
+                 + company_profile.signature(), email_id=f"FRTN{deal_id.replace('-', '')[-8:]}{before['forwarder_id'][-6:]}"))
+    return {**rfq["chosen"], "delivered": res.outcome.value == "sent"}
 
 
 async def _lane_rate(deal: Any, q: dict[str, Any]) -> None:

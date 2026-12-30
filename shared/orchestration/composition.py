@@ -776,7 +776,8 @@ async def send_leg_request(deal_id: str, leg_id: str) -> bool:
     if not leg.email:
         return await _not_sent("no e-mail address")
     from services.portal import links, whatsapp  # type: ignore[import]
-    body = await links.add_to_body(leg_request_body(leg, product=_product_label(deal)), deal_id, "supplier", leg.email)
+    body = await links.add_to_body(leg_request_body(leg, product=_product_label(deal)), deal_id, "supplier", leg.email,
+                                   whatsapp.NEWS["leg_order_request"])
     subject = f"{leg_token(deal_id, leg_id)} Firm order — {_product_label(deal)} {leg.quantity_mt:g} MT"
     from agents.negotiation_agent.email_safety import prospect_leak_findings  # type: ignore[import]
     leaks = prospect_leak_findings(body, leg.email, "supplier", deal)

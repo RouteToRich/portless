@@ -56,6 +56,13 @@ async def build_digest(now: datetime | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"generated_at": now.isoformat(), "approvals": {}, "deals": {}, "exceptions": {},
                            "money": {}, "apify": {}, "warnings": []}
 
+    # ── What waits for a person, the most money first ──────────────────────
+    try:
+        from shared.orchestration import daily_list
+        out["daily_list"] = await daily_list.build(now)
+    except Exception as exc:  # noqa: BLE001
+        out["warnings"].append(f"daily list unavailable: {exc}")
+
     # ── Pending gates ──────────────────────────────────────────────────────
     try:
         from services.hitl_approval.repository import get_repository as _hitl_repo  # type: ignore[import]
@@ -266,6 +273,9 @@ def _desk_line(row: dict[str, Any]) -> str:
 def render_digest_text(d: dict[str, Any]) -> str:
     ap, de, ex, mo = d.get("approvals") or {}, d.get("deals") or {}, d.get("exceptions") or {}, d.get("money") or {}
     lines = [f"PortLess daily digest — {d.get('generated_at', '')[:16].replace('T', ' ')} UTC", ""]
+    if d.get("daily_list"):
+        from shared.orchestration import daily_list
+        lines += [daily_list.render(d["daily_list"]), ""]
     lines.append(f"GATES WAITING: {ap.get('pending_total', 0)} (oldest {ap.get('oldest_hours', 0):.0f}h)")
     for action, row in (ap.get("by_action") or {}).items():
         extra = f", {row['money_usd']:,.0f} USD" if row.get("money_usd") else ""

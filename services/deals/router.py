@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from shared.auth.dependencies import AuthUser, get_current_user, require_org_scope, require_portless
 from shared.orchestration.deal_limits import LimitsInput
+from shared.orchestration.contracts import ContractIn
 from shared.orchestration.standing_orders import StandingOrder, StandingOrderIn
 
 from . import service
@@ -694,6 +695,80 @@ async def create_standing_order(deal_id: str, body: StandingOrderIn, request: Re
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     await staff_relay(user, "standing_order.created", order.order_id, **body.model_dump(mode="json"))
     return order
+
+
+# Yearly agreements (contracts.py)
+
+class AgreementIndexValue(BaseModel):
+    value: float = Field(gt=0)
+    on: date
+
+
+def _agreement_problem(exc: Exception) -> HTTPException:
+    code = 404 if isinstance(exc, KeyError) else 409
+    return HTTPException(status_code=code, detail="no such agreement" if code == 404 else str(exc))
+
+
+@router.get("/agreements", response_model=list[dict])
+async def list_agreements(deal_id: str | None = None, user: AuthUser = Depends(require_portless)) -> list[dict]:
+    """Yearly agreements with the price of a delivery ordered today."""
+    from shared.orchestration import contracts
+    return [await contracts.describe(c) for c in await contracts.list_all(deal_id)]
+
+
+@router.post("/{deal_id}/agreement", response_model=dict, status_code=status.HTTP_201_CREATED)
+async def create_agreement(deal_id: str, body: ContractIn, user: AuthUser = Depends(require_portless)) -> dict:
+    """Prepare a yearly agreement from a completed deal. Nothing is sent yet."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import contracts
+    await _org_deal(deal_id, user)
+    try:
+        made = await contracts.create(deal_id, body, by=_who(user))
+    except contracts.ContractError as exc:
+        raise _agreement_problem(exc) from exc
+    await staff_relay(user, "agreement.created", made.contract_id, deal_id=deal_id, **body.model_dump(mode="json"))
+    return await contracts.describe(made)
+
+
+@router.get("/agreements/{contract_id}/document")
+async def agreement_document(contract_id: str, user: AuthUser = Depends(require_portless)) -> Response:
+    from shared.orchestration import contracts
+    try:
+        return Response(await contracts.document(contract_id), media_type="text/html; charset=utf-8",
+                        headers={"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"})
+    except KeyError as exc:
+        raise _agreement_problem(exc) from exc
+
+
+@router.post("/agreements/{contract_id}/index-value", response_model=dict)
+async def agreement_index_value(contract_id: str, body: AgreementIndexValue, user: AuthUser = Depends(require_portless)) -> dict:
+    """Enter a new value of the index the price follows."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import contracts
+    try:
+        c = await contracts.add_index_value(contract_id, body.value, body.on, by=_who(user))
+    except (KeyError, contracts.ContractError) as exc:
+        raise _agreement_problem(exc) from exc
+    await staff_relay(user, "agreement.index_value", contract_id, value=body.value, on=body.on.isoformat())
+    return await contracts.describe(c)
+
+
+@router.post("/agreements/{contract_id}/{step}", response_model=dict)
+async def change_agreement(contract_id: str, step: Literal["send", "end"], user: AuthUser = Depends(require_portless)) -> dict:
+    """Send it to the buyer, or withdraw / end it."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import contracts
+    sent = None
+    try:
+        if step == "send":
+            sent = (await contracts.send(contract_id))["sent"]
+        else:
+            await contracts.end(contract_id)
+        c = await contracts.get(contract_id)
+    except (KeyError, contracts.ContractError) as exc:
+        raise _agreement_problem(exc) from exc
+    await staff_relay(user, f"agreement.{step}", contract_id)
+    return {**await contracts.describe(c), "delivered": sent}
 
 
 @router.post("/standing-orders/{order_id}/{step}", response_model=StandingOrder)

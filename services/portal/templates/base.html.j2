@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ dir }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>{% block title %}{{ v.product }}, order {{ v.deal_id }}{% endblock %}</title>
+<title>{% block title %}{{ v.product }}, {{ v.deal_id }}{% endblock %}</title>
 <style nonce="{{ nonce }}">
 :root{--ink:#14211d;--soft:#5a6a64;--line:#dde5e1;--green:#0d6b53;--pale:#e8f4ef;--warn:#8a5200;--warnbg:#fff4dd;--bad:#a3262a;--badbg:#fdecec}
 *{box-sizing:border-box}
@@ -18,6 +18,10 @@ p{margin:0 0 10px}
 .soft{color:var(--soft)} .small{font-size:14px}
 section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:14px}
 section.next{border:2px solid var(--green)}
+.langs{display:flex;gap:12px;flex-wrap:wrap;font-size:14px;margin:-8px 0 14px} .langs b{color:var(--ink)}
+select{display:block;width:100%;margin-top:4px;padding:11px 12px;font:inherit;font-size:16px;color:var(--ink);background:#fff;border:1px solid #b9c5c0;border-radius:8px}
+.trap{position:absolute;inset-inline-start:-9999px;height:1px;overflow:hidden}
+.differs{margin:4px 0 0;padding:8px 10px;border-radius:8px;background:var(--warnbg);color:var(--warn);font-size:14px}
 .steps{display:flex;list-style:none;margin:18px 0 4px;padding:0;gap:4px}
 .steps li{flex:1;border-top:4px solid var(--line);padding-top:6px;font-size:13px;color:var(--soft);min-width:0;overflow-wrap:anywhere}
 .steps .done{border-color:var(--green)} .steps .now{border-color:var(--green);border-top-style:dashed;color:var(--ink);font-weight:600}
@@ -29,12 +33,12 @@ textarea{min-height:84px;resize:vertical}
 .tick{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:15px} .tick input{width:20px;height:20px;margin:1px 0 0;flex:none}
 button,.button{display:inline-block;font:inherit;font-weight:600;padding:12px 20px;border-radius:8px;border:1px solid var(--green);background:var(--green);color:#fff;cursor:pointer;text-decoration:none}
 button.quiet{background:#fff;color:var(--green)} button:disabled{opacity:.55;cursor:default}
-button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #7fc8b0;outline-offset:2px}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #7fc8b0;outline-offset:2px}
 .foot{margin-top:14px} details{margin-top:12px} summary{cursor:pointer;color:var(--green);font-weight:600} details form{margin-top:12px}
 .note{border-radius:10px;padding:12px 14px;margin:14px 0 0;background:var(--pale)} .note.warn{background:var(--warnbg);color:var(--warn)} .note.bad{background:var(--badbg);color:var(--bad)}
 ul.list{list-style:none;margin:0;padding:0} ul.list li{padding:8px 0;border-top:1px solid var(--line)} ul.list li:first-child{border-top:0}
 a{color:var(--green)}
-@media(max-width:480px){.steps{flex-direction:column;gap:0}.steps li{border-top:0;border-left:4px solid var(--line);padding:4px 0 4px 10px}.steps .now{border-left-style:dashed}dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}button,.button{width:100%;text-align:center}}
+@media(max-width:480px){.steps{flex-direction:column;gap:0}.steps li{border-top:0;border-inline-start:4px solid var(--line);padding:4px 10px}.steps .now{border-inline-start-style:dashed}dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}button,.button{width:100%;text-align:center}}
 </style>
 </head>
 <body><main>

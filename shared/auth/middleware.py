@@ -86,6 +86,8 @@ _SIGNED_LINK_PATH_MARKERS = ("/escrow-guard/proof/", "/whatsapp/webhook")
 # A buyer's or supplier's private page (services/portal): the signed link is the key, and the
 # route checks it before it shows or does anything.
 _PRIVATE_PAGE_PREFIX = "/p/"
+# The page where a buyer asks for an offer: open to everyone, checked in services/portal/buyer_requests.py.
+_REQUEST_PAGE = "/request"
 # The unsubscribe link in outreach e-mails (shared/orchestration/unsubscribe.py): a GET shows
 # a confirm page, the POST from it records the opt-out; the route verifies ``sig`` itself.
 _SIGNED_FORM_PATHS = ("/trade-min/unsubscribe",)
@@ -120,7 +122,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if request.method == "GET" and any(m in request.url.path for m in _SIGNED_LINK_PATH_MARKERS):
             return _limited(request) or await call_next(request)
         if request.method in ("GET", "POST") and (request.url.path.rstrip("/").endswith(_SIGNED_FORM_PATHS)
-                                                  or request.url.path.startswith(_PRIVATE_PAGE_PREFIX)):
+                                                  or request.url.path.startswith((_PRIVATE_PAGE_PREFIX, _REQUEST_PAGE + "/"))
+                                                  or request.url.path == _REQUEST_PAGE):
             return _limited(request) or await call_next(request)
 
         # The scheduled jobs: our GitHub workflows prove themselves with GitHub's signed token.

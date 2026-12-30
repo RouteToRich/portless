@@ -3,10 +3,11 @@ the supplier's page never names the buyer or what it pays."""
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Any
 
-from .links import BUYER, Page
+from . import i18n, reader
+from .i18n import day
+from .links import BUYER, CUSTOMS, FREIGHT, SUPPLIER, Page
 
 logger = logging.getLogger(__name__)
 
@@ -22,18 +23,6 @@ BEFORE_PRICE = ("DRAFT", "MATCHING", "NEGOTIATING")
 
 def text_of(x: Any) -> str:
     return str(getattr(x, "value", x) or "")
-
-
-def day(value: Any) -> str:
-    """``12 Jan 2027`` from a date, a datetime or ISO text; anything else as it is."""
-    if not value:
-        return ""
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return value[:40]
-    return f"{value.day} {value:%b %Y}"
 
 
 def money(amount: Any, currency: str = "USD") -> str:
@@ -94,13 +83,25 @@ def _voyage(events: list[dict[str, Any]]) -> list[dict[str, str]]:
 
 
 def _product(deal: Any) -> str:
+    """The product in the reader's language when staff entered that name in the catalogue."""
+    from shared import catalogue
     from shared.product_label import product_title
-    return product_title(deal.hs_code)
+    line = catalogue.line_for(deal.hs_code)
+    return (line.local_names.get(i18n.current()) if line else None) or product_title(deal.hs_code)
 
 
 def files_of(state: dict[str, Any], email: str) -> list[dict[str, Any]]:
     """Only what this company sent: a replaced supplier's files are not shown to the next one."""
     return [f for f in state.get("files", []) if f.get("by") == email]
+
+
+def _file_rows(mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the sender sees of its own files, with what does not match the order."""
+    from .files import sentence
+    still_open = {f["id"] for f in reader.open_points(mine)}
+    return [{"name": f["name"], "date": day(f["at"]), "fits": (f.get("reading") or {}).get("status") == "fits",
+             "differences": [sentence(d, i18n.current()) for d in (f.get("reading") or {}).get("differences") or []
+                             if f["id"] in still_open and not d.get("staff_only")]} for f in mine]
 
 
 def _common(page: Page, state: dict[str, Any]) -> dict[str, Any]:
@@ -111,7 +112,7 @@ def _common(page: Page, state: dict[str, Any]) -> dict[str, Any]:
     return {"side": page.side, "deal_id": page.deal_id, "brand": company_profile.brand(), "status": status,
             "over": status in OVER, "stopped": status in ("CANCELLED", "REFUNDED", "NEGOTIATION_FAILED"),
             "product": _product(page.deal), "path": page.path,
-            "files": [{"name": f["name"], "date": day(f["at"])} for f in files_of(state, page.email)],
+            "files": _file_rows(files_of(state, page.email)),
             "contact": company_profile.contact_lines(), "whatsapp_on": whatsapp.enabled(),
             "whatsapp_number": consent.get("number") if consent.get("email") == page.email else None}
 
@@ -125,6 +126,23 @@ def _steps(done: dict[str, bool]) -> list[dict[str, Any]]:
         out.append({"label": label, "state": "done" if ok else "now" if current else "later"})
         current = current and ok
     return out
+
+
+_RHYTHM = {("week", 1): "every week", ("month", 1): "every month"}
+
+
+async def _contract(deal_id: str) -> dict[str, Any] | None:
+    from shared.orchestration import contracts
+    c = await contracts.for_page(deal_id)
+    if c is None:
+        return None
+    rhythm = i18n.t(_RHYTHM[(c.every, 1)]) if c.interval == 1 else \
+        i18n.t("every {n} weeks" if c.every == "week" else "every {n} months", n=c.interval)
+    return {"id": c.contract_id, "hash": c.document_hash, "quantity_mt": c.quantity_mt, "rhythm": rhythm, "start": day(c.start),
+            "end": day(c.end), "price": money(c.base_price_usd, c.currency), "incoterm": c.incoterm, "indexed": c.rule == "indexed",
+            "index_name": contracts.index_label(c, c.hs_code), "share": f"{c.share_pct:g}", "low": money(c.floor_usd or 0, c.currency),
+            "high": money(c.ceiling_usd or 0, c.currency), "can_accept": contracts.can_accept(c),
+            "accepted": day(c.accepted_at) if c.status == "accepted" else None}
 
 
 async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
@@ -172,7 +190,8 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
                         "url": url if url.startswith("https://") and hold.status in ("PENDING", "PARTIALLY_FUNDED") else None}
 
     plan = await inspection_plan.plan_for(page.deal_id)
-    v["inspection"] = {"plan": inspection_plan.summary(plan), "types": plan, "rows": _inspections(orders, None),
+    words = "; ".join(f"{i18n.t(m['label'])} ({i18n.t(m['when'])})" for m in (inspection_plan.META[t] for t in plan))
+    v["inspection"] = {"plan": words, "types": plan, "rows": _inspections(orders, None),
                        "all": [{"key": t, "label": inspection_plan.label(t)} for t in inspection_plan.ORDER],
                        "can_change": pi is None and v["status"] in BEFORE_PRICE,
                        "can_ask": bool(v["invoice"] and v["invoice"]["can_accept"])}
@@ -196,6 +215,7 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
                  "open": hold.status in ("FUNDED", "RELEASED") and not hold.buyer_accepted_at and not hold.disputed
                  and not checking and any(t.trigger == "ACCEPTED" and t.status == "PENDING" for t in hold.tranches)}
     v["goods"] = goods
+    v["contract"] = await _contract(page.deal_id)
 
     status = v["status"]
     v["steps"] = _steps({
@@ -216,7 +236,7 @@ async def supplier(page: Page, state: dict[str, Any]) -> dict[str, Any]:
     from services.escrow_guard.repository import get_repository as eg_repo  # type: ignore[import]
     from shared.orchestration import packing, qc_schedule, supplier_address, supplier_commitment, supplier_legs
 
-    from .links import SUPPLIER, _session, party
+    from .links import _session, party
     deal, v = page.deal, _common(page, state)
     leg = supplier_legs.leg(deal, page.leg_id) if page.leg_id else None
     me = party(deal, SUPPLIER)
@@ -280,4 +300,6 @@ async def supplier(page: Page, state: dict[str, Any]) -> dict[str, Any]:
 
 
 async def view(page: Page, state: dict[str, Any]) -> dict[str, Any]:
-    return await (buyer if page.side == BUYER else supplier)(page, state)
+    from . import outside
+    make = {BUYER: buyer, SUPPLIER: supplier, CUSTOMS: outside.customs, FREIGHT: outside.freight}
+    return await make[page.side](page, state)
