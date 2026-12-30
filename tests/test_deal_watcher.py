@@ -155,3 +155,32 @@ class TestGenericStall:
         counts = await dw.sweep_stalled_deals(NOW)
         assert counts["exceptions"] == 1
         assert wiring.published[0].deal_id == "D3"
+
+
+SWEEPS = [f"shared.orchestration.{n}" for n in (
+    "supplier_commitment.sweep", "firm_offers.sweep", "send_retry.sweep", "prospect_cleanup.daily", "reorder_agent.sweep",
+    "sourcing_agent.sweep", "quote_reconfirm.sweep", "regulatory_watch.daily", "refusals.daily",
+    "freight_procurement.sweep", "samples.poll_couriers", "demurrage.sweep", "outreach.sweep_followups")]
+
+
+async def test_one_broken_sweep_never_stops_the_others(wiring, monkeypatch):
+    broken = {}
+    for path in SWEEPS:
+        broken[path] = AsyncMock(side_effect=RuntimeError("down"))
+        monkeypatch.setattr(path, broken[path])
+    monkeypatch.setenv("DATA_JOBS_ENABLED", "true")
+    await wiring.repo.save(_deal("D-1", DealStatus.PI_SENT, 1))
+    assert (await dw.sweep_stalled_deals(NOW))["scanned"] == 1
+    assert [p for p, m in broken.items() if not m.await_count] == []
+
+
+async def test_data_jobs_have_their_own_turn(wiring, monkeypatch):
+    notices = AsyncMock(return_value={"hits": [{"title": "x"}]})
+    monkeypatch.setattr("shared.orchestration.regulatory_watch.daily", notices)
+    await dw.sweep_stalled_deals(NOW, data_jobs=False)
+    notices.assert_not_awaited()
+    assert (await dw.sweep_data_jobs(NOW))["regulatory_hits"] == 1
+    monkeypatch.setattr("shared.orchestration.kill_switch.is_paused", AsyncMock(return_value=True))
+    assert await dw.sweep_data_jobs(NOW) == {}
+    monkeypatch.setenv("DEAL_WATCHER_ENABLED", "false")
+    assert await dw.sweep_data_jobs(NOW) == {}

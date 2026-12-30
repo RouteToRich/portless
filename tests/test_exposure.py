@@ -46,3 +46,25 @@ async def test_accepted_exposure_is_not_checked_again(monkeypatch):
     deal = _deal("D0")
     deal.exposure_accepted_by = "cfo@portless.in"
     assert await ex.check(deal, 50000.0) == []
+
+
+async def test_check_adds_the_money_already_in_escrow(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from shared.orchestration import exposure
+    for name in ("DEAL", "BUYER", "SUPPLIER", "DAILY", "COUNTRY", "STANDARD_COUNTRY"):
+        monkeypatch.delenv(f"EXPOSURE_MAX_{name}_USD", raising=False)
+    monkeypatch.setenv("EXPOSURE_MAX_ESCROW_USD", "50000")
+    holds = [SimpleNamespace(status="FUNDED", funded_amount=40000.0, amount=40000.0, released_total=5000.0),
+             SimpleNamespace(status="REFUNDED", funded_amount=90000.0, amount=90000.0, released_total=0.0)]
+    monkeypatch.setattr("services.escrow_guard.repository.get_repository",
+                        lambda: SimpleNamespace(list_holds=AsyncMock(return_value=holds)))
+    monkeypatch.setattr("services.deals.repository.get_repository",
+                        lambda: SimpleNamespace(list_active=AsyncMock(return_value=[])))
+    deal = SimpleNamespace(deal_id="D1", market="AE", parties=[], status="NEGOTIATION_AGREED", exposure_accepted_by=None)
+    assert await exposure.check(deal, 15000.0) == []  # 35,000 still held + 15,000
+    (over,) = await exposure.check(deal, 15000.01)
+    assert over["limit"] == "escrow" and over["cap_usd"] == 50000.0
+    deal.exposure_accepted_by = "cfo@portless.test"
+    assert await exposure.check(deal, 90000.0) == []

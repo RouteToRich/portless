@@ -370,3 +370,11 @@ class TestHandOff:
         assert r.status_code == 200 and r.json()["usd_per_mt"] == 80.0 and r.json()["market"] == "DE"
         assert client.get("/trade-min/freight-lanes").json()[0]["provider"] == "staff:ops@portless.in"
         assert client.get("/trade-min/profit/accuracy").json()["rows"] == []
+
+
+@pytest.mark.parametrize("quote,rate", [
+    ({"rate_usd": "1450"}, 1450.0), ({"total_usd": "n/a", "price_usd": 1300}, 1300.0),
+    ({"rates": [{"price": 1900}, {"price": "x", "amount": 1700}, "junk", {}]}, 1700.0),
+    ({"data": []}, None), ({"rates": {"a": 1}}, None), ({}, None)])
+def test_the_cheapest_real_rate_of_a_forwarder_quote(quote, rate):
+    assert fl._rate_from(quote) == rate

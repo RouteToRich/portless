@@ -262,3 +262,13 @@ def test_outreach_names_the_product_and_describes_escrow_truthfully():
     unknown = SimpleNamespace(deal_id="DEAL-D1", hs_code="9999", quantity_mt=None)
     s2, b2 = outreach.draft(unknown, cand)
     assert s2.startswith("HS 9999 from verified Indian manufacturers") and "the HS 9999 product" in b2
+
+
+def test_a_draft_with_raw_line_breaks_in_its_body_is_still_read():
+    import json
+
+    from agents.negotiation_agent.graph import _escape_control_chars_in_strings as fix
+    raw = '{\n "body": "Dear Buyer,\nprice:\tUSD 900\r\nsaid \\"yes\\"\x01"\n}'
+    with pytest.raises(ValueError):
+        json.loads(raw)
+    assert json.loads(fix(raw)) == {"body": 'Dear Buyer,\nprice:\tUSD 900\r\nsaid "yes"\x01'}
