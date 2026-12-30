@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from shared.auth.dependencies import AuthUser, get_current_user, require_org_scope, require_portless
+from shared.orchestration.deal_limits import LimitsInput
+from shared.orchestration.standing_orders import StandingOrder, StandingOrderIn
 
 from . import service
 from .schemas import (
@@ -619,6 +621,101 @@ async def start_prearranged(body: PrearrangedTrade, user: AuthUser = Depends(req
     await staff_relay(user, "deal.prearranged_started", deal.deal_id, buyer=body.buyer.legal_name,
                       supplier=body.supplier.legal_name)
     return deal
+
+
+# ---------------------------------------------------------------------------
+# Limits per deal (deal_limits.py) and standing orders (standing_orders.py)
+# ---------------------------------------------------------------------------
+
+class EndRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@router.get("/{deal_id}/limits")
+async def get_deal_limits(deal_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """The limits a person set on this deal, and its margin and total cost as known now."""
+    from shared.orchestration import deal_limits
+    return await deal_limits.view(await _org_deal(deal_id, user))
+
+
+@router.put("/{deal_id}/limits")
+async def put_deal_limits(deal_id: str, body: LimitsInput, request: Request,
+                          user: AuthUser = Depends(require_portless)) -> dict:
+    """Approve this deal once: its steps run by themselves while margin and cost stay inside. Limits
+    that cover payments need a money approver, on an approved network or device."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import deal_limits
+    deal = await _org_deal(deal_id, user)
+    if str(getattr(deal.status, "value", deal.status)) in ("PAID", "CANCELLED", "REFUNDED", "NEGOTIATION_FAILED"):
+        raise HTTPException(status_code=409, detail="this deal is closed")
+    try:
+        deal_limits.assert_may_set(body, _who(user), request)
+        limits = deal_limits.build(body, by=_who(user), deal=deal)
+    except deal_limits.LimitsNotAllowed as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await deal_limits.put(deal_id, limits)
+    await staff_relay(user, "deal.limits_set", deal_id, **body.model_dump(mode="json"))
+    return await deal_limits.view(await _org_deal(deal_id, user))
+
+
+@router.post("/{deal_id}/limits/end")
+async def end_deal_limits(deal_id: str, body: EndRequest, user: AuthUser = Depends(require_portless)) -> dict:
+    """From now on this deal asks again as usual."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import deal_limits
+    await _org_deal(deal_id, user)
+    await deal_limits.end(deal_id)
+    await staff_relay(user, "deal.limits_ended", deal_id, reason=body.reason)
+    return await deal_limits.view(await _org_deal(deal_id, user))
+
+
+@router.get("/standing-orders", response_model=list[StandingOrder])
+async def list_standing_orders(user: AuthUser = Depends(require_portless)) -> list[StandingOrder]:
+    from shared.orchestration import standing_orders
+    return await standing_orders.list_all()
+
+
+@router.post("/{deal_id}/standing-order", response_model=StandingOrder, status_code=status.HTTP_201_CREATED)
+async def create_standing_order(deal_id: str, body: StandingOrderIn, request: Request,
+                                user: AuthUser = Depends(require_portless)) -> StandingOrder:
+    """Repeat a completed deal every few weeks or months until it is ended."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import deal_limits, standing_orders
+    await _org_deal(deal_id, user)
+    try:
+        if body.limits:
+            deal_limits.assert_may_set(body.limits, _who(user), request)
+        order = await standing_orders.create(deal_id, body, by=_who(user))
+    except deal_limits.LimitsNotAllowed as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except standing_orders.StandingOrderError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await staff_relay(user, "standing_order.created", order.order_id, **body.model_dump(mode="json"))
+    return order
+
+
+@router.post("/standing-orders/{order_id}/{step}", response_model=StandingOrder)
+async def change_standing_order(order_id: str, step: Literal["pause", "resume", "end", "open-now"],
+                                user: AuthUser = Depends(require_portless)) -> StandingOrder:
+    """Pause, resume or end it, or open the next order today instead of on its date."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import standing_orders
+    try:
+        if step == "open-now":
+            if await standing_orders.open_next(order_id, by=_who(user)) is None:
+                raise HTTPException(status_code=409, detail="this standing order is not active, or the order is being opened now")
+            order = await standing_orders.get(order_id)
+        else:
+            new: Any = {"pause": "paused", "resume": "active", "end": "ended"}[step]
+            order = await standing_orders.set_status(order_id, new)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="no such standing order") from exc
+    except standing_orders.StandingOrderError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await staff_relay(user, f"standing_order.{step}", order_id)
+    return order
 
 
 @router.get("/realisation/open", response_model=list[dict])

@@ -72,6 +72,7 @@ _PROVIDER_WEBHOOK_PATH_SUFFIXES = (
     "/shield-link/carrier/maersk/webhook",
     "/email-processor/inbound/sendgrid",
     "/email-processor/inbound/mailgun",
+    "/hitl-approval/webhooks/telegram",
 )
 
 

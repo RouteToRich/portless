@@ -646,6 +646,50 @@ Feature: Several suppliers for one buyer
     Then each supplier shows "request not sent" with "Send request again", and none is replaced
 ```
 
+```gherkin
+Feature: Trading with fewer clicks
+
+  Background:
+    Given I am signed in as Portless staff
+
+  @TC-WEB-054 @P0 @positive
+  Scenario: Limits on a deal
+    Given deal "D1" is in negotiation with a cost sheet
+    When I set a lowest margin of 10 %, a highest cost and a reason under "Deal limits"
+    Then an approval inside the limits goes ahead and says "Within the limits set by" me
+    And a payment still waits for me, because I left the payment limit empty
+
+  @TC-WEB-055 @P0 @negative
+  Scenario: Limits never decide a warning
+    Given deal "D1" has limits
+    When an approval carries a compliance flag or a margin under 10 %
+    Then it waits in the Approvals Inbox with "Asks because" and the reason
+
+  @TC-WEB-056 @P1 @positive
+  Scenario: A standing order
+    Given deal "D2" is PAID
+    When I click "Standing order" on its Logistics tab and choose every month and a next date
+    Then Prospects lists it with "Pause", "Open now" and "End"
+    And on the date one new prospect opens with the offer to the same buyer
+
+  @TC-WEB-057 @P0 @positive
+  Scenario: Approve from Telegram
+    Given the bot token and chat are set on the server
+    When I click "Connect", then "Link my Telegram", and press Start in Telegram
+    Then the next approval arrives with "Approve" and "Reject", asks once more, and is recorded under my e-mail
+
+  @TC-WEB-058 @P0 @security
+  Scenario: Somebody else presses the button
+    Given a person in the chat has not linked their Telegram
+    When they press "Approve"
+    Then nothing is approved and they are told to link first
+
+  @TC-WEB-059 @P1 @positive
+  Scenario: Check a provider
+    When I open System Health and click "Check sign-in" next to a provider
+    Then I see "sign-in works" or the provider's refusal, and no key is shown
+```
+
 ## 5. Order of work
 
 1. Add `data-testid` attributes to the console (DEF-05) — every button and figure used above.

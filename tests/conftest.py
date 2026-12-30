@@ -83,6 +83,7 @@ os.environ["NEGOTIATION_PACKING_REQUIRED"] = "false"
 # (services/trade_min/supplier_onboarding.py); tests/test_supplier_ops_batch.py turns it on.
 os.environ["SUPPLIER_BANK_VERIFICATION_REQUIRED"] = "false"
 os.environ["REORDER_AGENT_ENABLED"] = "false"
+os.environ["HITL_TELEGRAM_BOT_TOKEN"] = ""  # no real message; tests set their own with a mocked transport
 os.environ["REGISTRATIONS_REQUIRED"] = "false"  # PortLess registrations before the PI: tests/test_country_markets.py
 os.environ["COUNTRY_PROFILE_REQUIRED"] = "false"  # outreach waits for a country profile: tests/test_country_markets.py
 os.environ["REGULATORY_WATCH_ENABLED"] = "false"  # no DGFT / CBIC fetch from the suite: tests/test_country_markets.py

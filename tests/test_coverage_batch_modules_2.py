@@ -476,8 +476,8 @@ async def test_reorder_offer_refusals_and_sweep(monkeypatch):
             patch("services.deals.repository.get_repository", return_value=repo):
         assert (await ra.offer_repeat("D"))["approval_id"] == "G1"
     monkeypatch.setenv("REORDER_AGENT_ENABLED", "true")
-    recent = SimpleNamespace(reorder_offered_at=NOW - timedelta(days=2))
-    never = SimpleNamespace(reorder_offered_at=None)
+    recent = SimpleNamespace(parties=[], hs_code="070310", reorder_offered_at=NOW - timedelta(days=2))
+    never = SimpleNamespace(parties=[], hs_code="070310", reorder_offered_at=None)
     with patch("shared.orchestration.reorders.due", new=AsyncMock(return_value=[{"deal_id": "A"}, {"deal_id": "B"}, {"deal_id": "C"}])), \
             patch("services.deals.service.get_deal", new=AsyncMock(side_effect=[recent, never, RuntimeError("gone")])), \
             patch.object(ra, "offer_repeat", new=AsyncMock(return_value={"offered": True})):

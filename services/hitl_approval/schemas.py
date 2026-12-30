@@ -68,6 +68,8 @@ class ApprovalRecord(BaseModel):
     callback_state: Literal["RUNNING", "DONE", "FAILED", "LOST"] | None = None
     callback_error: str | None = None
     callback_at: datetime | None = None
+    limits_note: str | None = None
+    """What the deal's limits said (deal_limits.py): why it went ahead, or why a person is asked."""
 
     created_at: datetime
     updated_at: datetime
@@ -90,6 +92,8 @@ class CreateApprovalRequest(BaseModel):
     default_on_timeout: Literal["APPROVE", "REJECT"] = "REJECT"
     callback_payload: dict[str, Any] = Field(default_factory=dict)
     """Full request body forwarded to the target service on APPROVE."""
+    person_required: str | None = None
+    """Why this one needs a person whatever the deal's limits allow (missing proof, forced review)."""
     idempotency_key: str | None = None
 
 
@@ -133,6 +137,7 @@ class ApprovalResponse(BaseModel):
     """Approved gates: RUNNING, DONE, FAILED or LOST (the server stopped). FAILED and LOST can be run
     again with ``POST /hitl-approval/approvals/{id}/retry``."""
     callback_error: str | None = None
+    limits_note: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
 
@@ -145,6 +150,7 @@ class ApprovalResponse(BaseModel):
             approvals_remaining=remaining,
             callback_state=r.callback_state,
             callback_error=r.callback_error,
+            limits_note=r.limits_note,
             approval_id=r.approval_id,
             deal_id=r.deal_id,
             action=r.action,

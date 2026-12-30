@@ -31,10 +31,11 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from shared.config import settings
+from shared.auth.dependencies import AuthUser, require_portless
 from shared.auth.middleware import AuthMiddleware
 from services.auth.router import router as auth_router
 from services.deals.router import router as deals_router
@@ -490,6 +491,23 @@ def create_app() -> FastAPI:
         """Last beat of every background watcher; ``stale`` when none came for 3 × its interval."""
         from shared import heartbeat
         return await heartbeat.status()
+
+    @app.get("/health/connections", tags=["meta"])
+    async def connections(_user: AuthUser = Depends(require_portless)) -> dict:
+        """Each outside provider: settings still missing, webhook address, last check, last call."""
+        from shared import provider_connections
+        return await provider_connections.overview()
+
+    @app.post("/health/connections/{provider_id}/test", tags=["meta"])
+    async def test_connection(provider_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+        """Sign in to the provider with the configured keys and read; nothing is booked or paid."""
+        from shared import provider_connections
+        try:
+            return await provider_connections.check(provider_id, by=user.email or user.user_id)
+        except KeyError as exc:
+            raise HTTPException(404, detail="no such provider") from exc
+        except ValueError as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
 
     @app.get("/health/downstream", tags=["meta"])
     async def downstream() -> dict[str, str]:

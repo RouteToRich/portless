@@ -132,7 +132,8 @@ async def notify(event_type: str, approval_dict: dict[str, Any]) -> None:
     try:
         from shared import telegram
         if telegram.configured() and _telegram_worthy(event_type, approval_dict):
-            spawn(telegram.send_message(_telegram_text(event_type, approval_dict)))
+            from . import telegram_approvals
+            spawn(telegram_approvals.push(_telegram_text(event_type, approval_dict), approval_dict))
     except Exception as exc:  # noqa: BLE001
         logger.debug("HITL telegram push skipped: %s", exc)
 
@@ -156,6 +157,8 @@ def _telegram_text(event_type: str, a: dict[str, Any]) -> str:
         lines.append(f"Amount: {float(money):,.2f} USD")
     if a.get("summary"):
         lines.append(str(a["summary"])[:300])
+    if a.get("limits_note"):
+        lines.append(str(a["limits_note"]))
     if a.get("approvals"):
         lines.append("Approved so far by: " + ", ".join(s.get("approved_by", "?") for s in a["approvals"]))
     if a.get("expires_at"):

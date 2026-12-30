@@ -40,6 +40,8 @@ async def signature_valid(
         ok = False
     from shared import failure_monitor
     failure_monitor.record("webhook", type(connector).__name__.replace("Connector", ""), ok)
+    from shared import provider_connections
+    await provider_connections.note_call(str(getattr(connector, "name", "")), ok)
     return ok
 
 

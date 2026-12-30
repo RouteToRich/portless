@@ -22,6 +22,11 @@ def _list(name: str) -> list[str]:
     return [p.strip() for p in os.getenv(name, "").split(",") if p.strip()]
 
 
+def restricted() -> bool:
+    """Approving money is limited to certain networks or devices."""
+    return bool(_list("AUTH_MONEY_APPROVER_NETWORKS") or _list("AUTH_MONEY_APPROVER_DEVICE_KEYS"))
+
+
 def networks() -> list[Any]:
     out = []
     for raw in _list("AUTH_MONEY_APPROVER_NETWORKS"):

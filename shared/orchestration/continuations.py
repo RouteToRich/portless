@@ -215,6 +215,8 @@ async def _create_gate(
         logger.warning("Continuation: autonomy policy unavailable for %s (%s) — L0", action, exc)
     level = autonomy_level or (spec.level if spec else "L0")
     flags = list(risk_flags or [])
+    person = ("this step always needs a person" if autonomy_level == "L0"
+              else None if conditions_ok else "the proof or the money ledger is not complete")
     if spec and spec.threshold_applied and not autonomy_level:
         flags.append("auto_approved_below_value_threshold")
     if action in _COMPLIANCE_HELD_ACTIONS:
@@ -236,6 +238,7 @@ async def _create_gate(
         default_on_timeout=(spec.default_on_timeout if spec else "REJECT"),
         callback_payload=callback_payload,
         idempotency_key=idempotency_key,
+        person_required=person,
     ))
 
 
@@ -1983,7 +1986,8 @@ async def _qc_tranche_and_freight(deal, payload: dict[str, Any], loading=None) -
             callback_payload={"deal_id": deal_id, "incoterm": "FOB",
                               "origin_port": origin_port,
                               "idempotency_key": f"auto-freight-{deal_id}",
-                              **({"provider": chosen, "freight_quotes": quotes.get("quotes")} if chosen else {}),
+                              **({"provider": chosen, "freight_quotes": quotes.get("quotes"),
+                                  "freight_cost_usd": quotes.get("chosen_rate_usd")} if chosen else {}),
                               **({"destination_port": destination_port} if destination_port else {}),
                               **({"container_numbers": loading.container_numbers,
                                   "seal_numbers": loading.seal_numbers} if loading else {}),

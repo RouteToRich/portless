@@ -329,6 +329,10 @@ class DealRecord(BaseModel):
     """Staff who entered this deal as a pre-arranged trade (buyer and supplier known)."""
     exposure_accepted_by: str | None = None
     """A person accepted this deal's exposure above a limit (shared/orchestration/exposure.py)."""
+    limits: dict[str, Any] | None = None
+    """Lowest margin / highest cost a person approved once for the whole deal (deal_limits.py)."""
+    standing_order_id: str | None = None
+    """The standing order that opened this deal (standing_orders.py)."""
     reorder_of: str | None = None
     """The completed deal this one repeats (shared/orchestration/reorders.py)."""
     quantity_mt: float | None = None

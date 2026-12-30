@@ -48,6 +48,7 @@ from .service import (
     SameApproverError,
     ApprovalNotFoundError,
     InvalidAction,
+    audit_decision,
     create_approval,
     get_approval,
     list_approvals,
@@ -247,12 +248,7 @@ async def api_resolve_approval(
         await _assert_money_network(approval_id, req, request)
     try:
         resolved = await resolve_approval(approval_id, req, approver_proven=approver_proven)
-        from shared import audit_log
-        await audit_log.record(f"approval.{str(getattr(req.decision, 'value', req.decision)).lower()}",
-                               req.resolved_by, approval_id,
-                               {"action": resolved.action, "deal_id": resolved.deal_id, "status": resolved.status,
-                                "financial_impact_usd": resolved.financial_impact_usd,
-                                "note": req.note})
+        await audit_decision(req, resolved)
         return resolved
     except ApproverNotProvenError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=str(exc))
@@ -287,6 +283,79 @@ async def api_retry_approval(approval_id: str, request: Request,
                            {"action": out.action, "deal_id": out.deal_id, "outcome": out.callback_state,
                             "error": out.callback_error})
     return out
+
+
+# ---------------------------------------------------------------------------
+# Approve / reject from Telegram (telegram_approvals.py)
+# ---------------------------------------------------------------------------
+
+@router.post("/webhooks/telegram")
+async def api_telegram_webhook(request: Request) -> dict[str, Any]:
+    """A button press or a link code from the operator bot. Telegram proves itself with the secret
+    the webhook was registered with; always answered 200 after that, so it does not repeat."""
+    from . import telegram_approvals
+    if not telegram_approvals.secret_valid(request.headers.get(telegram_approvals.SECRET_HEADER)):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="not a call from the connected bot")
+    try:
+        update = json.loads(await request.body())
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Webhook body is not valid JSON") from exc
+    try:
+        return {"done": await telegram_approvals.handle_update(update if isinstance(update, dict) else {})}
+    except Exception as exc:  # noqa: BLE001 - an error here would make Telegram send it again and again
+        logger.error("Telegram: update not handled: %s", type(exc).__name__, exc_info=True)
+        return {"done": "failed"}
+
+
+@router.get("/telegram")
+async def api_telegram_status(user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """Is the bot set up, do its buttons work, who is linked."""
+    from . import telegram_approvals
+    return await telegram_approvals.status(user.email)
+
+
+async def _telegram_step(step: Any, audit: str, user: AuthUser) -> Any:
+    from shared.audit_log import staff_relay
+
+    from .telegram_approvals import TelegramSetupError
+    try:
+        out = await step
+    except TelegramSetupError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await staff_relay(user, audit, "telegram")
+    return out
+
+
+@router.post("/telegram/connect")
+async def api_telegram_connect(user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """Register the bot's webhook with Telegram: from now on approvals carry buttons."""
+    from . import telegram_approvals
+    return await _telegram_step(telegram_approvals.connect(user.email), "telegram.connected", user)
+
+
+@router.post("/telegram/link")
+async def api_telegram_link(user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """A one-time link that ties the caller's own Telegram account to their sign-in."""
+    from . import telegram_approvals
+    return await _telegram_step(telegram_approvals.link_url(user.email), "telegram.link_requested", user)
+
+
+@router.delete("/telegram/link")
+async def api_telegram_unlink(email: str | None = None, user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """Take a Telegram account off: the caller's own, or ``email``'s (a lost phone)."""
+    from shared.audit_log import staff_relay
+
+    from . import telegram_approvals
+    removed = await telegram_approvals.unlink(email or user.email)
+    await staff_relay(user, "telegram.unlinked", email or user.email)
+    return {"removed": removed}
+
+
+@router.post("/telegram/test")
+async def api_telegram_test(user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """Send a message to the operator chat."""
+    from shared import telegram
+    return {"sent": await telegram.send_message(f"PortLess · test message, asked for by {user.email}")}
 
 
 # ---------------------------------------------------------------------------

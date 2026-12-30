@@ -68,3 +68,16 @@ verified before its first payout.
 
 **Never** release money outside its approval; if something looks wrong, pause with the Kill
 Switch first (see `RUNBOOKS.md`).
+
+## Fewer clicks
+
+- **Deal limits** (deal page). Set a lowest margin and a highest total cost once. PortLess then takes the steps that fit and
+  asks only when one does not; the approval says why. Leave the payment limit empty and every payment still asks. Compliance,
+  refunds, the buyer's acceptance and anything with a warning always wait for a person. Approvals already waiting when the
+  limits are set still need a decision.
+- **Standing order** (completed deal, Logistics tab). Pick the rhythm and the next date; the list is on Prospects. Without
+  limits each new order still asks at every step. A problem is shown there and sent to Telegram.
+- **Approve from Telegram** (System Health). Connect the bot once, then each person clicks "Link my Telegram" and presses Start.
+  Each press is confirmed with a second one. A lost phone: "Unlink" next to the name.
+- **Connections** (System Health). What is missing for each provider, a check that only signs in, and the webhook address to
+  give them.

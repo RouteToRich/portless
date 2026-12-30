@@ -283,6 +283,17 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
     required_approvals = 1
     autonomy_level = req.autonomy_level
     risk_flags = list(req.risk_flags)
+
+    # Limits set on the deal: inside them the step goes ahead, outside a person is asked.
+    from shared.orchestration import deal_limits
+    limits = await deal_limits.check(
+        deal_id=req.deal_id, action=req.action, amount=req.financial_impact_usd,
+        payload=req.callback_payload, flags=risk_flags, person_required=req.person_required)
+    if limits is not None:
+        autonomy_level = "L2" if limits.inside else "L0"
+        expires_at = None
+        if not limits.inside:
+            risk_flags.append(deal_limits.OUTSIDE)
     if four_eyes_required(req.action, req.financial_impact_usd):
         required_approvals = 2
         if "four_eyes_required" not in risk_flags:
@@ -306,7 +317,11 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
     # L2 / L3: auto-approve immediately, skip human gate
     # ---------------------------------------------------------------------------
     if autonomy_level in ("L2", "L3"):
-        if req.autonomy_level == "L3":
+        by, note = f"system:auto_{autonomy_level.lower()}", f"Auto-approved by autonomy level {autonomy_level}"
+        if limits is not None:
+            by, note = "system:deal_limits", limits.note
+            risk_flags.append(deal_limits.INSIDE)
+        if autonomy_level == "L3":
             logger.warning(
                 "HitlApproval: L3 approval request for action=%s deal=%s — "
                 "caller should not reach HITL at L3; auto-approving.",
@@ -319,17 +334,18 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
             action=req.action,
             summary=req.summary,
             financial_impact_usd=req.financial_impact_usd,
-            risk_flags=req.risk_flags,
-            autonomy_level=req.autonomy_level,
+            risk_flags=risk_flags,
+            autonomy_level=autonomy_level,
             status="AUTO_APPROVED",
             expires_at=expires_at,
             default_on_timeout=req.default_on_timeout,
             deep_link=_deep_link(approval_id),
             callback_payload=req.callback_payload,
             decision="APPROVE",
-            resolved_by=f"system:auto_{req.autonomy_level.lower()}",
+            resolved_by=by,
             resolved_at=now,
-            resolution_note=f"Auto-approved by autonomy level {req.autonomy_level}",
+            resolution_note=note,
+            limits_note=limits.note if limits is not None else None,
             callback_state="RUNNING",
             callback_at=now,
             created_at=now,
@@ -351,7 +367,7 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
             "approval_id": approval_id,
             "action": req.action,
             "decision": "APPROVE",
-            "resolved_by": f"system:auto_{req.autonomy_level.lower()}",
+            "resolved_by": by,
         })
         return response
 
@@ -372,6 +388,7 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
         deep_link=_deep_link(approval_id),
         callback_payload=req.callback_payload,
         required_approvals=required_approvals,
+        limits_note=limits.note if limits is not None else None,
         created_at=now,
         updated_at=now,
         idempotency_key=req.idempotency_key,
@@ -543,6 +560,14 @@ async def resolve_approval(
         approval_id, req.decision, req.resolved_by,
     )
     return response
+
+
+async def audit_decision(req: ResolveApprovalRequest, resolved: ApprovalResponse, **extra: Any) -> None:
+    from shared import audit_log
+    await audit_log.record(f"approval.{str(getattr(req.decision, 'value', req.decision)).lower()}",
+                           req.resolved_by, resolved.approval_id,
+                           {"action": resolved.action, "deal_id": resolved.deal_id, "status": resolved.status,
+                            "financial_impact_usd": resolved.financial_impact_usd, "note": req.note, **extra})
 
 
 RETRY_RUNNING_AFTER = timedelta(minutes=15)

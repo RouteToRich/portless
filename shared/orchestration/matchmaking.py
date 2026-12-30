@@ -765,6 +765,8 @@ async def propose_indicative_offer(deal: Any, pair: PairScore, board: MatchBoard
                  "incoterm": pair.buyer_price.incoterm or "CIF", "quantity_mt": pair.quantity_mt,
                  "destination_port": getattr(getattr(cand, "requirement", None), "destination_port", None),
                  "min_offer_usd_per_mt": pair.landed.min_offer_usd_per_mt,
+                 "supplier_price_usd_per_mt": pair.supplier_price.value,
+                 "freight_usd_per_mt": pair.landed.freight_usd_per_mt,
                  "buyer_estimate_usd_per_mt": board.buyer_estimate.median if board else None},
         key=f"indicative-{deal.deal_id}-{cand.candidate_id}-{pair.offer_id}",
         amount=round(low * pair.quantity_mt, 2),
