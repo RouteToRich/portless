@@ -105,7 +105,7 @@ async def build_plan(now: datetime | None = None) -> dict[str, Any]:
     else:
         corridors = [(h, m) for h in DEFAULT_CONFIG.default_hs_codes for m in DEFAULT_CONFIG.default_markets]
     repo = await get_repository()
-    opps = await repo.list_active(limit=1000, min_rank=0.0)
+    opps = await repo.list_active(limit=1000, min_rank=0.0, include_expired=True)
     report = await scan_reports.latest()
     cap = apify.max_usd_per_day()
     usage = await apify.usage_today()

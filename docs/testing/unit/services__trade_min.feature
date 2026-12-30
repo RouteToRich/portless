@@ -3311,11 +3311,15 @@ Feature: services/trade_min — unit tests
       And await repo.get('O1') is None
 
     @unit @repositories_contract @async
-    Scenario: Expired opportunity is not active in memory
-      # tests/test_repositories_contract.py::TestOpportunities::test_expired_opportunity_is_not_active_in_memory
-      Given repo = trade.InMemoryFallbackRepository()
-      When await repo.save(self._opp(expires_at=EARLIER))
-      Then await repo.list_active(10, 0.0) == []
+    Scenario: Expired opportunity is listed only on request
+      # tests/test_repositories_contract.py::TestOpportunities::test_expired_opportunity_is_listed_only_on_request
+      Given the repo fixture
+      And now = datetime.now(UTC)
+      And await repo.save(self._opp(opportunity_id='gone', expires_at=now - timedelta(minutes=1)))
+      And await repo.save(self._opp(opportunity_id='open', expires_at=now + timedelta(minutes=1)))
+      When await repo.save(self._opp(opportunity_id='no-end', expires_at=None))
+      Then {o.opportunity_id for o in await repo.list_active()} == {'open', 'no-end'}
+      And len(await repo.list_active(include_expired=True)) == 3
 
     @unit @repositories_contract @async
     Scenario: Malformed mongo documents are skipped

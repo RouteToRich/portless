@@ -71,7 +71,7 @@ async def build(days: int = 90, now: datetime | None = None, *, org_id: str | No
     opportunities, scan_cost = 0, 0.0
     try:
         from services.trade_min.repository import get_repository as trade_repo  # type: ignore[import]
-        for o in await (await trade_repo()).list_active(limit=5000, min_rank=0.0):
+        for o in await (await trade_repo()).list_active(limit=5000, min_rank=0.0, include_expired=True):
             if (_aware(getattr(o, "scanned_at", None)) or now) >= since:
                 opportunities += 1
                 scan_cost += float(((getattr(o, "scan_cost", None) or {}).get("usd")) or 0.0)

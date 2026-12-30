@@ -4,7 +4,7 @@ Mongo runs on mongomock, so nothing here touches a live database.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -466,10 +466,13 @@ class TestOpportunities:
         assert await repo.clear() == 1
         assert await repo.get("O1") is None
 
-    async def test_expired_opportunity_is_not_active_in_memory(self):
-        repo = trade.InMemoryFallbackRepository()
-        await repo.save(self._opp(expires_at=EARLIER))
-        assert await repo.list_active(10, 0.0) == []
+    async def test_expired_opportunity_is_listed_only_on_request(self, repo):
+        now = datetime.now(UTC)
+        await repo.save(self._opp(opportunity_id="gone", expires_at=now - timedelta(minutes=1)))
+        await repo.save(self._opp(opportunity_id="open", expires_at=now + timedelta(minutes=1)))
+        await repo.save(self._opp(opportunity_id="no-end", expires_at=None))
+        assert {o.opportunity_id for o in await repo.list_active()} == {"open", "no-end"}
+        assert len(await repo.list_active(include_expired=True)) == 3
 
     async def test_malformed_mongo_documents_are_skipped(self, db):
         repo = trade.MongoOpportunityRepository(db["o"])

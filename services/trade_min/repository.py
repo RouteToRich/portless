@@ -69,13 +69,15 @@ class InMemoryFallbackRepository:
         self,
         limit: int = 100,
         min_rank: float = 0.0,
+        *,
+        include_expired: bool = False,
     ) -> list[EnrichedOpportunity]:
         now = datetime.now(timezone.utc)
         opps = [
             o for o in self._store.values()
             if o.status in ("ACTIVE", "MARGINAL")
             and o.arbitrage_rank >= min_rank
-            and (o.expires_at is None or o.expires_at > now)
+            and (include_expired or o.expires_at is None or o.expires_at > now)
         ]
         opps.sort(key=lambda o: (o.urgency_tier, o.arbitrage_rank), reverse=True)
         return opps[:limit]
@@ -135,14 +137,17 @@ class MongoOpportunityRepository:
         self,
         limit: int = 100,
         min_rank: float = 0.0,
+        *,
+        include_expired: bool = False,
     ) -> list[EnrichedOpportunity]:
+        query: dict = {"status": {"$in": ["ACTIVE", "MARGINAL"]}, "arbitrage_rank": {"$gte": min_rank}}
+        if not include_expired:
+            # Saved as ISO text in UTC (``model_dump(mode="json")``), so text order is time order. The TTL
+            # index only removes real dates, never these: without this filter they stay listed.
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+            query["$or"] = [{"expires_at": None}, {"expires_at": {"$gt": now}}]
         cursor = (
-            self._col.find(  # type: ignore[union-attr]
-                {
-                    "status": {"$in": ["ACTIVE", "MARGINAL"]},
-                    "arbitrage_rank": {"$gte": min_rank},
-                }
-            )
+            self._col.find(query)  # type: ignore[union-attr]
             .sort([("urgency_tier", -1), ("arbitrage_rank", -1)])
             .limit(limit)
         )
