@@ -160,7 +160,7 @@ Business-level scenarios (what the platform does, end to end) are in
 | `shared/orchestration/trade_brief` | [shared__orchestration__trade_brief.feature](shared__orchestration__trade_brief.feature) | `test_maersk_freight.py`, `test_product_spec_batch.py`, `test_supplier_ops_batch.py` | 3 | 3 |
 | `shared/orchestration/trade_costs` | [shared__orchestration__trade_costs.feature](shared__orchestration__trade_costs.feature) | `test_coverage_money_costs.py`, `test_inspection_costs.py`, `test_trade_costs.py`, `test_trade_ops_batch.py` | 13 | 16 |
 | `shared/orchestration/unsubscribe` | [shared__orchestration__unsubscribe.feature](shared__orchestration__unsubscribe.feature) | `test_supplier_unsubscribe.py`, `test_unsubscribe.py` | 11 | 11 |
-| `shared/orchestration/watch_tick` | [shared__orchestration__watch_tick.feature](shared__orchestration__watch_tick.feature) | `test_serverless_background.py` | 2 | 2 |
+| `shared/orchestration/watch_tick` | [shared__orchestration__watch_tick.feature](shared__orchestration__watch_tick.feature) | `test_serverless_background.py` | 3 | 3 |
 | `shared/phone_check` | [shared__phone_check.feature](shared__phone_check.feature) | `test_phone_check.py` | 2 | 9 |
 | `shared/pricebook` | [shared__pricebook.feature](shared__pricebook.feature) | `test_compliance.py`, `test_compliance_edges.py`, `test_deal_composition.py`, `test_final_gaps.py`, `test_matchmaking.py`, `test_routes_and_clients.py` | 18 | 20 |
 | `shared/product_label` | [shared__product_label.feature](shared__product_label.feature) | `test_hs_names.py` | 1 | 9 |
@@ -173,4 +173,4 @@ Business-level scenarios (what the platform does, end to end) are in
 | `shared/telegram` | [shared__telegram.feature](shared__telegram.feature) | `test_batch_c.py`, `test_trade_min_pipeline.py` | 4 | 4 |
 | `shared/view_cache` | [shared__view_cache.feature](shared__view_cache.feature) | `test_supplier_performance.py` | 2 | 2 |
 | `shared/webhooks` | [shared__webhooks.feature](shared__webhooks.feature) | `test_failure_monitor.py` | 1 | 1 |
-| **Total** | | | **3995** | **4942** |
+| **Total** | | | **3996** | **4943** |

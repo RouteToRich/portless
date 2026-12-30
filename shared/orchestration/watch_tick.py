@@ -91,7 +91,8 @@ async def step() -> dict[str, Any]:
     from shared import heartbeat, leader_lock
     from shared.background import drain
     started = time.monotonic()
-    beats = {w["name"]: w["age_seconds"] for w in (await heartbeat.status())["watchers"]}
+    # One that failed is due again at once: it notices by itself when the cause is gone.
+    beats = {w["name"]: w["age_seconds"] for w in (await heartbeat.status())["watchers"] if not w.get("problem")}
     ran: dict[str, str] = {}
     failed: dict[str, str] = {}
     for name, gap, job in JOBS:

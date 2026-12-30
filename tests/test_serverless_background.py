@@ -419,3 +419,16 @@ async def test_a_cron_service_with_the_secret_wakes_the_watchers_and_opens_nothi
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.post("/scheduled/watchers", headers=headers)).status_code == status
         assert (await c.get("/deals", headers=headers)).status_code == 401
+
+
+async def test_a_watcher_that_never_had_a_good_run_is_tried_again(monkeypatch):
+    """Real heartbeat store: a refused mailbox password, then a corrected one."""
+    monkeypatch.setattr(leader_lock, "once", AsyncMock(return_value=True))
+    job = AsyncMock(side_effect=[heartbeat.WatcherProblem("the mailbox refused the sign-in"), 2])
+    monkeypatch.setattr(watch_tick, "JOBS", (("inbound_mail_x", 240.0, job),))
+    first = await watch_tick.step()
+    assert first["detail"] == {"inbound_mail_x": "failed: the mailbox refused the sign-in"} and first["problem"]
+    assert (await watch_tick.step())["detail"] == {"inbound_mail_x": "2"}
+    assert (await watch_tick.step())["detail"] == "nothing is due"
+    row = next(w for w in (await heartbeat.status())["watchers"] if w["name"] == "inbound_mail_x")
+    assert row["problem"] is None and not row["stale"]
