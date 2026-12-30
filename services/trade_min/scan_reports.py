@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from .schemas import ScanCorridorResult, ScanReport
@@ -27,8 +27,10 @@ def reset_for_tests() -> None:
     _memory.clear()
 
 
-def start() -> contextvars.Token:
-    report = ScanReport(scan_id=f"SCAN-{uuid4().hex[:10].upper()}", started_at=datetime.now(timezone.utc))
+def start(scan_id: str | None = None) -> contextvars.Token:
+    """Open the report of a scan. With an id that exists (the day's scheduled scan, which runs one
+    corridor per request) ``finish`` adds to that report instead of starting another."""
+    report = ScanReport(scan_id=scan_id or f"SCAN-{uuid4().hex[:10].upper()}", started_at=datetime.now(timezone.utc))
     return _current.set(report)
 
 
@@ -72,10 +74,16 @@ async def finish(token: contextvars.Token) -> ScanReport | None:
     if report is None:
         return None
     report.finished_at = datetime.now(timezone.utc)
+    earlier = next((r for r in await recent() if r.scan_id == report.scan_id), None)
+    if earlier is not None:
+        new = {(c.hs_code, c.market) for c in report.corridors}
+        report.started_at = earlier.started_at
+        report.corridors = [c for c in earlier.corridors if (c.hs_code, c.market) not in new] + report.corridors
+        report.search_diagnostics = earlier.search_diagnostics + report.search_diagnostics
     report.opportunities = sum(1 for c in report.corridors if c.result == "opportunity")
     report.dropped = sum(1 for c in report.corridors if c.result == "dropped")
     report.errors = sum(1 for c in report.corridors if c.result == "error")
-    _memory.insert(0, report)
+    _memory[:] = [report, *(r for r in _memory if r.scan_id != report.scan_id)]
     del _memory[_KEEP:]
     col = await _collection()
     if col is not None:
@@ -99,3 +107,19 @@ async def latest() -> ScanReport | None:
         except Exception as exc:  # noqa: BLE001
             logger.debug("Scan report: read failed: %s", exc)
     return _memory[0] if _memory else None
+
+
+async def recent(days: int = 30) -> list[ScanReport]:
+    """The reports of the last days, newest first."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    col = await _collection()
+    if col is not None:
+        try:
+            out = []
+            async for doc in col.find({}).sort("started_at", -1).limit(100):
+                doc.pop("_id", None)
+                out.append(ScanReport.model_validate(doc))
+            return [r for r in out if r.started_at >= since]
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Scan reports: read failed: %s", exc)
+    return [r for r in _memory if r.started_at >= since]

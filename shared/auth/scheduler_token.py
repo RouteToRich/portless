@@ -1,0 +1,84 @@
+"""Who may run the scheduled jobs: our own GitHub Actions workflow, without a stored secret.
+
+The deployed backend cannot run a timer (shared/hosting.py), so ``.github/workflows/scheduled-scans.yml``
+calls ``POST /trade-min/scheduled/run``. GitHub signs a short-lived identity token (OpenID Connect)
+for that workflow run, naming the repository, branch and workflow file. This module checks the
+signature against GitHub's public keys and that the token is for exactly this workflow on ``main``,
+issued for this purpose (audience). A fork, a pull request or another workflow gets a token with
+other names in it and is refused.
+
+It opens that one route only, and the route only does work that is due. PortLess staff may call it
+with their own sign-in. ``SCHEDULER_GITHUB_WORKFLOW`` names another workflow
+(``owner/repo/.github/workflows/file.yml@refs/heads/main``); empty closes this door.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from typing import Any
+
+import jwt
+from fastapi import HTTPException, Request
+
+logger = logging.getLogger(__name__)
+
+ISSUER = "https://token.actions.githubusercontent.com"
+AUDIENCE = "portless-scheduler"
+PATH_SUFFIX = "/trade-min/scheduled/run"
+DEFAULT_WORKFLOW = "RouteToRich/portless/.github/workflows/scheduled-scans.yml@refs/heads/main"
+_EVENTS = ("schedule", "workflow_dispatch")
+
+_jwks: Any = None
+
+
+def allowed_workflow() -> str:
+    return os.getenv("SCHEDULER_GITHUB_WORKFLOW", DEFAULT_WORKFLOW).strip()
+
+
+def is_github_token(token: str | None) -> bool:
+    """The token says it comes from GitHub (not a proof: only picks the check to make)."""
+    if not token:
+        return False
+    try:
+        return jwt.decode(token, options={"verify_signature": False}).get("iss") == ISSUER
+    except jwt.PyJWTError:
+        return False
+
+
+def _signing_key(token: str) -> Any:
+    global _jwks
+    if _jwks is None:
+        _jwks = jwt.PyJWKClient(f"{ISSUER}/.well-known/jwks", cache_keys=True, timeout=10)
+    return _jwks.get_signing_key_from_jwt(token).key
+
+
+async def verify(token: str) -> dict[str, Any] | None:
+    """The token's claims when it proves our scheduler workflow, else None."""
+    workflow = allowed_workflow()
+    if not workflow:
+        return None
+    try:
+        key = await asyncio.to_thread(_signing_key, token)
+        claims = jwt.decode(token, key, algorithms=["RS256"], audience=AUDIENCE, issuer=ISSUER,
+                            options={"require": ["exp", "iat", "iss", "aud"]})
+    except jwt.PyJWTError as exc:
+        logger.warning("Scheduler token refused: %s", exc)
+        return None
+    if (claims.get("workflow_ref") != workflow or claims.get("event_name") not in _EVENTS
+            or claims.get("repository") != workflow.split("/.github/", 1)[0]):
+        logger.warning("Scheduler token refused: it is for %s (%s)", claims.get("workflow_ref"), claims.get("event_name"))
+        return None
+    return claims
+
+
+async def require_scheduler(request: Request) -> str:
+    """Route dependency: the scheduler workflow (checked by AuthMiddleware) or PortLess staff."""
+    claims = getattr(request.state, "scheduler", None)
+    if claims:
+        return "schedule"
+    from .dependencies import get_current_user
+    user = await get_current_user(request)
+    if not user.is_portless:
+        raise HTTPException(status_code=403, detail="This feature is restricted to Portless platform staff.")
+    return user.email

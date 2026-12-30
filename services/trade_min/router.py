@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from shared import catalogue as _catalogue
+from shared.auth.scheduler_token import require_scheduler
 from shared.catalogue import ProductLine
 
 from . import accuracy, directory, freight_lanes, incentives, profit_inputs, relationships, scan_reports, service, validation
@@ -56,6 +57,14 @@ async def freight_lane_check(market: str, usd_per_container: float = Query(gt=0)
     """Is a freight quote in line with what the lane has cost (median of the last 180 days)?"""
     from . import freight_lanes as fl
     return await fl.check_quote(market, usd_per_container, container_type)
+
+
+@router.post("/scheduled/run")
+async def run_scheduled_step(_by: str = Depends(require_scheduler)) -> dict:
+    """Do the next due job of the schedule: one product x market, the price refresh or the re-screen
+    (scheduled_scan.py). Called until ``done`` by the scheduled-scans workflow, or by staff."""
+    from . import scheduled_scan
+    return await scheduled_scan.step()
 
 
 @router.get("/scan/plan")

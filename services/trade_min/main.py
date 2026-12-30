@@ -8,8 +8,8 @@ shutdown — stop scheduler + close MongoDB connection
 
 Scheduled jobs (§10.7)
 -----------------------
-nightly_scan    — full HS × market scan at 02:00 UTC (configurable)
-reorder_window  — 6-hourly reorder-window recheck (configurable)
+nightly / 6-hourly — what is due: corridors, prices, re-screen (scheduled_scan.py, configurable)
+On a serverless host no timer runs: the scheduled-scans GitHub workflow calls the same steps.
 
 Reuse from combined app
 -----------------------
@@ -30,7 +30,6 @@ from .cache import close_cache, init_cache
 from .config import settings
 from .repository import close_repository, init_repository
 from .router import router
-from .schemas import ScanRequest
 
 logger = logging.getLogger(__name__)
 
@@ -41,34 +40,10 @@ _scheduler: AsyncIOScheduler | None = None
 # Scheduled job bodies
 # ---------------------------------------------------------------------------
 
-async def _run_nightly_scan() -> None:
-    from shared import leader_lock
-    if not await leader_lock.acquire("trade_min_nightly", ttl_seconds=3 * 3600):
-        logger.info("Scheduler: trade_min_nightly runs on another instance")
-        return
-    from . import service
-    logger.info("Scheduler: starting nightly full scan")
-    try:
-        results = await service.scan_opportunities(ScanRequest())
-        logger.info("Scheduler: nightly scan complete — %d opportunities", len(results))
-    except Exception as exc:
-        logger.exception("Scheduler: nightly scan failed: %s", exc)
-
-
-async def _run_reorder_window() -> None:
-    from shared import leader_lock
-    if not await leader_lock.acquire("trade_min_reorder", ttl_seconds=3 * 3600):
-        logger.info("Scheduler: trade_min_reorder runs on another instance")
-        return
-    from . import service
-    logger.info("Scheduler: starting reorder window check")
-    try:
-        results = await service.scan_opportunities(
-            ScanRequest(min_arbitrage_rank=10.0)
-        )
-        logger.info("Scheduler: reorder window complete — %d opportunities", len(results))
-    except Exception as exc:
-        logger.exception("Scheduler: reorder window check failed: %s", exc)
+async def _run_scheduled() -> None:
+    """Every due corridor, the price refresh and the re-screen (scheduled_scan.py)."""
+    from . import scheduled_scan
+    await scheduled_scan.run_all()
 
 
 async def _run_rescreen() -> None:
@@ -99,9 +74,16 @@ async def on_startup() -> None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Trade-Min: catalogue not loaded: %s", exc)
 
+    from shared.hosting import serverless
+    platform = serverless()
+    if platform:
+        logger.info("Trade-Min scheduler not started: %s stops the app between requests; "
+                    ".github/workflows/scheduled-scans.yml runs the schedule", platform)
+        return
+
     _scheduler = AsyncIOScheduler(timezone="UTC")
     _scheduler.add_job(
-        _run_nightly_scan,
+        _run_scheduled,
         CronTrigger(**_cron_to_kwargs(settings.scheduler_nightly_cron)),
         id="trade_min_nightly",
         max_instances=1,
@@ -109,7 +91,7 @@ async def on_startup() -> None:
         misfire_grace_time=300,
     )
     _scheduler.add_job(
-        _run_reorder_window,
+        _run_scheduled,
         CronTrigger(**_cron_to_kwargs(settings.scheduler_reorder_cron)),
         id="trade_min_reorder",
         max_instances=1,

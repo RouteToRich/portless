@@ -39,8 +39,9 @@ POST /trade-min/scan   (or nightly cron)
   (phases run concurrently; missing keys → graceful empty/stub results)
 
 Scheduler:
-  scheduler_nightly_cron   → full market scan
-  scheduler_reorder_cron   → buying-cycle "due to reorder" pass
+  scheduled_scan.py: one due job per step (corridor → prices → re-screen), due read from Mongo
+  long-running server      → scheduler_nightly_cron / scheduler_reorder_cron run every due step
+  serverless host (Vercel) → .github/workflows/scheduled-scans.yml calls POST /trade-min/scheduled/run until done
 ```
 
 ## 4. API endpoints

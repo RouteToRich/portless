@@ -19,7 +19,7 @@ accountant · (Biz) founder / business · (QA) quality.
 <!-- todo-metrics:start -->
 ## To-do at a glance (2026-12-30)
 
-**329 open · 365 done** (53 % done).
+**328 open · 366 done** (53 % done).
 
 | Section | Open | Done |
 |---|---:|---:|
@@ -27,13 +27,13 @@ accountant · (Biz) founder / business · (QA) quality.
 | Go-live blockers | 11 | 0 |
 | Owner's track (accounts, keys) | 32 | 0 |
 | P0 — before the first real trade | 69 | 34 |
-| P1 — before more than a few deals a month | 142 | 298 |
+| P1 — before more than a few deals a month | 141 | 299 |
 | P2 — improvements | 21 | 23 |
 | Apify actors (outside this repo) | 30 | 10 |
 | Decisions needed | 23 | 0 |
-| **Total** | **329** | **365** |
+| **Total** | **328** | **366** |
 
-Open items by owner: Eng 41 · Apify 30 · Ops 28 · Legal 27 · Biz 44 · QA 32 (untagged items are not counted; an item can name more than one owner).
+Open items by owner: Eng 41 · Apify 30 · Ops 27 · Legal 27 · Biz 44 · QA 32 (untagged items are not counted; an item can name more than one owner).
 Recount: `python -X utf8 scripts/todo_metrics.py` (the test suite fails when this block is out of date).
 <!-- todo-metrics:end -->
 
@@ -766,7 +766,7 @@ Build each one with `/actor-pipeline` on the `rich_minds` account. That plan can
 - [x] **(Eng)** **Real prices behind the profit** — done 2026-12-30 (`services/trade_min/profit_inputs.py`, radar button "Refresh prices", after every scan and from the deal watcher): what the market paid for Indian goods in the last 12 months, what Indian sellers ask, RoDTEP / drawback proposed until confirmed, US duty with Section 301, trade-agreement duty, and the margin at the public container index.
 - [ ] **(Ops/CA) P1** Confirm the proposed RoDTEP / drawback rates on the radar ("Confirm we can claim it"). The notified RoDTEP rates run out on 2026-12-31: check that the DGFT extended them, then refresh prices.
 - [ ] **(Ops) P1** Ask a forwarder for the lanes the radar leads with (`PUT /trade-min/freight-lanes`): the regional sea-freight estimates are far below the public container index of 2026-12-28 (US East Coast 380 USD/MT on the index against 120 estimated).
-- [ ] **(Ops) P1** Keep the deployed backend awake: the scan schedule and the deal watcher last ran on 2026-11-18, so nothing refreshed the radar for six weeks.
+- [x] **(Eng) P1** Scheduled scans on the deployed app — done 2026-12-30: Vercel stops the app between requests, so the in-app timer never fired. `.github/workflows/scheduled-scans.yml` now calls `POST /trade-min/scheduled/run` four times a day, one due corridor per call (`services/trade_min/scheduled_scan.py`); no secret needed.
 - [x] **(Eng) P2** The radar still lists expired opportunities on Mongo: `expires_at` is stored as text, so the TTL index never deletes them, and `MongoTradeRepository.list_active` does not filter (the in-memory store does). — done 2026-12-30: `list_active` filters them; the funnel and the scan plan still count them.
 - [ ] **(Biz) P1** Raise `APIFY_MAX_RUNS_PER_DAY` (40): one scan of 8 product × market pairs plus the price refresh uses it up, and the buyer / supplier checks then wait for the next day. A full day of 40 runs costs well under one US dollar.
 - [ ] **(Ops)** Fill `container_mt` / `container_type` per catalogue product and packing (fresh onion = reefer; ground spices 15–18 MT per 20') — part of area 10 "packing standards".

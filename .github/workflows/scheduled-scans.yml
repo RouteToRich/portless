@@ -1,0 +1,31 @@
+# The Opportunity Radar's scheduled scans on the deployed backend. The backend runs on serverless
+# functions, where a timer inside the app never fires, so this workflow calls it: each call scans one
+# due product x market (or refreshes the prices / re-screens counterparties) until nothing is due
+# (scripts/run_scheduled_scans.py, services/trade_min/scheduled_scan.py).
+# No secret: the backend checks GitHub's signed identity token of this very workflow on main
+# (shared/auth/scheduler_token.py). Renaming or moving this file needs SCHEDULER_GITHUB_WORKFLOW.
+# The repository variable PORTLESS_BACKEND_URL points it at another host.
+name: scheduled-scans
+
+on:
+  schedule:
+    - cron: "20 1,7,13,19 * * *"   # after 00:00 UTC, when the day's Apify runs start again
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: scheduled-scans
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PORTLESS_BACKEND_URL: ${{ vars.PORTLESS_BACKEND_URL || 'https://portless-five.vercel.app' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -u scripts/run_scheduled_scans.py

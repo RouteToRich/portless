@@ -530,6 +530,14 @@ def start(opportunity_id: str | None = None, *, force: bool = False, by: str = "
     return state()
 
 
+async def run(by: str) -> dict[str, Any]:
+    """A refresh of what is due, awaited to its end (a serverless host stops background work)."""
+    start(by=by)
+    if _task is not None:
+        await _task
+    return state()
+
+
 async def weekly(now: datetime | None = None) -> dict[str, Any] | None:
     """Deal watcher: once a day start what is due (each input has its own interval)."""
     if not enabled():

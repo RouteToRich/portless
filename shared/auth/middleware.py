@@ -32,7 +32,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .dependencies import resolve_user
+from . import scheduler_token
+from .dependencies import bearer_token, resolve_user
 from .identity import IdentityError
 
 # Paths reachable without a token. Prefixes are matched with startswith.
@@ -114,6 +115,20 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return _limited(request) or await call_next(request)
         if request.method in ("GET", "POST") and request.url.path.rstrip("/").endswith(_SIGNED_FORM_PATHS):
             return _limited(request) or await call_next(request)
+
+        # The scheduled scans: our GitHub workflow proves itself with GitHub's signed token.
+        if request.method == "POST" and request.url.path.endswith(scheduler_token.PATH_SUFFIX):
+            token = bearer_token(request)
+            if scheduler_token.is_github_token(token):
+                limited = _limited(request)
+                if limited:
+                    return limited
+                claims = await scheduler_token.verify(token)
+                if claims is None:
+                    return JSONResponse(status_code=401, content={"detail": "scheduler token refused"},
+                                        headers={"WWW-Authenticate": "Bearer"})
+                request.state.scheduler = claims
+                return await call_next(request)
 
         allow_query = any(request.url.path.endswith(s) for s in _QUERY_TOKEN_PATH_SUFFIXES)
         try:

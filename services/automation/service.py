@@ -16,6 +16,8 @@ from uuid import uuid4
 
 import httpx
 
+from shared.hosting import serverless
+
 from . import catalogue
 from .journeys_index import JOURNEYS
 from .safety import AUTOMATION_DB, QA_ACCOUNT_ID, REPO_ROOT, VIEW_PORT, worker_env
@@ -80,20 +82,6 @@ def _db() -> Any:
     if not settings.mongo_uri:
         raise AutomationError(503, "No MONGO_URI is set, so there is no automation database to use.")
     return database(settings.mongo_uri)
-
-
-def serverless() -> str | None:
-    """The serverless platform this backend runs on, if any (Vercel, AWS Lambda, Google Cloud Run jobs aside).
-
-    A serverless function is frozen once it answers and killed after its time limit, so it
-    cannot keep the automation view server or a run worker alive."""
-    if os.getenv("VERCEL") or os.getenv("VERCEL_ENV"):
-        return "Vercel"
-    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-        return "AWS Lambda"
-    if os.getenv("FUNCTIONS_WORKER_RUNTIME"):
-        return "Azure Functions"
-    return None
 
 
 def _refuse_on_serverless() -> None:

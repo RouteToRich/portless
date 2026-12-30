@@ -40,6 +40,7 @@ from .schemas import (
     DemandSignal,
     EnrichedOpportunity,
     MatchEngineSeed,
+    ScanCorridorResult,
     ScanRequest,
     SellerCandidate,
     TariffData,
@@ -1575,6 +1576,20 @@ async def _scan_opportunities(payload: ScanRequest) -> list[EnrichedOpportunity]
     # Expected profit first (profit.py), the market score breaks ties.
     results.sort(key=profit.sort_key, reverse=True)
     return results[: config.max_per_scan]
+
+
+async def scan_corridor(hs_code: str, market: str) -> ScanCorridorResult:
+    """One product x market of the scheduled scan (scheduled_scan.py), inside one request. The day's
+    corridors share one report. The product's worldwide search is cached, so only the first one pays."""
+    token = scan_reports.start(f"SCHED-{datetime.now(timezone.utc):%Y-%m-%d}")
+    report = scan_reports.current()
+    try:
+        await asyncio.gather(_scan_one(hs_code, market, DEFAULT_CONFIG), _worldwide_counterparties(hs_code),
+                             return_exceptions=True)
+        row = next((c for c in report.corridors), None) if report else None
+        return row or ScanCorridorResult(hs_code=hs_code, market=market, result="error", reason="the scan gave no result")
+    finally:
+        await scan_reports.finish(token)
 
 
 async def _worldwide_counterparties(hs_code: str) -> None:

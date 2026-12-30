@@ -2,7 +2,7 @@
 
 Each day the plan says, per catalogue corridor (product line × market), whether to **scan**
 (never scanned / its opportunity expired), **rescan** (a listed opportunity older than
-``SCAN_PLAN_RESCAN_DAYS`` (7) whose expected profit is worth the run), or **skip** (dropped for
+``SCAN_PLAN_RESCAN_DAYS`` (6, before it leaves the radar) whose expected profit is worth the run), or **skip** (dropped for
 export policy / no demand in the last scan, or the expected profit does not pay for the runs).
 Corridors are ranked by expected profit per Apify dollar (the radar's expected profit ÷ the
 scan cost the corridor took last time, else ``SCAN_PLAN_DEFAULT_COST_USD`` 0.6), and the plan
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 _POLICY_DROP = ("export policy", "prohibited", "embargo")
@@ -33,9 +34,10 @@ def _aware(dt: Any) -> datetime | None:
 
 
 def plan_rows(corridors: list[tuple[str, str]], opportunities: list[Any], last_report: Any,
-              *, budget_usd: float | None, now: datetime) -> list[dict[str, Any]]:
+              *, budget_usd: float | None, now: datetime,
+              scanned: dict[tuple[str, str], datetime] | None = None) -> list[dict[str, Any]]:
     """Pure: one row per corridor with action, reason, expected profit, cost and value per dollar."""
-    rescan_after = timedelta(days=_f("SCAN_PLAN_RESCAN_DAYS", 7))
+    rescan_after = timedelta(days=_f("SCAN_PLAN_RESCAN_DAYS", 6))
     default_cost = _f("SCAN_PLAN_DEFAULT_COST_USD", 0.6)
     min_value = _f("SCAN_PLAN_MIN_PROFIT_PER_USD", 100.0)
     by_corridor: dict[tuple[str, str], Any] = {}
@@ -60,6 +62,8 @@ def plan_rows(corridors: list[tuple[str, str]], opportunities: list[Any], last_r
             action, why = "skip", f"last scan: {dropped[key]}"
         elif opp is None and any(w in reason_drop for w in _NO_DEMAND):
             action, why = "skip", f"last scan: {dropped[key]} — rescan when a national source or the directory adds demand"
+        elif (at := (scanned or {}).get(key)) and now - at < rescan_after:
+            action, why = "skip", f"scanned recently: {dropped.get(key) or 'opportunity found'}"
         elif opp is None:
             action, why = "scan", "never scanned or no listed opportunity"
         elif now - (_aware(opp.scanned_at) or now) >= rescan_after:
@@ -92,6 +96,22 @@ def plan_rows(corridors: list[tuple[str, str]], opportunities: list[Any], last_r
     return rows
 
 
+def _last_scans(reports: list[Any], now: datetime) -> tuple[Any, dict[tuple[str, str], datetime]]:
+    """Each corridor's last outcome over the recent reports (one scan may cover one corridor), and when
+    it was. A corridor whose scan failed counts as not scanned after a day."""
+    rows: dict[tuple[str, str], Any] = {}
+    at: dict[tuple[str, str], datetime] = {}
+    for report in sorted(reports, key=lambda r: r.started_at, reverse=True):
+        for c in report.corridors:
+            key = (str(c.hs_code)[:6], str(c.market).upper())
+            if key in rows:
+                continue
+            rows[key] = c
+            if c.result != "error" or now - _aware(report.started_at) < timedelta(days=1):
+                at[key] = _aware(report.started_at)
+    return SimpleNamespace(corridors=list(rows.values())), at
+
+
 async def build_plan(now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     from shared import catalogue
@@ -106,11 +126,16 @@ async def build_plan(now: datetime | None = None) -> dict[str, Any]:
         corridors = [(h, m) for h in DEFAULT_CONFIG.default_hs_codes for m in DEFAULT_CONFIG.default_markets]
     repo = await get_repository()
     opps = await repo.list_active(limit=1000, min_rank=0.0, include_expired=True)
-    report = await scan_reports.latest()
+    if not lines:
+        # Without a catalogue, what operators scanned by hand and found worth listing stays watched.
+        watched = {(str(o.hs_code), str(o.market).upper()) for o in opps
+                   if now - (_aware(o.scanned_at) or now) < timedelta(days=60)}
+        corridors += sorted(watched - set(corridors))
+    report, scanned = _last_scans(await scan_reports.recent(), now)
     cap = apify.max_usd_per_day()
     usage = await apify.usage_today()
     budget = max(0.0, cap - float(usage.get("usd_today") or 0.0)) if cap else None
-    rows = plan_rows(corridors, opps, report, budget_usd=budget, now=now)
+    rows = plan_rows(corridors, opps, report, budget_usd=budget, now=now, scanned=scanned)
     todo = [r for r in rows if r["action"] in ("scan", "rescan")]
     return {
         "at": now.isoformat(), "budget_left_usd": budget, "planned_cost_usd": round(sum(r["cost_usd"] for r in todo), 2),

@@ -182,17 +182,18 @@ async def test_standalone_app_boots_and_closes_the_bus(path):
 
 
 class TestTradeMinStartup:
-    @pytest.mark.parametrize(("call", "kwargs"), [(trade_main._run_nightly_scan, {}), (trade_main._run_reorder_window, {"min_arbitrage_rank": 10.0})])
-    async def test_scheduled_scans(self, call, kwargs):
-        with patch("services.trade_min.service.scan_opportunities", new=AsyncMock(return_value=[])) as scan:
-            await call()
-        for name, value in kwargs.items():
-            assert getattr(scan.await_args.args[0], name) == value
+    async def test_scheduled_scan_failure_is_contained(self):
+        with patch("services.trade_min.scheduled_scan.step", new=AsyncMock(side_effect=RuntimeError)) as step:
+            await trade_main._run_scheduled()
+        step.assert_awaited_once()
 
-    @pytest.mark.parametrize("call", [trade_main._run_nightly_scan, trade_main._run_reorder_window])
-    async def test_scheduled_scan_failure_is_contained(self, call):
-        with patch("services.trade_min.service.scan_opportunities", new=AsyncMock(side_effect=RuntimeError)):
-            await call()
+    async def test_no_timer_on_a_serverless_host(self, monkeypatch):
+        """Vercel stops the app between requests: the GitHub workflow runs the schedule instead."""
+        monkeypatch.setenv("VERCEL", "1")
+        monkeypatch.setattr(trade_main, "AsyncIOScheduler", MagicMock(side_effect=AssertionError("started")))
+        monkeypatch.setattr(trade_main, "init_repository", AsyncMock())
+        monkeypatch.setattr(trade_main, "init_cache", AsyncMock())
+        await trade_main.on_startup()
 
     def test_cron(self):
         assert trade_main._cron_to_kwargs("0 2 * * 1") == {"minute": "0", "hour": "2", "day": "*", "month": "*", "day_of_week": "1"}
