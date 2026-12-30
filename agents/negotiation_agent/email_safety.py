@@ -200,7 +200,7 @@ def leak_findings(body: str, party: str, session: Any, deal: Any | None = None, 
         core = _name_core(name)
         if len(core) >= 4 and re.search(rf"\b{re.escape(core)}\b", re.sub(r"[^a-z0-9 ]+", " ", text)):
             found.append(f"{other} name '{name}'")
-    if deal is not None and _composition_on():
+    if _many_parties(deal):
         to = getattr(session, "buyer_email" if party == "buyer" else "seller_email", None)
         found.extend(prospect_leak_findings(body, to, party, deal))
     if check_prices:
@@ -287,7 +287,13 @@ def prospect_leak_findings(body: str, to_address: str | None, side: str, deal: A
     return sorted(set(found))
 
 
-def _composition_on() -> bool:
+def _many_parties(deal: Any | None) -> bool:
+    """Several companies share this deal: composition is on, or it already has supplier legs
+    (they stay when the switch is turned off)."""
+    if deal is None:
+        return False
+    if getattr(deal, "supplier_legs", None):
+        return True
     try:
         from shared.orchestration.outreach import composition_enabled
         return composition_enabled()
@@ -330,7 +336,7 @@ def preflight(record: Any, session: Any | None, deal: Any | None, thread: list[A
                        f"(current: {', '.join(sorted(addrs[party]))})")
 
     leaks = leak_findings(record.body, party, session, deal, addrs=addrs, check_prices=False)
-    if deal is not None and _composition_on():
+    if _many_parties(deal):
         leaks = sorted(set(leaks) | set(prospect_leak_findings(record.body, to, party, deal)))
     if leaks:
         reasons.append("body mentions the other side: " + "; ".join(leaks))

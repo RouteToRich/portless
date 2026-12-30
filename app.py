@@ -207,6 +207,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await load_policy()
     except Exception as exc:
         logger.error("AutonomyPolicy load failed (built-in defaults apply): %s", exc)
+    try:
+        from shared import platform_switches
+        await platform_switches.load()
+    except Exception as exc:
+        logger.error("Console switches not read (the environment settings apply): %s", exc)
 
     # ── Exception Resolver: MongoDB repository ────────────────────────────
     from services.exception_resolver.repository import init_repository as er_init, close_repository as er_close

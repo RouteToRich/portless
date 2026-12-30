@@ -70,9 +70,10 @@ async def read_settings_again() -> None:
     if time.monotonic() - _settings_read < SETTINGS_SECONDS and _settings_read:
         return
     _settings_read = time.monotonic()
-    from shared import catalogue, country_profiles, registrations
+    from shared import catalogue, country_profiles, platform_switches, registrations
     from shared.orchestration import autonomy_policy
-    for load in (autonomy_policy.load_policy, catalogue.load_catalogue, country_profiles.load, registrations.held):
+    for load in (autonomy_policy.load_policy, catalogue.load_catalogue, country_profiles.load, registrations.held,
+                 platform_switches.load):
         try:
             await load()
         except Exception as exc:  # noqa: BLE001 - the values in memory stay

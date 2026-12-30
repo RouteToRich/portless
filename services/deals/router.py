@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -1557,9 +1558,53 @@ class LegAckBody(BaseModel):
     ready_date: str | None = None
 
 
+class CompositionSwitchBody(BaseModel):
+    enabled: bool
+    reason: str = Field(min_length=3)
+
+
+class WithdrawOfferBody(BaseModel):
+    side: Literal["buyer", "supplier"]
+    counterparty_id: str
+    reason: str = Field(min_length=3)
+
+
+class LegAnswerBody(BaseModel):
+    """A supplier's answer to the firm order request, heard by phone or chat."""
+    answer: Literal["confirmed", "declined"]
+    reason: str = Field(min_length=3)
+
+
 class LegCancelBody(BaseModel):
     reason: str
     buyer_consent: bool = False
+
+
+def _composition_settings() -> dict:
+    from shared import platform_switches
+    from shared.orchestration import composition
+    return {**platform_switches.status(platform_switches.COMPOSITION), "max_suppliers": composition.max_suppliers(),
+            "quantity_tolerance_pct": composition.qty_tolerance_pct(), "require_verified": composition.require_verified(),
+            "min_score": composition.min_score()}
+
+
+@router.get("/composition/settings")
+async def get_composition_settings(user: AuthUser = Depends(get_current_user)) -> dict:
+    """Is "several suppliers per deal" on, who switched it, and its limits."""
+    return _composition_settings()
+
+
+@router.put("/composition/settings")
+async def put_composition_settings(body: CompositionSwitchBody, user: AuthUser = Depends(require_portless)) -> dict:
+    """Staff switch deal composition on or off for the whole platform (reason, audited)."""
+    from shared import platform_switches
+    try:
+        await platform_switches.turn(platform_switches.COMPOSITION, body.enabled, by=_who(user), reason=body.reason)
+    except platform_switches.SwitchStoreError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "composition.switched", "platform", enabled=body.enabled, reason=body.reason)
+    return _composition_settings()
 
 
 @router.get("/{deal_id}/composition")
@@ -1576,7 +1621,7 @@ async def get_composition(deal_id: str, user: AuthUser = Depends(get_current_use
     return {"enabled": composition.enabled(), "state": deal.composition or {},
             "live_offers": [o.model_dump(mode="json") for o in offers],
             "result": result.model_dump(mode="json") if result else None, "thread_bounds": bounds,
-            "legs": supplier_legs.summary(deal), "qc": supplier_legs.qc_summary(deal)}
+            "legs": await supplier_legs.summary_with_payments(deal), "qc": supplier_legs.qc_summary(deal)}
 
 
 @router.post("/{deal_id}/composition/run")
@@ -1585,7 +1630,7 @@ async def run_composition(deal_id: str, user: AuthUser = Depends(require_portles
     await _org_deal(deal_id, user)
     from shared.orchestration import composition
     if not composition.enabled():
-        raise HTTPException(status_code=409, detail="deal composition is off (DEAL_COMPOSITION_ENABLED)")
+        raise HTTPException(status_code=409, detail="several suppliers per deal is switched off")
     return await composition.run(deal_id, reason=f"run by {_who(user)}")
 
 
@@ -1594,11 +1639,17 @@ async def post_firm_offer(deal_id: str, body: FirmOfferBody, user: AuthUser = De
     """Staff record a firm offer heard by phone / chat (source ``staff``); the composition re-runs."""
     if body.side not in ("buyer", "supplier"):
         raise HTTPException(status_code=422, detail="side must be buyer or supplier")
-    await _org_deal(deal_id, user)
+    if body.price_usd_per_mt <= 0:
+        raise HTTPException(status_code=422, detail="the price must be above zero")
     from shared.orchestration import firm_offers
+    until = firm_offers._aware(body.valid_until)
+    if until is not None and until <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=422, detail="this offer is already past its validity date")
+    known = firm_offers.known_facts(await _org_deal(deal_id, user), body.side, body.counterparty_id)
     from uuid import uuid4
+    typed = {k: v for k, v in body.model_dump(exclude={"note"}).items() if v not in (None, "")}
     deal = await firm_offers.record(deal_id, {
-        **body.model_dump(exclude={"note"}), "offer_id": f"FO-{uuid4().hex[:10].upper()}", "source": "staff",
+        **{k: v for k, v in known.items() if v is not None}, **typed, "offer_id": f"FO-{uuid4().hex[:10].upper()}", "source": "staff",
         "origin_deal_id": deal_id,
     })
     from shared.audit_log import staff_relay
@@ -1607,18 +1658,72 @@ async def post_firm_offer(deal_id: str, body: FirmOfferBody, user: AuthUser = De
     return {"firm_offers": [o.model_dump(mode="json") for o in deal.firm_offers]}
 
 
+@router.post("/{deal_id}/firm-offers/withdraw")
+async def withdraw_firm_offer(deal_id: str, body: WithdrawOfferBody, user: AuthUser = Depends(require_portless)) -> dict:
+    """The company took its offer back; the best combination is worked out again without it."""
+    await _org_deal(deal_id, user)
+    from shared.orchestration import firm_offers
+    try:
+        deal = await firm_offers.withdraw(deal_id, body.side, body.counterparty_id, body.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "firm_offer.withdrawn", deal_id, side=body.side, counterparty=body.counterparty_id,
+                      reason=body.reason)
+    return {"firm_offers": [o.model_dump(mode="json") for o in deal.firm_offers]}
+
+
 @router.get("/{deal_id}/legs")
 async def get_legs(deal_id: str, user: AuthUser = Depends(get_current_user)) -> dict:
     deal = await _org_deal(deal_id, user)
     from shared.orchestration import supplier_legs
-    return {"legs": supplier_legs.summary(deal) or [x.model_dump(mode="json") for x in supplier_legs.legs_for(deal)],
+    return {"legs": await supplier_legs.summary_with_payments(deal) or [x.model_dump(mode="json") for x in supplier_legs.legs_for(deal)],
             "multi": supplier_legs.is_multi(deal), "qc": supplier_legs.qc_summary(deal)}
+
+
+async def _leg_in(deal_id: str, leg_id: str, user: AuthUser, *statuses: str):
+    from shared.orchestration import supplier_legs
+    deal = await _org_deal(deal_id, user)
+    leg = supplier_legs.leg(deal, leg_id)
+    if leg is None:
+        raise HTTPException(status_code=404, detail="this deal has no such supplier share")
+    if leg.status not in statuses:
+        raise HTTPException(status_code=409, detail=f"this supplier's share is {leg.status}")
+    return deal, leg
+
+
+@router.post("/{deal_id}/legs/{leg_id}/answer")
+async def leg_answer(deal_id: str, leg_id: str, body: LegAnswerBody, user: AuthUser = Depends(require_portless)) -> dict:
+    """Staff relay a supplier's answer to its firm order request: a yes opens the same approval
+    an e-mailed yes opens; a no looks for another supplier for that quantity only."""
+    deal, leg = await _leg_in(deal_id, leg_id, user, "requested")
+    from shared.audit_log import staff_relay
+    from shared.orchestration import composition
+    if body.answer == "confirmed":
+        out = {"approval_id": await composition.relay_leg_confirmation(deal, leg, by=_who(user), note=body.reason)}
+    else:
+        out = await composition.replace_leg(deal_id, leg_id, "declined")
+    await staff_relay(user, f"supplier_leg.{body.answer}_relayed", deal_id, leg_id=leg_id, reason=body.reason)
+    return out
+
+
+@router.post("/{deal_id}/legs/{leg_id}/request")
+async def leg_request_again(deal_id: str, leg_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """Send the firm order request again (it did not leave, or the supplier lost it)."""
+    await _leg_in(deal_id, leg_id, user, "requested")
+    from shared.audit_log import staff_relay
+    from shared.orchestration import composition
+    sent = await composition.send_leg_request(deal_id, leg_id)
+    await staff_relay(user, "supplier_leg.request_resent", deal_id, leg_id=leg_id, sent=sent)
+    return {"sent": sent}
 
 
 @router.post("/{deal_id}/legs/{leg_id}/po-ack")
 async def leg_po_ack(deal_id: str, leg_id: str, body: LegAckBody, user: AuthUser = Depends(require_portless)) -> dict:
     """Staff relay one leg's PO acknowledgement (and goods-ready date) heard by phone."""
-    await _org_deal(deal_id, user)
+    _deal, leg = await _leg_in(deal_id, leg_id, user, "confirmed")
+    if not leg.po_id:
+        raise HTTPException(status_code=409, detail="this supplier has no purchase order yet")
     from shared.orchestration import supplier_legs
     deal = await supplier_legs.acknowledge_po(deal_id, leg_id, by=_who(user), ready_date=body.ready_date)
     from shared.audit_log import staff_relay
@@ -1629,7 +1734,7 @@ async def leg_po_ack(deal_id: str, leg_id: str, body: LegAckBody, user: AuthUser
 @router.post("/{deal_id}/legs/{leg_id}/cancel")
 async def leg_cancel(deal_id: str, leg_id: str, body: LegCancelBody, user: AuthUser = Depends(require_portless)) -> dict:
     """Cancel one leg's quantity (e.g. a failed leg) — needs the buyer's consent and a reason."""
-    await _org_deal(deal_id, user)
+    await _leg_in(deal_id, leg_id, user, "proposed", "requested", "confirmed")
     from shared.orchestration import supplier_legs
     try:
         return await supplier_legs.cancel_leg(deal_id, leg_id, by=_who(user), reason=body.reason,

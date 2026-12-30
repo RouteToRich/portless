@@ -607,10 +607,30 @@ def shipment_findings(deal: Any, tolerance: float) -> list[Any]:
     return out
 
 
+async def summary_with_payments(deal: Any) -> list[dict[str, Any]]:
+    """``summary`` with what each supplier was really paid, from the payout records."""
+    rows = summary(deal)
+    if any(r["po_id"] for r in rows):
+        try:
+            from services.escrow_guard.repository import get_repository  # type: ignore[import]
+            paid = paid_by_leg(deal, await get_repository().list_payouts_by_deal(deal.deal_id))
+            for r in rows:
+                r["paid_usd"], r["paying_usd"] = paid.get(r["leg_id"], (r["paid_usd"], 0.0))
+        except Exception as exc:  # noqa: BLE001 — unknown is shown as unknown, never as zero paid
+            logger.warning("SupplierLegs: payouts of %s not read: %s", deal.deal_id, exc)
+            for r in rows:
+                r["paid_usd"] = None
+    return rows
+
+
 def summary(deal: Any) -> list[dict[str, Any]]:
     """Per-leg status for the deal board / timeline / evidence pack."""
     return [{"leg_id": x.leg_id, "supplier_id": x.supplier_id, "company_name": x.company_name,
              "quantity_mt": x.quantity_mt, "price_usd_per_mt": x.price_usd_per_mt, "status": x.status,
              "po_id": x.po_id, "po_ack": x.po_ack, "qc_result": x.qc_result, "loaded_mt": x.loaded_mt,
-             "containers": x.containers, "seals": x.seals, "paid_usd": x.paid_usd}
+             "containers": x.containers, "seals": x.seals, "paid_usd": x.paid_usd,
+             "email": x.email, "incoterm": x.incoterm, "port_of_loading": x.port_of_loading,
+             "ready_date": x.ready_date, "facility_address": x.facility_address,
+             "requested_at": x.requested_at.isoformat() if x.requested_at else None,
+             "request_delivered": x.request_delivered, "replaced_leg_id": x.replaced_leg_id, "note": x.note}
             for x in getattr(deal, "supplier_legs", None) or []]

@@ -95,7 +95,7 @@ def test_drain_seconds(monkeypatch):
 
 
 async def test_settings_are_read_again_at_most_once_a_minute(monkeypatch):
-    from shared import catalogue, country_profiles, registrations
+    from shared import catalogue, country_profiles, platform_switches, registrations
     from shared.orchestration import autonomy_policy
     load = AsyncMock()
     load.__module__ = "x"
@@ -103,9 +103,10 @@ async def test_settings_are_read_again_at_most_once_a_minute(monkeypatch):
     monkeypatch.setattr(catalogue, "load_catalogue", AsyncMock(side_effect=RuntimeError("away")))
     monkeypatch.setattr(country_profiles, "load", load)
     monkeypatch.setattr(registrations, "held", load)
+    monkeypatch.setattr(platform_switches, "load", load)
     await background.read_settings_again()
     await background.read_settings_again()
-    assert load.await_count == 3
+    assert load.await_count == 4
 
 
 # ── one instance acts ───────────────────────────────────────────────────────

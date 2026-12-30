@@ -209,6 +209,9 @@ class SupplierLeg(BaseModel):
     offer_id: str | None = None
     status: Literal["proposed", "requested", "confirmed", "declined", "no_reply", "replaced", "cancelled"] = "proposed"
     requested_at: datetime | None = None
+    request_delivered: bool | None = None
+    """False: the firm order request never left (no mailbox, paused, refused) — the supplier's
+    silence means nothing then, so the leg is asked again instead of being replaced."""
     confirmed_at: datetime | None = None
     po_id: str | None = None
     po_ack: str | None = None

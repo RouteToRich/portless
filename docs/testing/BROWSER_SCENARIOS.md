@@ -625,6 +625,27 @@ Feature: Buyers & Suppliers cards and the company profile
     And a company on the do-not-contact list cannot be added
 ```
 
+```gherkin
+Feature: Several suppliers for one buyer
+
+  Background:
+    Given I am signed in as Portless staff
+    And prospect "D1" has a verified buyer wanting 1000 MT and verified suppliers offering 800 MT and 200 MT
+
+  @TC-WEB-052 @P1 @positive
+  Scenario: Switch it on and approve the best mix
+    When I open "D1" and switch "Several suppliers for one buyer" on with a reason
+    And I click "Work out again"
+    Then I see both suppliers with quantity, price and margin, and "No single supplier can cover this order."
+    And "Open the approval" shows the same mix; approving it lists each supplier as "asked to confirm"
+
+  @TC-WEB-053 @P1 @negative
+  Scenario: A request that could not be sent is not taken as silence
+    Given no trade mailbox is connected
+    When the mix is approved
+    Then each supplier shows "request not sent" with "Send request again", and none is replaced
+```
+
 ## 5. Order of work
 
 1. Add `data-testid` attributes to the console (DEF-05) — every button and figure used above.

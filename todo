@@ -19,7 +19,7 @@ accountant · (Biz) founder / business · (QA) quality.
 <!-- todo-metrics:start -->
 ## To-do at a glance (2026-12-30)
 
-**328 open · 371 done** (53 % done).
+**327 open · 372 done** (53 % done).
 
 | Section | Open | Done |
 |---|---:|---:|
@@ -27,13 +27,13 @@ accountant · (Biz) founder / business · (QA) quality.
 | Go-live blockers | 11 | 0 |
 | Owner's track (accounts, keys) | 32 | 0 |
 | P0 — before the first real trade | 69 | 34 |
-| P1 — before more than a few deals a month | 141 | 304 |
+| P1 — before more than a few deals a month | 140 | 305 |
 | P2 — improvements | 21 | 23 |
 | Apify actors (outside this repo) | 30 | 10 |
 | Decisions needed | 23 | 0 |
-| **Total** | **328** | **371** |
+| **Total** | **327** | **372** |
 
-Open items by owner: Eng 41 · Apify 30 · Ops 27 · Legal 27 · Biz 44 · QA 32 (untagged items are not counted; an item can name more than one owner).
+Open items by owner: Eng 40 · Apify 30 · Ops 27 · Legal 27 · Biz 44 · QA 32 (untagged items are not counted; an item can name more than one owner).
 Recount: `python -X utf8 scripts/todo_metrics.py` (the test suite fails when this block is out of date).
 <!-- todo-metrics:end -->
 
@@ -629,7 +629,7 @@ Things only the founder can do: open the accounts, accept the terms, pass the pr
 - [x] **(Eng)** A leg that declines or stays silent after APPROVE triggers a new composition from the remaining offers for that leg's quantity only. This generalises today's single standby supplier. If no valid combination is left, raise `deal.exception` `COMPOSITION:no_cover`. — done 2026-11-20: `composition.replace_leg` composes that leg's quantity only from the remaining offers (silence after `SUPPLIER_CONFIRMATION_HOURS` from the watcher); none → `deal.exception` `COMPOSITION:no_cover`.
 - [x] **(Eng)** Candidates that were not chosen stay in the pool with their offers for the next composition or a second deal. They get no "closed" e-mail while their offer is valid. `outcomes.py` records the predicted vs realised margin of every composition for calibration. — done 2026-11-20: unchosen offers stay live (only the chosen ones are marked `used`), no closing e-mail; `outcomes.record_composition` keeps legs + predicted margin, the realised margin is filled at PAID.
 - [x] **(Eng)** `GET /deals/{id}/composition` (live offers, candidate combinations, score breakdown, why one won, what would change the answer) and `POST /deals/{id}/composition/run` (staff). — done 2026-11-20: `GET /deals/{id}/composition` (live offers, result with best / single / alternatives / refusals / what would change, thread bounds, legs) and `POST /deals/{id}/composition/run` (staff).
-- [ ] **(Eng)** Console (portless-ui): a composition card on the prospect page with offers per side, the proposed combination, alternatives and validity countdowns. The approval card shows the legs.
+- [x] **(Eng)** Console (portless-ui): a composition card on the prospect page with offers per side, the proposed combination, alternatives and validity countdowns. The approval card shows the legs. — done 2026-12-30: "Several suppliers for one buyer" on the deal page (offers with price limits and validity, best mix, best single supplier, next best, close now / wait), offers and supplier answers heard by phone, each supplier's share after the approval; staff switch it on in the console (`shared/platform_switches.py`, `PUT /deals/composition/settings`). A firm order request that never left is sent again instead of replacing the supplier.
 
 ### 13.4 Running a deal with more than one supplier — Deal composition after negotiation
 Everything after the match assumes one supplier party today: PO, QC, loading, payouts, retention, ledger, documents, compliance, notifications.

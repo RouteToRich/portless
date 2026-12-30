@@ -286,11 +286,44 @@ async def record(deal_id: str, offer: Any, *, rerun: bool = True) -> Any:
     return deal
 
 
+def known_facts(deal: Any, side: str, counterparty_id: str) -> dict[str, Any]:
+    """What the prospect already knows of a company, to complete an offer heard by phone. Its
+    check comes from here, never from the person typing the offer."""
+    if side == "buyer":
+        c = next((c for c in getattr(deal, "buyer_candidates", None) or [] if c.candidate_id == counterparty_id), None)
+        if c is None:
+            return {}
+        checked = getattr(c, "validation_status", None)
+        return {"company_name": c.legal_name, "email": getattr(c, "reply_address", None) or c.email, "incoterm": "CIF",
+                "grade": getattr(getattr(c, "requirement", None), "grade", None),
+                "port": getattr(getattr(c, "requirement", None), "destination_port", None),
+                "verified": checked == "verified" if checked else None}
+    o = next((o for o in getattr(deal, "supplier_offers", None) or [] if o.supplier_id == counterparty_id), None)
+    if o is None:
+        return {}
+    unchecked = o.gst_verified is None and o.iec_active is None
+    return {"company_name": o.company_name, "email": o.email, "grade": o.grade, "incoterm": "FOB",
+            "port": o.port_of_loading, "port_km": o.port_km, "min_quantity_mt": o.moq_mt,
+            "verified": None if unchecked else bool(o.gst_verified) and bool(o.iec_active)}
+
+
 async def withdraw(deal_id: str, side: str, counterparty_id: str, reason: str) -> Any:
     def _w(offers):
         return [o.model_copy(update={"status": "withdrawn", "expired_at": _now()})
                 if (o.side, o.counterparty_id) == (side, counterparty_id) and o.status == "live" else o for o in offers]
-    deal = await _save_offers(deal_id, _w)
+    from services.deals.service import get_deal  # type: ignore[import]
+    deal = await get_deal(deal_id)
+    derived = next((o for o in await live_offers(deal) if _key(o) == (side, counterparty_id)), None)
+    if derived is None:
+        raise ValueError("no live offer of this company")
+    if derived.source == "derived":
+        # The offer comes from the board (a quote / a requirement), so there is nothing stored to
+        # mark: keep a withdrawn copy, which hides it until the company names a new price.
+        gone = derived.model_copy(update={"status": "withdrawn", "expired_at": _now()})
+        deal = await _save_offers(deal_id, lambda offers: _w([o for o in offers if o.status != "live"
+                                                              or _key(o) != _key(gone)]) + [gone])
+    else:
+        deal = await _save_offers(deal_id, _w)
     await _rerun(deal_id, f"{side} {counterparty_id} withdrew: {reason}")
     return deal
 

@@ -432,7 +432,9 @@ async def start_outreach(deal: Any, *, limit: int | None = None) -> int:
 
 
 def composition_enabled() -> bool:
-    return os.getenv("DEAL_COMPOSITION_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    """The console switch (Prospect page), else DEAL_COMPOSITION_ENABLED (off)."""
+    from shared import platform_switches
+    return platform_switches.is_on(platform_switches.COMPOSITION)
 
 
 def composition_max_buyers() -> int:

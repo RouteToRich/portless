@@ -765,32 +765,43 @@ async def send_leg_request(deal_id: str, leg_id: str) -> bool:
     from shared.orchestration.outreach import _product_label
     deal = await get_deal(deal_id)
     leg = supplier_legs.leg(deal, leg_id)
-    if leg is None or not leg.email:
-        logger.warning("Composition: leg %s of %s has no address — the request waits for staff", leg_id, deal_id)
+    if leg is None:
         return False
+
+    async def _not_sent(why: str) -> bool:
+        logger.warning("Composition: firm order request for leg %s of %s not sent: %s", leg_id, deal_id, why)
+        await supplier_legs.set_leg(deal_id, leg_id, {"request_delivered": False, "requested_at": _now(),
+                                                      "note": f"request not sent: {why}"})
+        return False
+    if not leg.email:
+        return await _not_sent("no e-mail address")
     body = leg_request_body(leg, product=_product_label(deal))
     subject = f"{leg_token(deal_id, leg_id)} Firm order — {_product_label(deal)} {leg.quantity_mt:g} MT"
     from agents.negotiation_agent.email_safety import prospect_leak_findings  # type: ignore[import]
     leaks = prospect_leak_findings(body, leg.email, "supplier", deal)
     if leaks:
         logger.error("Composition: leg request to %s refused — %s", leg.email, leaks)
-        return False
+        return await _not_sent("the text names another company of the deal")
     from shared.orchestration import kill_switch
     if await kill_switch.is_paused():
-        logger.warning("Composition: platform paused — leg request %s not sent", leg_id)
-        return False
+        return await _not_sent("the platform is paused")
     from services.email_gateway.schemas import SendEmailRequest  # type: ignore[import]
     from services.email_gateway.sender import send_email  # type: ignore[import]
-    result = await send_email(SendEmailRequest(
-        to_address=leg.email, subject=subject, body=body, negotiation_id="", round_no=0,
-        email_id=f"LEGREQ{deal_id.replace('-', '')[-8:]}{leg_id.replace('-', '')[-8:]}",
-    ))
+    try:
+        result = await send_email(SendEmailRequest(
+            to_address=leg.email, subject=subject, body=body, negotiation_id="", round_no=0,
+            email_id=f"LEGREQ{deal_id.replace('-', '')[-8:]}{leg_id.replace('-', '')[-8:]}",
+        ))
+    except Exception as exc:  # noqa: BLE001 — the other legs are still asked
+        return await _not_sent(f"the mail server refused it ({exc})"[:200])
     outcome = str(getattr(getattr(result, "outcome", None), "value", getattr(result, "outcome", "sent")))
     from agents.negotiation_agent.email_history import record_deal_email  # type: ignore[import]
     await record_deal_email(deal_id=deal_id, direction="outbound", party="supplier", to_address=leg.email,
                             from_address="PortLess", subject=subject, body=body, kind="leg_order_request",
                             delivered=outcome != "logged")
-    await supplier_legs.set_leg(deal_id, leg_id, {"status": "requested", "requested_at": _now()})
+    await supplier_legs.set_leg(deal_id, leg_id, {
+        "status": "requested", "requested_at": _now(), "request_delivered": outcome != "logged",
+        "note": None if outcome != "logged" else "request not sent: no trade mailbox"})
     return outcome != "logged"
 
 
@@ -856,8 +867,11 @@ async def _operator(deal: Any, summary: str, flags: list[str], inbound_id: str, 
 
 async def _gate_leg_confirmation(deal: Any, leg: Any, inbound_id: str, body: str) -> str | None:
     from services.hitl_approval.schemas import CreateApprovalRequest  # type: ignore[import]
-    from services.hitl_approval.service import create_approval  # type: ignore[import]
+    from services.hitl_approval.service import create_approval, list_approvals  # type: ignore[import]
     from shared.orchestration.autonomy_policy import resolve_gate
+    for a in await list_approvals(status="PENDING", deal_id=deal.deal_id):
+        if a.action == "CONFIRM_SUPPLIER_ORDER" and (a.callback_payload or {}).get("leg_id") == leg.leg_id:
+            return a.approval_id
     spec = resolve_gate("CONFIRM_SUPPLIER_ORDER", deal)
     approval = await create_approval(CreateApprovalRequest(
         deal_id=deal.deal_id, action="CONFIRM_SUPPLIER_ORDER",
@@ -867,16 +881,28 @@ async def _gate_leg_confirmation(deal: Any, leg: Any, inbound_id: str, body: str
         default_on_timeout=spec.default_on_timeout, financial_impact_usd=round(leg.quantity_mt * leg.price_usd_per_mt, 2),
         callback_payload={"deal_id": deal.deal_id, "leg_id": leg.leg_id, "supplier_id": leg.supplier_id,
                           "price": leg.price_usd_per_mt, "inbound_id": inbound_id},
-        idempotency_key=f"leg-confirm-{deal.deal_id}-{leg.leg_id}",
+        # one approval per answer: after a rejected one the supplier can still confirm again
+        idempotency_key=f"leg-confirm-{deal.deal_id}-{leg.leg_id}-{inbound_id}",
     ))
     return approval.approval_id
+
+
+async def relay_leg_confirmation(deal: Any, leg: Any, *, by: str, note: str) -> str | None:
+    """The supplier said yes by phone or chat: the same approval an e-mailed yes opens."""
+    return await _gate_leg_confirmation(deal, leg, f"operator:{by}:{_now():%Y%m%d%H%M}", note)
 
 
 async def confirm_leg(deal_id: str, leg_id: str, *, by: str = "supplier") -> dict[str, Any]:
     """CONFIRM_SUPPLIER_ORDER (leg) APPROVE: the leg is confirmed; once every live leg is,
     the buyer's agreement is confirmed and the PI goes out at the combined quantity."""
+    from services.deals.service import get_deal  # type: ignore[import]
     from shared.orchestration import supplier_legs
-    await supplier_legs.set_leg(deal_id, leg_id, {"status": "confirmed", "confirmed_at": _now(), "note": f"confirmed by {by}"})
+    leg = supplier_legs.leg(await get_deal(deal_id), leg_id)
+    if leg is None or leg.status not in ("proposed", "requested", "confirmed"):
+        # replaced / declined / cancelled in the meantime: confirming it would order twice
+        return {"leg_id": leg_id, "confirmed": False, "skipped": f"leg is {leg.status if leg else 'unknown'}"}
+    if leg.status != "confirmed":
+        await supplier_legs.set_leg(deal_id, leg_id, {"status": "confirmed", "confirmed_at": _now(), "note": f"confirmed by {by}"})
     return {"leg_id": leg_id, "confirmed": True, **(await _all_legs_confirmed(deal_id))}
 
 
@@ -975,8 +1001,8 @@ async def sweep(now: datetime | None = None) -> dict[str, int]:
     """Deal watcher: silent legs → replaced; prospects whose offers near expiry or whose buyer
     deadline is close → composition re-run."""
     counts = {"legs_replaced": 0, "rerun": 0}
-    if not enabled():
-        return counts
+    # Legs already ordered are followed up even after the feature was switched off.
+    composing = enabled()
     now = now or _now()
     from shared.orchestration import supplier_legs
     from shared.orchestration.supplier_commitment import confirm_hours
@@ -993,9 +1019,12 @@ async def sweep(now: datetime | None = None) -> dict[str, int]:
                 for x in supplier_legs.active_legs(deal):
                     asked = _aware(x.requested_at)
                     if x.status == "requested" and asked and now - asked >= timedelta(hours=confirm_hours()):
+                        if x.request_delivered is False:  # never reached the supplier: ask again
+                            await send_leg_request(deal.deal_id, x.leg_id)
+                            continue
                         await replace_leg(deal.deal_id, x.leg_id, "no_reply")
                         counts["legs_replaced"] += 1
-            elif status == "MATCHING":
+            elif composing and status == "MATCHING":
                 latest = ((deal.composition or {}).get("latest")) or {}
                 best = latest.get("best") or {}
                 end = best.get("earliest_validity")

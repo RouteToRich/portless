@@ -157,10 +157,10 @@ Feature: shared/catalogue — unit tests
     @unit @serverless_background @async
     Scenario: Settings are read again at most once a minute
       # tests/test_serverless_background.py::test_settings_are_read_again_at_most_once_a_minute
-      Given from shared import catalogue, country_profiles, registrations
+      Given from shared import catalogue, country_profiles, platform_switches, registrations
       And from shared.orchestration import autonomy_policy
       And load = AsyncMock()
       And load.__module__ = 'x'
-      And … 5 more setup step(s)
+      And … 6 more setup step(s)
       When await background.read_settings_again()
-      Then load.await_count == 3
+      Then load.await_count == 4
