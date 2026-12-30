@@ -103,6 +103,9 @@ async def _emit_exception(deal_id: str, kind: str, detail: str, extra: dict[str,
     key = (deal_id, kind)
     if key in _raised:
         return False
+    from shared import leader_lock
+    if not await leader_lock.once(f"raised:{deal_id}:{kind}", 7 * 86400.0):
+        return False  # raised by another instance; a deal still stuck is reported again after a week
     try:
         from shared.bus import get_publisher
         await get_publisher().publish(DomainEvent(
@@ -121,6 +124,7 @@ async def _emit_exception(deal_id: str, kind: str, detail: str, extra: dict[str,
         return True
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: could not emit %s for deal %s: %s", kind, deal_id, exc)
+        await leader_lock.again_in(f"raised:{deal_id}:{kind}")
         return False
 
 
@@ -295,6 +299,10 @@ async def _sweep_in_transit(deal: Any, now: datetime, counts: dict[str, int]) ->
     last = _last_tracking_poll.get(deal.deal_id)
     if last is None or now - last >= timedelta(hours=every):
         _last_tracking_poll[deal.deal_id] = now
+        from shared import leader_lock
+        if not await leader_lock.once(f"tracking:{deal.deal_id}", every * 3600.0 * 0.95):
+            await _sweep_generic(deal, "IN_TRANSIT", now, counts)
+            return
         try:
             from services.shield_link.service import poll_tracking  # type: ignore[import]
             result = await poll_tracking(deal.deal_id)
@@ -378,6 +386,29 @@ def _composition_keeps_open(deal: Any) -> bool:
         return False
 
 
+_DAY, _WEEK, _MONTH = 20.0, 6.5 * 24, 29.0 * 24
+
+
+async def _once(label: str, hours: float, job: Any) -> Any:
+    """Run a daily / weekly / monthly job once for all instances. The jobs also keep the date in
+    memory, but a serverless instance starts with that empty and would run (and pay for) them again.
+    Not due or switched off (None) keeps the turn; a failed job, or one without its source yet, is
+    tried again a day later."""
+    from shared import leader_lock
+    if not await leader_lock.once(f"job:{label}", hours * 3600.0):
+        return None
+    try:
+        res = await job()
+    except BaseException:  # also cut off by the caller's time limit
+        await leader_lock.again_in(f"job:{label}", min(hours, _DAY) * 3600.0)
+        raise
+    if res is None:
+        await leader_lock.again_in(f"job:{label}")
+    elif isinstance(res, dict) and res.get("stub"):
+        await leader_lock.again_in(f"job:{label}", min(hours, _DAY) * 3600.0)
+    return res
+
+
 async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     """One pass over every non-terminal deal. Returns counters for logging/tests."""
     counts = {"scanned": 0, "reminders": 0, "exceptions": 0}
@@ -455,7 +486,7 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     # Prospects untouched for PROSPECT_RETENTION_DAYS (once a day, when enabled).
     try:
         from shared.orchestration import prospect_cleanup
-        res = await prospect_cleanup.daily(now)
+        res = await _once("prospect_cleanup", _DAY, lambda: prospect_cleanup.daily(now))
         if res and res.get("closed"):
             counts["prospects_closed"] = len(res["closed"])
     except Exception as exc:  # noqa: BLE001
@@ -465,16 +496,16 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     # and the country-risk feed applied (country_profiles.py).
     try:
         from shared.orchestration import regulatory_watch
-        res = await regulatory_watch.daily(now)
+        res = await _once("regulatory_watch", _DAY, lambda: regulatory_watch.daily(now))
         if res and res.get("hits"):
             counts["regulatory_hits"] = len(res["hits"])
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: regulatory watch failed: %s", exc)
     try:
         from shared import country_profiles
-        if os.getenv("COUNTRY_RISK_FEED_URL", "").strip() and now.hour == 2 and now.minute < 10:
-            res = await country_profiles.refresh_from_feed()
-            if res.get("changed"):
+        if os.getenv("COUNTRY_RISK_FEED_URL", "").strip() and now.hour >= 2:
+            res = await _once("country_risk_feed", _DAY, country_profiles.refresh_from_feed)
+            if res and res.get("changed"):
                 counts["country_risk_changed"] = len(res["changed"])
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: country risk feed failed: %s", exc)
@@ -509,7 +540,7 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     # Reference exchange rates: refreshed from the published feed once a day (fx_rates.py).
     try:
         from shared import fx_rates
-        res = await fx_rates.daily_refresh(now)
+        res = await _once("fx_rates", _DAY, lambda: fx_rates.daily_refresh(now))
         if res and res.get("recorded"):
             counts["fx_rates_refreshed"] = len(res["recorded"])
     except Exception as exc:  # noqa: BLE001
@@ -519,22 +550,26 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     # Gulf peg check (monthly), destination requirements (monthly ITP / weekly ePing), import refusals,
     # PortLess registrations at their source, buy requests / tenders, courier AWBs, mission reminders.
     data_jobs = (
-        ("fx_peg_check", "shared.fx_rates", "monthly_peg_check"),
-        ("destination_itp", "shared.orchestration.destination_rules", "monthly"),
-        ("destination_eping", "shared.orchestration.destination_rules", "weekly"),
-        ("refusals", "shared.orchestration.refusals", "daily"),
-        ("registration_checks", "shared.orchestration.registration_checks", "monthly"),
-        ("demand_leads", "shared.orchestration.demand_leads", "daily"),
-        ("india_exports", "services.trade_min.india_exports", "monthly"),
-        ("directory_sources", "services.trade_min.directory_sources", "weekly"),
-        ("profit_inputs", "services.trade_min.profit_inputs", "weekly"),
-        ("freight_procurement", "shared.orchestration.freight_procurement", "sweep"),
-        ("country_feeds", "shared.country_feeds", "daily"),
+        ("fx_peg_check", "shared.fx_rates", "monthly_peg_check", _MONTH),
+        ("destination_itp", "shared.orchestration.destination_rules", "monthly", _MONTH),
+        ("destination_eping", "shared.orchestration.destination_rules", "weekly", _WEEK),
+        ("refusals", "shared.orchestration.refusals", "daily", _DAY),
+        ("registration_checks", "shared.orchestration.registration_checks", "monthly", _MONTH),
+        ("demand_leads", "shared.orchestration.demand_leads", "daily", _DAY),
+        ("india_exports", "services.trade_min.india_exports", "monthly", _MONTH),
+        ("directory_sources", "services.trade_min.directory_sources", "weekly", _WEEK),
+        ("profit_inputs", "services.trade_min.profit_inputs", "weekly", _DAY),
+        ("freight_procurement", "shared.orchestration.freight_procurement", "sweep", 0.0),
+        ("country_feeds", "shared.country_feeds", "daily", _DAY),
     )
     import importlib
-    for label, module, fn in data_jobs:
+    from shared.hosting import serverless
+    for label, module, fn, hours in data_jobs:
+        if label == "profit_inputs" and serverless():
+            continue  # starts a task of its own; there the scheduled scans refresh the prices
         try:
-            res = await getattr(importlib.import_module(module), fn)(now)
+            job = getattr(importlib.import_module(module), fn)
+            res = await (_once(label, hours, lambda job=job: job(now)) if hours else job(now))
             if res and not res.get("stub"):
                 counts[label] = 1
         except Exception as exc:  # noqa: BLE001

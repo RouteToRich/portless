@@ -108,12 +108,15 @@ async def check_and_alert(now: datetime | None = None, *, send=None) -> list[str
     st = await status(now)
     messages: list[str] = []
     stale = set(st["stale"])
+    from shared import leader_lock
     for name in sorted(stale - _alerted):
+        if not await leader_lock.once(f"alert:{name}", 6 * 3600.0) and leader_lock.last_error_at is None:
+            continue  # another instance already told someone
         messages.append(f"WATCHER NOT RUNNING: {name} — reminders, auto-releases or timeouts may be waiting "
                         "(GET /health/watchers)")
     for name in sorted((_alerted - {"_lock_store"}) - stale):
         messages.append(f"Watcher back: {name}")
-    from shared import leader_lock
+        await leader_lock.again_in(f"alert:{name}")
     lock_bad = bool(leader_lock.last_error_at and now - leader_lock.last_error_at < timedelta(minutes=5))
     if lock_bad and "_lock_store" not in _alerted:
         messages.append("LEADER-LOCK STORE NOT ANSWERING — every instance skips its watcher ticks until the database is back")

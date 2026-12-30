@@ -5,6 +5,7 @@ Protocol + InMemoryFallback + MongoRepository following the project pattern.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Protocol, runtime_checkable
 
 from .config import settings
@@ -25,6 +26,8 @@ class HitlApprovalRepository(Protocol):
     async def list_by_status(self, status: str | None) -> list[ApprovalRecord]: ...
     async def list_by_deal(self, deal_id: str) -> list[ApprovalRecord]: ...
     async def list_pending_expired(self, now_iso: str) -> list[ApprovalRecord]: ...
+    async def set_callback(self, approval_id: str, state: str, error: str | None, expected: str | None) -> bool: ...
+    async def list_callbacks(self, state: str) -> list[ApprovalRecord]: ...
 
 
 class InMemoryHitlApprovalRepository:
@@ -61,7 +64,6 @@ class InMemoryHitlApprovalRepository:
         return [a for a in self._store.values() if a.deal_id == deal_id]
 
     async def list_pending_expired(self, now_iso: str) -> list[ApprovalRecord]:
-        from datetime import datetime, timezone
         now = datetime.fromisoformat(now_iso)
         results = []
         for a in self._store.values():
@@ -72,6 +74,18 @@ class InMemoryHitlApprovalRepository:
                 if exp <= now:
                     results.append(a)
         return results
+
+    async def set_callback(self, approval_id: str, state: str, error: str | None, expected: str | None) -> bool:
+        """What became of the approved action. With ``expected``, only while it is in that state."""
+        cur = self._store.get(approval_id)
+        if cur is None or (expected is not None and cur.callback_state != expected):
+            return False
+        self._store[approval_id] = cur.model_copy(update={
+            "callback_state": state, "callback_error": error, "callback_at": datetime.now(timezone.utc)})
+        return True
+
+    async def list_callbacks(self, state: str) -> list[ApprovalRecord]:
+        return [a for a in self._store.values() if a.callback_state == state]
 
 
 class MongoHitlApprovalRepository:
@@ -127,6 +141,18 @@ class MongoHitlApprovalRepository:
             results.append(ApprovalRecord(**doc))
         return results
 
+    async def set_callback(self, approval_id: str, state: str, error: str | None, expected: str | None) -> bool:
+        query: dict = {"approval_id": approval_id}
+        if expected is not None:
+            query["callback_state"] = expected
+        res = await self._col.update_one(query, {"$set": {
+            "callback_state": state, "callback_error": error, "callback_at": datetime.now(timezone.utc).isoformat()}})
+        return res.matched_count > 0
+
+    async def list_callbacks(self, state: str) -> list[ApprovalRecord]:
+        return [ApprovalRecord(**{k: v for k, v in doc.items() if k != "_id"})
+                async for doc in self._col.find({"callback_state": state})]
+
 
 async def _create_indexes(col) -> None:
     from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -134,6 +160,7 @@ async def _create_indexes(col) -> None:
         IndexModel([("approval_id", ASCENDING)], unique=True, name="approval_id_unique"),
         IndexModel([("deal_id", ASCENDING)], name="deal_id"),
         IndexModel([("status", ASCENDING)], name="status"),
+        IndexModel([("callback_state", ASCENDING)], sparse=True, name="callback_state"),
         IndexModel([("idempotency_key", ASCENDING)], sparse=True, name="idempotency"),
         IndexModel([("expires_at", ASCENDING)], sparse=True, name="expires_at"),
         IndexModel([("created_at", DESCENDING)], name="created_at"),
@@ -142,6 +169,7 @@ async def _create_indexes(col) -> None:
 
 async def init_repository() -> None:
     global _repository, _motor_client
+    from shared.mongo import checked
     uri = settings.hitl_approval_mongo_uri
     if not uri:
         logger.warning("HITL_APPROVAL_MONGO_URI not set — using in-memory fallback")
@@ -150,10 +178,10 @@ async def init_repository() -> None:
     try:
         from shared.mongo import get_client  # one pool per process (B-10)
         client = get_client(uri, serverSelectionTimeoutMS=5_000)
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
         col = client[settings.hitl_approval_mongo_db_name][settings.hitl_approval_collection]
-        await _create_indexes(col)
+        await checked(_create_indexes(col))
         _repository = MongoHitlApprovalRepository(col)
         logger.info("HitlApproval repository: MongoDB at %s", uri.split("@")[-1])
     except Exception as exc:

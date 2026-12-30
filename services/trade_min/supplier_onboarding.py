@@ -44,15 +44,19 @@ async def _supplier(record_id: str):
     return store, rec
 
 
-def _store_file(record_id: str, filename: str, content: bytes, mime: str) -> dict[str, Any]:
-    """Drive first; the OS temp folder only as the loud fallback."""
+async def _store_file(record_id: str, filename: str, content: bytes, mime: str) -> dict[str, Any]:
+    """Drive first, then the database; the OS temp folder only without Mongo."""
     try:
         from shared.connectors.google_drive import get_connector
         drive = get_connector()
         if drive.is_configured():
             return {"storage": "drive", **drive.upload_document(f"suppliers/{record_id}", filename, content, mime)}
     except Exception as exc:  # noqa: BLE001
-        logger.warning("SupplierOnboarding: Drive upload failed (%s) — local fallback", exc)
+        logger.warning("SupplierOnboarding: Drive upload failed (%s) — kept elsewhere", exc)
+    from shared.documents import store
+    uri = await store.keep(f"supplier:{record_id}", filename, content, mime)
+    if uri:
+        return {"storage": "database", "uri": uri}
     import tempfile
     from pathlib import Path
     folder = Path(tempfile.gettempdir()) / "portless-docs" / "suppliers" / record_id.replace(":", "_")
@@ -80,7 +84,7 @@ async def add_document(record_id: str, *, kind: str, filename: str, by: str, con
         except Exception as exc:  # noqa: BLE001
             raise ValueError("content_b64 is not valid base64") from exc
         doc["sha256"] = hashlib.sha256(content).hexdigest()
-        doc.update(_store_file(rec.id, filename, content, mime_type))
+        doc.update(await _store_file(rec.id, filename, content, mime_type))
     else:
         doc.update({"storage": "link", "url": url})
     await store.replace(rec.model_copy(update={"documents": [*rec.documents, doc]}))

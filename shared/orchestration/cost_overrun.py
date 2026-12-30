@@ -68,6 +68,9 @@ async def check(deal_id: str, line: str = "ocean_freight") -> dict[str, Any] | N
         return None
     if found and f"{deal_id}:{line}" not in _alerted:
         _alerted.add(f"{deal_id}:{line}")
+        from shared import leader_lock
+        if not await leader_lock.once(f"cost_overrun:{deal_id}:{line}", 60 * 86400.0):
+            return found
         from shared.bus import get_publisher
         from shared.domain.events import DomainEvent, EventTopic
         await get_publisher().publish(DomainEvent(topic=EventTopic.DEAL_EXCEPTION, deal_id=deal_id, payload={

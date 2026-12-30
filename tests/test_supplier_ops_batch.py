@@ -30,6 +30,8 @@ def _rec(**kw) -> CounterpartyRecord:
 
 @pytest.fixture(autouse=True)
 async def _fresh():
+    from shared.orchestration import compliance
+    compliance.reset_for_tests()  # an HS code another file confirmed or flagged
     directory.reset_directory()
     await catalogue.set_catalogue([{
         "product_id": "onion", "hs_code": "070310", "name": "Onion", "markets": ["AE"], "hs8_codes": ["07031010"],

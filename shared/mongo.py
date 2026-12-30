@@ -30,6 +30,20 @@ def get_client(uri: str, **options: Any) -> Any:
     return client
 
 
+async def checked(step: Any) -> None:
+    """A start-up step of a repository (ping, indexes). A failure sends the caller to its in-memory
+    store, which is right for a developer's machine and wrong for a serverless instance: that instance
+    would answer from an empty store, and lose what it writes, until it is recycled. There the database
+    stays selected and only the calls made while it is away fail."""
+    from shared.hosting import serverless
+    try:
+        await step
+    except Exception as exc:  # noqa: BLE001
+        if not serverless():
+            raise
+        logger.error("Mongo: start-up step failed (%s) - the database stays selected", exc)
+
+
 def collection(name: str, *, uri: str | None = None, db: str | None = None) -> Any | None:
     """The named collection in the app's database, or None without MONGO_URI."""
     from shared.config import settings

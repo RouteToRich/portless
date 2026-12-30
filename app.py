@@ -117,13 +117,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # ── Negotiation Agent: MongoDB repository + inbox monitor ─────────────
     from agents.negotiation_agent.main import on_startup as neg_startup, on_shutdown as neg_shutdown
     from agents.negotiation_agent.service import run_stale_watcher
+    # On a serverless host no loop survives the request: the watchers are run from outside
+    # (POST /scheduled/watchers, shared/orchestration/watch_tick.py), so none is started here.
+    from shared.hosting import serverless as _is_serverless
+    _loops = not _is_serverless()
     _neg_stale_watcher: _asyncio.Task | None = None
     try:
         await neg_startup()
         # Sweep negotiations stuck in a non-terminal status: re-notify a
         # never-actioned round-0 email approval, and fail long-idle later rounds
         # so the deal leaves NEGOTIATING instead of going stale on the board.
-        _neg_stale_watcher = _asyncio.create_task(run_stale_watcher())
+        _neg_stale_watcher = _asyncio.create_task(run_stale_watcher()) if _loops else None
     except Exception as exc:
         logger.error("NegotiationAgent startup failed (service will run degraded): %s", exc)
 
@@ -148,10 +152,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:
         logger.error("ShieldLink startup failed (service will run degraded): %s", exc)
 
-    # ── Escrow-Guard: MongoDB repository ─────────────────────────────────
+    # ── Escrow-Guard: MongoDB repository + escrow watcher ────────────────
+    _escrow_watcher: _asyncio.Task | None = None
     from services.escrow_guard.repository import init_repository as eg_init, close_repository as eg_close
     try:
         await eg_init()
+        # Lapsed acceptance windows, payments and releases read at the provider, the daily books check.
+        from services.escrow_guard.service import run_inspection_watcher
+        _escrow_watcher = _asyncio.create_task(run_inspection_watcher()) if _loops else None
     except Exception as exc:
         logger.error("EscrowGuard startup failed (service will run degraded): %s", exc)
 
@@ -162,7 +170,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _hitl_watcher: _asyncio.Task | None = None
     try:
         await hitl_init()
-        _hitl_watcher = _asyncio.create_task(run_timeout_watcher())
+        _hitl_watcher = _asyncio.create_task(run_timeout_watcher()) if _loops else None
     except Exception as exc:
         logger.error("HitlApproval startup failed (service will run degraded): %s", exc)
 
@@ -272,7 +280,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _deal_watcher: _asyncio.Task | None = None
     try:
         from shared.orchestration.deal_watcher import run_deal_watcher
-        _deal_watcher = _asyncio.create_task(run_deal_watcher())
+        _deal_watcher = _asyncio.create_task(run_deal_watcher()) if _loops else None
     except Exception as exc:
         logger.error("DealWatcher start failed (parked deals get no reminders): %s", exc)
 
@@ -281,10 +289,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _hb_monitor: _asyncio.Task | None = None
     try:
         from shared.orchestration.digest import run_digest_scheduler
-        _digest = _asyncio.create_task(run_digest_scheduler())
+        _digest = _asyncio.create_task(run_digest_scheduler()) if _loops else None
         # Real-time alert when a watcher stops (the digest only reports once a day).
         from shared.heartbeat import run_monitor as _run_hb_monitor
-        _hb_monitor = _asyncio.create_task(_run_hb_monitor())
+        _hb_monitor = _asyncio.create_task(_run_hb_monitor()) if _loops else None
     except Exception as exc:
         logger.error("Digest scheduler start failed: %s", exc)
 
@@ -298,7 +306,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
     # ── Teardown (reverse order) ──────────────────────────────────────────
-    for task in (_digest, _hb_monitor, _deal_watcher):
+    for task in (_digest, _hb_monitor, _deal_watcher, _escrow_watcher):
         if task and not task.done():
             task.cancel()
             try:
@@ -433,6 +441,18 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Outermost: on a serverless host the answer is held until the work it started is done.
+    from shared.background import ServerlessMiddleware
+    app.add_middleware(ServerlessMiddleware)
+
+    from fastapi import Depends
+    from shared.auth.scheduler_token import require_scheduler
+
+    @app.post("/scheduled/watchers", tags=["meta"])
+    async def scheduled_watchers(_by: str = Depends(require_scheduler)) -> dict:
+        """Run the background watchers that are due (.github/workflows/watchers.yml, or staff)."""
+        from shared.orchestration import watch_tick
+        return await watch_tick.step()
 
     @app.get("/health", tags=["meta"])
     async def health() -> dict[str, str]:

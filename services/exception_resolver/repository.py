@@ -122,6 +122,7 @@ async def _create_indexes(col) -> None:
 
 async def init_repository() -> None:
     global _repository, _motor_client
+    from shared.mongo import checked
 
     uri = settings.exception_resolver_mongo_uri
     if not uri:
@@ -135,11 +136,11 @@ async def init_repository() -> None:
     try:
         from shared.mongo import get_client  # one pool per process (B-10)
         client = get_client(uri, serverSelectionTimeoutMS=5_000)
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
 
         col = client[settings.exception_resolver_mongo_db_name][settings.exception_resolver_collection]
-        await _create_indexes(col)
+        await checked(_create_indexes(col))
 
         _repository = MongoExceptionRepository(col)
         logger.info(

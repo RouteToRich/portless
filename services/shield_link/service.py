@@ -41,7 +41,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -67,6 +67,7 @@ from shared.webhooks import signature_valid
 from .config import settings
 from .repository import get_repository
 from .schemas import (
+    ManualFreightRequest,
     ChaFilingRequest,
     DealOrdersResponse,
     FreightBookingRequest,
@@ -336,6 +337,21 @@ async def _email_booking_desk(connector: Any, tpo_id: str, deal_id: str, booking
         return {"outcome": "failed", "to": to, "detail": str(exc)}
 
 
+async def _earlier_order(key: str) -> ThirdPartyOrderRecord | None:
+    """The order already made under this key. One that failed, or that the server left without an
+    answer, does not count: it keeps its record under another key and the action can be run again."""
+    repo = get_repository()
+    existing = await repo.get_by_idempotency_key(key)
+    if existing is None:
+        return None
+    cut_off = (existing.status == "PENDING" and not existing.ext_ref
+               and datetime.now(timezone.utc) - existing.created_at > timedelta(minutes=15))
+    if existing.status == "FAILED" or cut_off:
+        await repo.save(existing.model_copy(update={"status": "FAILED", "idempotency_key": f"{key}#failed-{existing.tpo_id}"}))
+        return None
+    return existing
+
+
 async def book_qc(req: QcBookingRequest, *, reinspection: bool = False,
                   previous: ThirdPartyOrderRecord | None = None) -> ThirdPartyOrderResponse:
     """Book the inspection (see ``_book_qc``); the deal's QC status line is
@@ -366,7 +382,7 @@ async def _book_qc(req: QcBookingRequest, *, reinspection: bool = False,
     repo = get_repository()
 
     if req.idempotency_key:
-        existing = await repo.get_by_idempotency_key(req.idempotency_key)
+        existing = await _earlier_order(req.idempotency_key)
         if existing is not None:
             return ThirdPartyOrderResponse.from_record(existing)
 
@@ -662,7 +678,7 @@ async def book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
     repo = get_repository()
 
     if req.idempotency_key:
-        existing = await repo.get_by_idempotency_key(req.idempotency_key)
+        existing = await _earlier_order(req.idempotency_key)
         if existing is not None:
             return ThirdPartyOrderResponse.from_record(existing)
 
@@ -769,6 +785,69 @@ async def book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
 
     logger.info("ShieldLink: freight booked %s for deal %s (ref=%s)", tpo_id, req.deal_id, result.get("ext_ref"))
     return ThirdPartyOrderResponse.from_record(updated)
+
+
+async def book_freight_by_hand(deal_id: str, req: ManualFreightRequest, *, by: str) -> ThirdPartyOrderResponse:
+    """Record a booking made outside the platform (forwarder, carrier website) while no carrier account
+    is connected. Same conditions and same effect as a booking through the carrier's API: the freight
+    gate must be open, which means the container and seal check has passed."""
+    await _assert_platform_running(f"Freight booking for deal {deal_id}")
+    from services.hitl_approval.service import list_approvals, withdraw_pending
+    from shared.orchestration import compliance
+    repo = get_repository()
+    key = f"manual-freight-{deal_id}-{req.booking_reference}"
+    existing = await repo.get_by_idempotency_key(key)
+    if existing is not None:
+        return ThirdPartyOrderResponse.from_record(existing)
+    deal = await _fetch_deal(deal_id)
+    deal_status = deal.status.value if hasattr(deal.status, "value") else str(deal.status)
+    if deal_status != "QC_PASSED":
+        raise InvalidDealState(deal_id, deal_status, "QC_PASSED")
+    gates = [a for a in await list_approvals(deal_id=deal_id) if a.action == "BOOK_FREIGHT"]
+    usable = [a for a in gates if a.status in ("PENDING", "APPROVED", "AUTO_APPROVED")]
+    if not usable:
+        raise InvalidDealState(deal_id, "no open BOOK_FREIGHT approval",
+                               "the container and seal of the supervised loading on record")
+    pending = [a for a in usable if a.status == "PENDING"]
+    if len(pending) == len(usable) and any(f.startswith("compliance:") for a in pending for f in a.risk_flags):
+        raise InvalidDealState(deal_id, "compliance findings on the BOOK_FREIGHT approval",
+                               "that approval decided first")
+    blocks = await compliance.open_blocks(deal_id)
+    if blocks:
+        raise InvalidDealState(deal_id, f"compliance holds: {', '.join(blocks)}", "no open compliance block")
+    from shared.orchestration import trade_brief
+    brief = await trade_brief.brief(deal_id)
+    loading = (await compliance.get_record(deal_id)).loading if compliance.enabled() else None
+    boxes = req.container_numbers or (list(loading.container_numbers) if loading else [])
+    seals = list(loading.seal_numbers) if loading else []
+    etd, eta = (d.isoformat() if d else None for d in (req.etd, req.eta))
+    now = datetime.now(timezone.utc)
+    record = ThirdPartyOrderRecord(
+        tpo_id=_new_tpo_id("FRT"), deal_id=deal_id, order_type="FREIGHT", provider="manual", status="BOOKED",
+        ext_ref=req.booking_reference, carrier=req.carrier, vessel=req.vessel, voyage=req.voyage,
+        etd=etd, eta=eta, incoterm=brief.get("incoterm") or "FOB",
+        origin_port=req.origin_port or brief.get("port_of_loading"),
+        destination_port=req.destination_port or brief.get("port_of_destination"),
+        container_number=boxes[0] if boxes else None,
+        containers=[{"equipment_reference": c, "seal": seals[i] if i < len(seals) else None}
+                    for i, c in enumerate(boxes)],
+        transport_document_reference=req.bill_of_lading,
+        ebl_status="ISSUED" if req.bill_of_lading else None,
+        provider_payload={"booked_by": by, "evidence": req.evidence,
+                          **({"total_usd": req.cost_usd} if req.cost_usd is not None else {})},
+        idempotency_key=key, created_at=now, updated_at=now,
+    )
+    await repo.save(record)
+    await withdraw_pending(deal_id, {"BOOK_FREIGHT"}, f"booked by hand by {by}: {req.carrier} {req.booking_reference}")
+    from shared.orchestration import freight_status
+    await freight_status.sync(deal_id)
+    await _transition_deal(deal_id, "IN_TRANSIT", f"Freight booked by hand: {req.carrier} {req.booking_reference}")
+    await _emit(EventTopic.FREIGHT_BOOKED, deal_id, {
+        "tpo_id": record.tpo_id, "provider": req.carrier, "ext_ref": req.booking_reference, "vessel": req.vessel,
+        "voyage": req.voyage, "etd": etd, "eta": eta, "containers": boxes, "manual": True,
+    })
+    logger.info("ShieldLink: freight for deal %s booked by hand (%s) by %s", deal_id, req.booking_reference, by)
+    return ThirdPartyOrderResponse.from_record(record)
 
 
 _ISO_EQUIPMENT = {"20GP": "22GP", "20DV": "22GP", "20": "22GP", "40GP": "42GP", "40DV": "42GP", "40": "42GP",
@@ -1061,7 +1140,7 @@ async def file_cha(req: ChaFilingRequest) -> ThirdPartyOrderResponse:
     repo = get_repository()
 
     if req.idempotency_key:
-        existing = await repo.get_by_idempotency_key(req.idempotency_key)
+        existing = await _earlier_order(req.idempotency_key)
         if existing is not None:
             return ThirdPartyOrderResponse.from_record(existing)
 

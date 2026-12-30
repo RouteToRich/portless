@@ -266,6 +266,29 @@ async def api_resolve_approval(
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
 
 
+@router.post("/approvals/{approval_id}/retry", response_model=ApprovalResponse)
+async def api_retry_approval(approval_id: str, request: Request,
+                             user: AuthUser = Depends(require_portless)) -> ApprovalResponse:
+    """Run the action of an approved gate again after it failed or was cut off (``callback_state``
+    FAILED / LOST). The answer shows how it went this time."""
+    by = user.email or user.user_id
+    await _assert_money_network(approval_id, ResolveApprovalRequest(decision="APPROVE", resolved_by=by), request)
+    from shared import audit_log
+    from .service import CallbackNotRetryable, retry_callback
+    try:
+        out = await retry_callback(approval_id, by)
+    except NotMoneyApprover as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ApprovalNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except (CallbackNotRetryable, ComplianceBlockedError) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
+    await audit_log.record("approval.retried", by, approval_id,
+                           {"action": out.action, "deal_id": out.deal_id, "outcome": out.callback_state,
+                            "error": out.callback_error})
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Audit log (hash-chained, shared/audit_log.py)
 # ---------------------------------------------------------------------------

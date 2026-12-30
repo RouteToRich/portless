@@ -86,6 +86,24 @@ async def acquire(name: str, ttl_seconds: float, *, now: datetime | None = None,
         return _fail_open()
 
 
+async def once(name: str, seconds: float) -> bool:
+    """True for the first caller in ``seconds``, on any instance. For work an in-memory "done today"
+    marker cannot protect: such a marker is empty on every new serverless instance."""
+    return await acquire(f"once:{name}", seconds, holder=uuid.uuid4().hex)
+
+
+async def again_in(name: str, seconds: float = 0.0) -> None:
+    """Let ``once(name)`` answer True again after ``seconds`` (the work failed, or was not due)."""
+    col = _collection()
+    if col is None:
+        return
+    try:
+        await col.update_one({"_id": f"once:{name}"},
+                             {"$set": {"expires_at": datetime.now(timezone.utc) + timedelta(seconds=seconds)}})
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("LeaderLock: once:%s not reset: %s", name, exc)
+
+
 async def release(name: str, *, holder: str = HOLDER) -> None:
     col = _collection()
     if col is None:

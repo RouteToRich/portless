@@ -206,6 +206,7 @@ async def _create_indexes(pi_col, po_col) -> None:
 
 async def init_repository() -> None:
     global _repository, _motor_client
+    from shared.mongo import checked
 
     uri = settings.dealmaker_mongo_uri
     if not uri:
@@ -221,13 +222,13 @@ async def init_repository() -> None:
         client = get_client(
             uri, serverSelectionTimeoutMS=5_000
         )
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
 
         db = client[settings.dealmaker_mongo_db_name]
         pi_col = db[settings.dealmaker_pi_collection]
         po_col = db[settings.dealmaker_po_collection]
-        await _create_indexes(pi_col, po_col)
+        await checked(_create_indexes(pi_col, po_col))
 
         _repository = MongoDealMakerRepository(pi_col, po_col)
         logger.info(

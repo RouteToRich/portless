@@ -28,7 +28,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from services.email_processor.schemas import (
     EmailAttachment,
@@ -171,6 +171,8 @@ class ImapPoller:
         self._label = label
         self._running = False
         self._task: asyncio.Task | None = None
+        self._stored: Any = None
+        """Optional ``async (message_id) -> bool``: the mail is already kept, skip its download."""
         self._forwarded: dict[str, None] = {}
         """Message-IDs already forwarded by THIS poller instance (insertion-
         ordered, pruned at _FORWARDED_CACHE_MAX). Cheap first-line dedup so the
@@ -221,18 +223,27 @@ class ImapPoller:
 
     # ── Internal loop ──────────────────────────────────────────────────────
 
+    async def poll_once(self) -> int:
+        """Read the folder once and hand over what is new. Raises when the mailbox cannot be read."""
+        n = 0
+        async for raw_email in self._fetch_new():
+            n += 1
+            try:
+                if self._party_hint:
+                    await self._callback(raw_email, party_override=self._party_hint)
+                else:
+                    await self._callback(raw_email)
+            except Exception as exc:
+                logger.error("ImapPoller[%s] callback failed: %s", self._label, exc)
+        return n
+
     async def _poll_loop(self) -> None:
         consecutive_errors = 0
         while self._running:
             try:
-                async for raw_email in self._fetch_new():
-                    try:
-                        if self._party_hint:
-                            await self._callback(raw_email, party_override=self._party_hint)
-                        else:
-                            await self._callback(raw_email)
-                    except Exception as exc:
-                        logger.error("ImapPoller[%s] callback failed: %s", self._label, exc)
+                await self.poll_once()
+                from shared import heartbeat
+                await heartbeat.beat("inbound_mail", settings.imap_poll_interval_seconds)
                 consecutive_errors = 0
             except asyncio.CancelledError:
                 raise
@@ -355,6 +366,9 @@ class ImapPoller:
                         continue  # our own outbound copy labeled into this folder
                     if msg_id and msg_id in self._forwarded:
                         continue  # already forwarded this session
+                    if msg_id and self._stored is not None and await self._stored(msg_id):
+                        self._remember_forwarded(msg_id)
+                        continue  # stored by an earlier instance: no need to download it again
                     if not msg_id and seen:
                         continue  # no id to dedup on — old UNSEEN rule applies
 

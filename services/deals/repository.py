@@ -243,6 +243,7 @@ async def _create_indexes(collection) -> None:
 async def init_repository() -> None:
     """Initialise the repository.  Called once at application startup."""
     global _repository, _motor_client
+    from shared.mongo import checked
 
     uri = settings.deals_mongo_uri
     if not uri:
@@ -260,11 +261,11 @@ async def init_repository() -> None:
             serverSelectionTimeoutMS=5_000,
         )
         # ping to verify connection before proceeding
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
 
         col = client[settings.deals_mongo_db_name][settings.deals_mongo_collection]
-        await _create_indexes(col)
+        await checked(_create_indexes(col))
 
         _repository = MongoDealRepository(col)
         logger.info(

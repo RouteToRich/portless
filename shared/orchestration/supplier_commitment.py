@@ -493,6 +493,17 @@ async def record_confirmed(deal_id: str, *, supplier_id: str, price: float) -> A
 # (c) Standby supplier
 # ---------------------------------------------------------------------------
 
+async def reopen(deal_id: str) -> str:
+    """Every supplier had declined; staff have added another (or raised a price). Look at the standby
+    list again, the ones passed over included. No effect while a supplier still has the request."""
+    rec = await get(deal_id)
+    if rec is None or rec.status != "exhausted" or rec.current is None:
+        return rec.status if rec else "none"
+    rec.status, rec.skipped = "requested", []
+    await _save(rec)
+    return await mark_and_advance(deal_id, rec.current.outcome, rec.current.note)
+
+
 async def mark_and_advance(deal_id: str, outcome: str, note: str | None = None) -> str:
     """The current supplier declined / stayed silent → ask the next one.
     Returns "requested" (a standby was asked) or "exhausted"."""

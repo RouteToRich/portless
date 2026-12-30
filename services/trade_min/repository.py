@@ -209,6 +209,7 @@ async def init_repository() -> InMemoryFallbackRepository | MongoOpportunityRepo
     Safe to call multiple times — returns the cached instance.
     """
     global _repository, _motor_client
+    from shared.mongo import checked
 
     if _repository is not None:
         return _repository
@@ -233,7 +234,7 @@ async def init_repository() -> InMemoryFallbackRepository | MongoOpportunityRepo
         db = _motor_client[settings.trade_mongo_db_name]  # type: ignore[index]
         col = db[settings.trade_mongo_collection]
 
-        await _ensure_indexes(col)
+        await checked(_ensure_indexes(col))
 
         _repository = MongoOpportunityRepository(col)
         logger.info(

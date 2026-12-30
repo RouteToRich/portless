@@ -418,6 +418,18 @@ async def send_daily_digest(now: datetime | None = None) -> dict[str, Any]:
     return result
 
 
+async def send_if_due(now: datetime | None = None) -> str:
+    """For a host without loops: send today's digest once its hour has passed."""
+    now = now or datetime.now(timezone.utc)
+    if not enabled() or (now.hour, now.minute) < digest_hour_utc():
+        return "not due"
+    from shared import leader_lock
+    if not await leader_lock.once(f"digest:{now.date()}", 26 * 3600.0):
+        return "sent already"
+    await send_daily_digest(now)
+    return "sent"
+
+
 def seconds_until_next(now: datetime | None = None) -> float:
     now = now or datetime.now(timezone.utc)
     h, m = digest_hour_utc()

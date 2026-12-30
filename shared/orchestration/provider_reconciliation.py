@@ -147,6 +147,9 @@ async def due_daily(now: datetime | None = None) -> dict[str, Any] | None:
     now = now or datetime.now(timezone.utc)
     if now.hour < recon_hour() or _last_run["date"] == now.date().isoformat():
         return None
+    from shared import leader_lock
+    if not await leader_lock.once(f"provider_reconciliation:{now.date()}", 26 * 3600.0):
+        return None
     return await run(now=now)
 
 

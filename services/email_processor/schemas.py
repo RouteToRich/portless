@@ -161,6 +161,9 @@ class InboundEmailRecord(BaseModel):
     processed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+    party_hint: str | None = None
+    """Which party's folder it came from, so a mail cut off half way can be read again."""
+    raw_headers: dict[str, str] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

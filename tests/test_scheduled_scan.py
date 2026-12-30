@@ -184,7 +184,7 @@ async def test_a_price_refresh_is_awaited_to_its_end(monkeypatch):
 # ── who may call it ─────────────────────────────────────────────────────────
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-WORKFLOW = scheduler_token.DEFAULT_WORKFLOW
+WORKFLOW = scheduler_token.DEFAULT_WORKFLOWS.split(",")[0].strip()
 
 
 def _token(key=KEY, **over):

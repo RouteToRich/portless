@@ -479,6 +479,15 @@ async def execute_callback(
         return await _execute_callback(action, deal_id, callback_payload, approval_id)
 
 
+async def _callback_state(approval_id: str, state: str, error: str | None = None) -> None:
+    """Note on the gate what became of its action. Never fails the action itself."""
+    try:
+        from .repository import get_repository
+        await get_repository().set_callback(approval_id, state, error, None)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("HITL: outcome %s of approval %s not saved: %s", state, approval_id, exc)
+
+
 async def _execute_callback(
     action: str,
     deal_id: str,
@@ -496,6 +505,7 @@ async def _execute_callback(
         logger.warning(
             "HITL: no callback registered for action %r (approval=%s)", action, approval_id
         )
+        await _callback_state(approval_id, "DONE")
         return None
 
     try:
@@ -510,12 +520,14 @@ async def _execute_callback(
             "HITL: callback %s executed for deal %s approval %s → %s",
             action, deal_id, approval_id, result,
         )
+        await _callback_state(approval_id, "DONE")
         return result
     except Exception as exc:
         logger.error(
             "HITL: callback %s failed for deal %s approval %s: %s",
             action, deal_id, approval_id, exc,
         )
+        await _callback_state(approval_id, "FAILED", str(exc)[:500])
         try:
             from shared.bus import get_publisher
             from shared.domain.events import DomainEvent, EventTopic

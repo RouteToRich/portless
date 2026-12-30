@@ -1,6 +1,8 @@
-"""Run the deployed backend's scheduled scans (.github/workflows/scheduled-scans.yml).
+"""Run the deployed backend's scheduled jobs (.github/workflows/scheduled-scans.yml, watchers.yml).
 
-Calls ``POST /trade-min/scheduled/run`` until the backend says there is nothing left to do. Each call
+    python scripts/run_scheduled_scans.py [/trade-min/scheduled/run | /scheduled/watchers]
+
+Calls the route until the backend says there is nothing left to do. Each call
 does one job inside the request (services/trade_min/scheduled_scan.py). The proof of identity is the
 workflow's own GitHub token, asked again for every call because it lives a few minutes; nothing is stored.
 
@@ -19,6 +21,7 @@ from collections.abc import Callable
 from typing import Any
 
 AUDIENCE = "portless-scheduler"
+PATH = "/trade-min/scheduled/run"
 MAX_CALLS = 60
 MAX_FAILURES = 3
 BUDGET_SECONDS = 50 * 60
@@ -33,7 +36,7 @@ def github_token() -> str:
 
 def call(base: str, token: str) -> tuple[int, dict[str, Any]]:
     """(status, body); status 0 = no answer."""
-    req = urllib.request.Request(f"{base.rstrip('/')}/trade-min/scheduled/run", data=b"", method="POST",
+    req = urllib.request.Request(f"{base.rstrip('/')}{PATH}", data=b"", method="POST",
                                  headers={"Authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(req, timeout=330) as r:  # noqa: S310
@@ -76,4 +79,6 @@ if __name__ == "__main__":
     base_url = os.getenv("PORTLESS_BACKEND_URL", "").strip()
     if not base_url:
         sys.exit("PORTLESS_BACKEND_URL is not set")
+    if len(sys.argv) > 1:
+        PATH = sys.argv[1]
     sys.exit(run(base_url))

@@ -10,7 +10,7 @@ Shield-Link orchestrates three physical-inspection and logistics operations:
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -359,6 +359,24 @@ class LoadingRecordRequest(BaseModel):
     container_surveys: list[dict] = Field(default_factory=list)
     """Empty-container survey per box: container, status (passed / rejected), defects, photos, surveyor."""
     source: str = "operator"
+
+
+class ManualFreightRequest(BaseModel):
+    """A booking made outside the platform."""
+    carrier: str = Field(min_length=2, max_length=80)
+    booking_reference: str = Field(min_length=3, max_length=60)
+    vessel: str | None = Field(default=None, max_length=80)
+    voyage: str | None = Field(default=None, max_length=40)
+    etd: date | None = None
+    eta: date | None = None
+    container_numbers: list[str] = Field(default_factory=list)
+    """Empty: the containers of the inspector's loading record."""
+    bill_of_lading: str | None = Field(default=None, max_length=60)
+    origin_port: str | None = None
+    destination_port: str | None = None
+    cost_usd: float | None = Field(default=None, ge=0)
+    evidence: str = Field(min_length=5, max_length=300)
+    """Where the booking confirmation is (link, e-mail from the forwarder)."""
 
 
 FreightMilestone = Literal["DEPARTED", "IN_TRANSIT", "ARRIVED", "CLEARED", "DELIVERED"]

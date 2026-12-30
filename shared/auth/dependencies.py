@@ -45,7 +45,7 @@ def bearer_token(request: Request, *, allow_query: bool = False) -> str:
 
 
 _MONEY_PATH_SUFFIXES = ("/release", "/accept", "/refund", "/request-refund", "/request-acceptance",
-                        "/provider-confirmed", "/clear-dispute")
+                        "/provider-confirmed", "/clear-dispute", "/record")
 
 
 def moves_money(method: str, path: str) -> bool:

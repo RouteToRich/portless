@@ -48,6 +48,7 @@ from .schemas import (
     QcQuoteRequest,
     QcQuoteResponse,
     QcWebhookPayload,
+    ManualFreightRequest,
     RecordMilestoneRequest,
     ThirdPartyOrderResponse,
 )
@@ -302,6 +303,22 @@ async def api_manual_customs(deal_id: str, req: ManualCustomsRequest,
         raise HTTPException(422, detail=str(exc))
     from shared.audit_log import staff_relay
     await staff_relay(user, "customs.manual_filing_recorded", deal_id, request=req)
+    return out
+
+
+@router.post("/deals/{deal_id}/freight/manual", response_model=ThirdPartyOrderResponse, status_code=201)
+async def api_manual_freight(deal_id: str, req: ManualFreightRequest,
+                             user: AuthUser = Depends(require_portless)) -> ThirdPartyOrderResponse:
+    """Record a freight booking made with a forwarder or on the carrier's website."""
+    from .service import book_freight_by_hand
+    try:
+        out = await book_freight_by_hand(deal_id, req, by=user.email or user.user_id)
+    except DealNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InvalidDealState as exc:
+        raise HTTPException(422, detail=str(exc))
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "freight.booked_by_hand", deal_id, request=req)
     return out
 
 

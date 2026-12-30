@@ -127,10 +127,9 @@ def _storage_dir() -> Path:
 async def _write_document(deal_id: str, filename: str, content: str) -> str:
     """Store rendered HTML in Google Drive (Portless/<deal_id>/<filename>).
 
-    Drive is the primary document store; local disk is an emergency fallback
-    only (Drive unconfigured, or an upload failed) so issuance never blocks.
-    Every local write is logged loudly — a document landing on disk in
-    production means the Drive setup needs attention. Returns the storage URI.
+    Drive is the primary document store. Unconfigured, or when an upload
+    fails, the database keeps the file (shared/documents/store.py); the local
+    disk is only for a run without Mongo. Returns the storage URI.
     """
     drive = get_drive_connector()
     if drive.is_configured():
@@ -139,18 +138,22 @@ async def _write_document(deal_id: str, filename: str, content: str) -> str:
             return result["web_view_link"] or f"gdrive://{result['file_id']}"
         except GoogleDriveError as exc:
             logger.error(
-                "DocuGen: Drive upload failed for %s (deal %s), falling back to local disk: %s",
+                "DocuGen: Drive upload failed for %s (deal %s), falling back to the database: %s",
                 filename, deal_id, exc,
             )
     else:
         logger.warning(
             "DocuGen: Google Drive not configured (GOOGLE_DRIVE_CLIENT_ID/"
-            "CLIENT_SECRET/REFRESH_TOKEN) — %s (deal %s) written to local disk. "
+            "CLIENT_SECRET/REFRESH_TOKEN) — %s (deal %s) kept in the database instead. "
             "Drive is the intended primary document store; run "
             "scripts/google_drive_authorize.py to enable it.",
             filename, deal_id,
         )
 
+    from shared.documents import store
+    uri = await store.keep(deal_id, filename, content.encode("utf-8"), "text/html")
+    if uri:
+        return uri
     dest = _storage_dir() / filename
     dest.write_text(content, encoding="utf-8")
     return dest.as_uri()
@@ -690,6 +693,9 @@ async def load_stored_document(storage_uri: str | None) -> tuple[bytes, str]:
 
     if not storage_uri:
         raise FileNotFoundError("Document has no stored file (not rendered yet)")
+    from shared.documents import store
+    if storage_uri.startswith(store.PREFIX):
+        return await store.read(storage_uri)
     file_id = extract_drive_file_id(storage_uri)
     if file_id:
         drive = get_drive_connector()

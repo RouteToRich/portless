@@ -1065,7 +1065,33 @@ async def accept_exposure(deal_id: str, body: ExposureAccept, user: AuthUser = D
     await deals_repo().set_fields(deal_id, {"exposure_accepted_by": who})
     from shared.audit_log import staff_relay
     await staff_relay(user, "deal.exposure_accepted", deal_id, reason=body.reason)
-    return {"deal_id": deal_id, "exposure_accepted_by": who}
+    out: dict = {"deal_id": deal_id, "exposure_accepted_by": who}
+    try:  # the invoice it held back goes out now
+        from shared.orchestration.resume import resume
+        out["resumed"] = await resume(deal_id)
+    except Exception as exc:  # noqa: BLE001 - the acceptance stands; "Continue" on the deal tries again
+        out["resumed"] = {"detail": str(exc)}
+    return out
+
+
+@router.post("/{deal_id}/resume")
+async def resume_deal(deal_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """Take the deal's next step again: an invoice held back, an escrow or inspection that failed to
+    open, a gate that was rejected (shared/orchestration/resume.py). Nothing is made twice."""
+    await _org_deal(deal_id, user)
+    from shared.orchestration.resume import resume
+    try:
+        out = await resume(deal_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        from services.shield_link.service import ConnectorCallError, InvalidDealState
+        if isinstance(exc, (ConnectorCallError, InvalidDealState)):
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "deal.resumed", deal_id, result=out["detail"])
+    return out
 
 
 @router.get("/{deal_id}/export-certificates")

@@ -72,7 +72,7 @@ def _local_dir(deal_id: str) -> Path:
 
 
 async def store_report(deal_id: str, filename: str, data: bytes, mime: str) -> str:
-    """Keep a provider report: Google Drive first, local disk as the loud fallback."""
+    """Keep a provider report: Google Drive first, then the database, local disk without Mongo."""
     from shared.connectors.google_drive import GoogleDriveError, get_connector as drive_connector
     drive = drive_connector()
     if drive.is_configured():
@@ -80,10 +80,14 @@ async def store_report(deal_id: str, filename: str, data: bytes, mime: str) -> s
             result = await asyncio.to_thread(drive.upload_document, deal_id, filename, data, mime)
             return result["web_view_link"] or f"gdrive://{result['file_id']}"
         except GoogleDriveError as exc:
-            logger.error("ShieldLink: Drive upload of %s failed (deal %s) — local disk: %s", filename, deal_id, exc)
+            logger.error("ShieldLink: Drive upload of %s failed (deal %s) — kept in the database: %s", filename, deal_id, exc)
     else:
-        logger.warning("ShieldLink: Google Drive not configured — QC report %s (deal %s) written to local disk",
+        logger.warning("ShieldLink: Google Drive not configured — QC report %s (deal %s) kept in the database",
                        filename, deal_id)
+    from shared.documents import store
+    uri = await store.keep(deal_id, filename, data, mime)
+    if uri:
+        return uri
     dest = _local_dir(deal_id) / re.sub(r"[^A-Za-z0-9_.-]", "_", filename)
     dest.write_bytes(data)
     return dest.as_uri()

@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from shared.background import spawn
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -124,13 +126,13 @@ async def notify(event_type: str, approval_dict: dict[str, Any]) -> None:
     url = settings.notify_webhook_url
     if url:
         secret = settings.notify_webhook_secret
-        asyncio.create_task(_post_webhook(url, secret, event))
+        spawn(_post_webhook(url, secret, event))
 
     # Telegram push for the operator (gates that wait for a human only)
     try:
         from shared import telegram
         if telegram.configured() and _telegram_worthy(event_type, approval_dict):
-            asyncio.create_task(telegram.send_message(_telegram_text(event_type, approval_dict)))
+            spawn(telegram.send_message(_telegram_text(event_type, approval_dict)))
     except Exception as exc:  # noqa: BLE001
         logger.debug("HITL telegram push skipped: %s", exc)
 

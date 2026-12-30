@@ -125,6 +125,7 @@ async def _create_indexes(col) -> None:
 
 async def init_repository() -> None:
     global _repository, _motor_client
+    from shared.mongo import checked
     uri = settings.shield_link_mongo_uri
     if not uri:
         logger.warning("SHIELD_LINK_MONGO_URI not set — using in-memory fallback")
@@ -133,10 +134,10 @@ async def init_repository() -> None:
     try:
         from shared.mongo import get_client  # one pool per process (B-10)
         client = get_client(uri, serverSelectionTimeoutMS=5_000)
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
         col = client[settings.shield_link_mongo_db_name][settings.shield_link_tpo_collection]
-        await _create_indexes(col)
+        await checked(_create_indexes(col))
         _repository = MongoShieldLinkRepository(col)
         logger.info("ShieldLink repository: MongoDB at %s", uri.split("@")[-1])
     except Exception as exc:

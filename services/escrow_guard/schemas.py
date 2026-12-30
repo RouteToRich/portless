@@ -58,6 +58,8 @@ class TrancheSpec(BaseModel):
     claim: str | None = None
     """Set atomically while one caller is releasing this tranche at the provider (DEF-13): a
     second, concurrent release finds it claimed and is refused instead of paying twice."""
+    claim_at: datetime | None = None
+    """A claim older than ``repository.CLAIM_LIFE`` belongs to a release the host cut off and can be taken over."""
 
 
 # ---------------------------------------------------------------------------

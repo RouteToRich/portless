@@ -121,3 +121,16 @@ negotiation drafts marked degraded / template.
 2. Restart the backend instance; heartbeats resume within one interval.
 3. After a long stop, run the sweeps that matter for money first: escrow poll, then the deal
    watcher (reminders and stall exceptions catch up by themselves).
+
+## The deployed app: watchers and half-done work
+
+The backend runs on Vercel functions, so nothing runs between requests. Two GitHub workflows call it:
+`watchers.yml` (every 10 minutes) and `scheduled-scans.yml` (four times a day).
+
+- **System Health shows watchers as not running**: open the workflow's last run on GitHub. A red run prints which
+  watcher failed. GitHub also switches off schedules after 60 days without a commit; switch it on again there.
+- **"Approved, but the action failed"** on a deal: read the message, fix the cause, press Run again. For "did not
+  report back" look at the provider first, because part of it may have happened.
+- **"Payout not confirmed as sent"**: look the payment up at the bank or provider, then use Record payment on the
+  deal's Payments tab. "Not paid" lets the approved payout be sent again.
+- **A deal does not move although the cause is fixed**: press Continue deal. Nothing is made twice.

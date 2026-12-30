@@ -171,6 +171,7 @@ async def _create_indexes(rfq_col, quote_col) -> None:
 
 async def init_repository() -> None:
     global _repository, _motor_client
+    from shared.mongo import checked
 
     uri = settings.sourcing_mongo_uri
     if not uri:
@@ -186,13 +187,13 @@ async def init_repository() -> None:
         client = get_client(
             uri, serverSelectionTimeoutMS=5_000
         )
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
 
         db = client[settings.sourcing_mongo_db_name]
         rfq_col = db[settings.sourcing_rfq_collection]
         quote_col = db[settings.sourcing_quotes_collection]
-        await _create_indexes(rfq_col, quote_col)
+        await checked(_create_indexes(rfq_col, quote_col))
 
         _repository = MongoSourcingRepository(rfq_col, quote_col)
         logger.info(

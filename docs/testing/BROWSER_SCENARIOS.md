@@ -501,7 +501,7 @@ Feature: The Opportunity Radar ranks by profit and hands a ready prospect to the
   @TC-WEB-037 @P1 @positive
   Scenario: Staff confirm an HS code's export policy from the radar
     Given HS 091030 has never been confirmed against ITC-HS Schedule 2
-    When I expand "091030 → US" and click "Confirm free to export" and accept
+    When I expand "091030 → US" and click "Record export policy", say where it was checked and record it as free
     Then the export policy check turns green after the list reloads
     And the confirmation is recorded with my e-mail
 

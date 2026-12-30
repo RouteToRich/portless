@@ -653,6 +653,44 @@ async def _settle_if_complete(hold: EscrowHoldRecord, now: datetime) -> EscrowHo
 # Request payout
 # ---------------------------------------------------------------------------
 
+_PAYOUT_ANSWER_TIME = timedelta(minutes=15)
+
+
+async def _assert_payout_room(hold: EscrowHoldRecord, amount: float, total_owed: float | None,
+                              *, exclude: str | None = None) -> float:
+    """Refuse a payout above what the escrow released, what the supplier is owed, or what may be paid
+    before the buyer accepts. Returns what is available. ``exclude``: this payout itself, already saved."""
+    deal_id = hold.deal_id
+    completed, pending = _payout_totals(
+        [p for p in await get_repository().list_payouts_by_deal(deal_id) if p.payout_id != exclude])
+    # Never pay out money PortLess has not received from the escrow.
+    available = round(_net_received(hold) - completed - pending, 2)
+    if amount > available + _FUNDING_TOLERANCE:
+        raise InvalidDealState(
+            deal_id,
+            f"payout {amount:.2f} exceeds funds released from escrow (available {available:.2f})",
+            "amount <= available_for_payout",
+        )
+    # The last part of the supplier's money waits for the buyer's acceptance.
+    owed = await _net_owed(deal_id, total_owed if total_owed is not None else await _supplier_owed(deal_id))
+    if owed is not None and completed + pending + amount > owed + _FUNDING_TOLERANCE:
+        raise InvalidDealState(
+            deal_id,
+            f"payout {amount:.2f} would pay the supplier more than it is owed ({owed:.2f} after chargebacks, "
+            f"{completed + pending:.2f} paid or pending)",
+            "payouts <= supplier owed",
+        )
+    retained = _retained_until_acceptance(hold, owed)
+    if retained and completed + pending + amount > owed - retained + _FUNDING_TOLERANCE:
+        raise InvalidDealState(
+            deal_id,
+            f"payout {amount:.2f} reaches the {retained:.2f} held back until the buyer accepts the goods "
+            f"(already committed {completed + pending:.2f} of {owed:.2f})",
+            "buyer acceptance or a lapsed inspection window",
+        )
+    return available
+
+
 async def request_payout(req: PayoutRequest) -> PayoutResponse:
     """Initiate a supplier payout.
 
@@ -664,8 +702,20 @@ async def request_payout(req: PayoutRequest) -> PayoutResponse:
     repo = get_repository()
 
     # Idempotency
+    provider_key = req.idempotency_key
     existing = await repo.get_payout_by_idempotency_key(req.idempotency_key)
-    if existing is not None:
+    if existing is not None and existing.status == "FAILED":
+        # An approved payout tried again. The failed record stays under its own key. The provider gets
+        # the same key when it never answered the first time (it may have paid: it must not pay twice),
+        # a new one when it reported the first payout as failed.
+        if existing.ext_ref:
+            provider_key = f"{req.idempotency_key}-after-{existing.payout_id}"
+    elif existing is not None:
+        if existing.status == "REQUESTED" and not existing.ext_ref and (
+                datetime.now(timezone.utc) - existing.created_at > _PAYOUT_ANSWER_TIME):
+            raise ConnectorCallError(
+                f"Payout {existing.payout_id} was started but the provider's answer was lost. Look it up at the "
+                "provider, then record it as paid or as failed; only a failed one can be sent again")
         return PayoutResponse.from_record(existing)
 
     deal = await _fetch_deal(req.deal_id)
@@ -689,32 +739,7 @@ async def request_payout(req: PayoutRequest) -> PayoutResponse:
         raise InvalidDealState(req.deal_id, "escrow disputed", "not_disputed")
     await _refuse_if_compliance_blocked(req.deal_id)
 
-    # Never pay out money PortLess has not received from the escrow.
-    completed, pending = _payout_totals(await repo.list_payouts_by_deal(req.deal_id))
-    available = round(_net_received(hold) - completed - pending, 2)
-    if req.amount > available + _FUNDING_TOLERANCE:
-        raise InvalidDealState(
-            req.deal_id,
-            f"payout {req.amount:.2f} exceeds funds released from escrow (available {available:.2f})",
-            "amount <= available_for_payout",
-        )
-    # The last part of the supplier's money waits for the buyer's acceptance.
-    owed = await _net_owed(req.deal_id, req.total_owed if req.total_owed is not None else await _supplier_owed(req.deal_id))
-    if owed is not None and completed + pending + req.amount > owed + _FUNDING_TOLERANCE:
-        raise InvalidDealState(
-            req.deal_id,
-            f"payout {req.amount:.2f} would pay the supplier more than it is owed ({owed:.2f} after chargebacks, "
-            f"{completed + pending:.2f} paid or pending)",
-            "payouts <= supplier owed",
-        )
-    retained = _retained_until_acceptance(hold, owed)
-    if retained and completed + pending + req.amount > owed - retained + _FUNDING_TOLERANCE:
-        raise InvalidDealState(
-            req.deal_id,
-            f"payout {req.amount:.2f} reaches the {retained:.2f} held back until the buyer accepts the goods "
-            f"(already committed {completed + pending:.2f} of {owed:.2f})",
-            "buyer acceptance or a lapsed inspection window",
-        )
+    available = await _assert_payout_room(hold, req.amount, req.total_owed)
     if req.amount <= 0:
         raise InvalidDealState(req.deal_id, "payout amount <= 0", "amount > 0")
     await _leg_check(deal, req, await repo.list_payouts_by_deal(req.deal_id))
@@ -736,6 +761,9 @@ async def request_payout(req: PayoutRequest) -> PayoutResponse:
         created_at=now,
         updated_at=now,
     )
+    if existing is not None:  # the failed one being tried again
+        await repo.save_payout(existing.model_copy(update={
+            "idempotency_key": f"{existing.idempotency_key}#failed-{existing.payout_id}"}))
     await repo.save_payout(payout_record)
 
     connector = PayoneerConnector()
@@ -745,7 +773,7 @@ async def request_payout(req: PayoutRequest) -> PayoutResponse:
             "amount": req.amount,
             "currency": req.currency.upper(),
             "description": payout_record.description,
-            "idempotency_key": req.idempotency_key,
+            "idempotency_key": provider_key,
         })
     except ConnectorError as exc:
         failed = payout_record.model_copy(update={"status": "FAILED", "updated_at": datetime.now(timezone.utc)})
@@ -791,6 +819,121 @@ async def request_payout(req: PayoutRequest) -> PayoutResponse:
 # Payout webhook
 # ---------------------------------------------------------------------------
 
+async def _payout_completed(payout: PayoutRecord, ext_ref: str, events: list[str]) -> PayoutRecord:
+    """The supplier has this money: book it, close the deal when nothing is owed any more, tell the parties."""
+    repo = get_repository()
+    now = datetime.now(timezone.utc)
+    updated = payout.model_copy(update={
+        "status": "COMPLETED",
+        "completed_at": now,
+        "updated_at": now,
+        "processed_events": events,
+    })
+    await repo.save_payout(updated)
+
+    # PAID means the supplier received everything they are owed — not
+    # merely that *a* payout went through. Partial payouts (capped by the
+    # escrow releases) leave the deal CLEARED until the balance is paid.
+    owed = await _net_owed(payout.deal_id, updated.total_owed if updated.total_owed is not None
+                           else await _supplier_owed(payout.deal_id))
+    all_payouts = await repo.list_payouts_by_deal(payout.deal_id)
+    completed, pending = _payout_totals(all_payouts)
+    fully_paid = owed is None or completed >= owed - _FUNDING_TOLERANCE
+    try:  # a multi-supplier deal is PAID only when every leg is paid in full (todo 13.4)
+        from shared.orchestration import supplier_legs
+        _deal = await _fetch_deal(payout.deal_id)
+        if fully_paid and supplier_legs.is_multi(_deal):
+            fully_paid = supplier_legs.every_leg_paid(
+                _deal, all_payouts, await supplier_legs.owed_by_leg(payout.deal_id, _deal), _FUNDING_TOLERANCE)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("EscrowGuard: leg payment check for %s failed: %s", payout.deal_id, exc)
+    balance_due = round(owed - completed, 2) if owed is not None else None
+    if fully_paid:
+        if await _deal_status(payout.deal_id) != "PAID":
+            try:
+                await _transition_deal(payout.deal_id, "PAID", f"Payout completed — ref {ext_ref}")
+            except Exception as exc:
+                logger.error("EscrowGuard: PAID transition failed for deal %s: %s", payout.deal_id, exc)
+    else:
+        logger.info(
+            "EscrowGuard: payout %s completed but supplier still owed %.2f of %.2f for deal %s — "
+            "deal stays CLEARED until the balance is paid",
+            payout.payout_id, balance_due or 0.0, owed or 0.0, payout.deal_id,
+        )
+    retained = 0.0
+    if not fully_paid:
+        try:
+            hold = await repo.get_hold_by_deal(payout.deal_id)
+            retained = _retained_until_acceptance(hold, owed) if hold else 0.0
+        except Exception as exc:  # the notice still goes out, without the holdback line
+            logger.warning("EscrowGuard: retention lookup failed for deal %s: %s", payout.deal_id, exc)
+    await _emit(EventTopic.PAYOUT_COMPLETED, payout.deal_id, {
+        "payout_id": payout.payout_id,
+        "ext_ref": ext_ref,
+        "amount": payout.amount,
+        "currency": payout.currency,
+        "kind": updated.kind,
+        "fully_paid": fully_paid,
+        "completed_total": completed,
+        "pending_total": pending,
+        "supplier_owed": owed,
+        "balance_due": balance_due,
+        "retained_until_acceptance": retained,
+    })
+    await _patch_deal_realized_margin(payout.deal_id)
+    return updated
+
+
+async def _mark_payout_gate(payout: PayoutRecord, state: str, why: str | None = None) -> None:
+    """The approval of this payout counted as done when the payment was sent. How it really ended goes
+    on the approval: FAILED lets staff run it again, DONE closes one that had failed first."""
+    try:
+        from services.hitl_approval.repository import get_repository as approvals
+        for gate in await approvals().list_by_deal(payout.deal_id):
+            if (gate.action == "RELEASE_SUPPLIER_PAYOUT" and gate.decision == "APPROVE"
+                    and gate.callback_payload.get("idempotency_key") == payout.idempotency_key):
+                await approvals().set_callback(gate.approval_id, state, why, None)
+    except Exception as exc:  # noqa: BLE001 - the payout itself is recorded
+        logger.error("EscrowGuard: approval of payout %s not updated: %s", payout.payout_id, exc)
+
+
+PAYOUT_OUTCOMES = ("COMPLETED", "FAILED")
+
+
+async def record_payout_by_hand(payout_id: str, *, outcome: str, reference: str, note: str, by: str) -> PayoutResponse:
+    """A person looked the payment up, or made it by bank transfer, and records how it ended.
+
+    For a payment rail without a webhook, one that refused the payout, or an answer that was lost. A
+    payment recorded as made passes the same limits as one the platform sends; recorded as failed, the
+    approved gate can send it again."""
+    await _assert_platform_running(f"Recording payout {payout_id}")
+    repo = get_repository()
+    payout = await repo.get_payout(payout_id)
+    if payout is None:
+        raise PayoutNotFoundError(payout_id)
+    if payout.status == "COMPLETED":
+        raise InvalidDealState(payout.deal_id, f"payout {payout_id} is already completed", "a payout not completed yet")
+    event = f"manual:{outcome}:{reference}"
+    manual = {"provider_payload": {**payout.provider_payload, "recorded_by": by, "record_note": note,
+                                   "bank_reference": reference}}
+    if outcome == "COMPLETED":
+        await _refuse_if_compliance_blocked(payout.deal_id)
+        hold = await repo.get_hold_by_deal(payout.deal_id)
+        if hold is None or hold.disputed:
+            raise InvalidDealState(payout.deal_id, "escrow disputed" if hold else "no escrow", "a funded, undisputed escrow")
+        await _assert_payout_room(hold, payout.amount, payout.total_owed, exclude=payout_id)
+        ref = payout.ext_ref or reference
+        updated = await _payout_completed(payout.model_copy(update={"ext_ref": ref, **manual}), ref,
+                                          [*payout.processed_events, event])
+        await _mark_payout_gate(updated, "DONE")
+    else:
+        updated = payout.model_copy(update={"status": "FAILED", "updated_at": datetime.now(timezone.utc),
+                                            "processed_events": [*payout.processed_events, event], **manual})
+        await repo.save_payout(updated)
+        await _mark_payout_gate(updated, "FAILED", f"not paid ({reference}): {note}"[:500])
+    return PayoutResponse.from_record(updated)
+
+
 async def handle_payout_webhook(
     payload: PayoutWebhookPayload,
     raw_headers: dict[str, str],
@@ -825,64 +968,7 @@ async def handle_payout_webhook(
     events = list(payout.processed_events) + ([payload.event_id] if payload.event_id else [])
 
     if payload.status == "COMPLETED":
-        updated = payout.model_copy(update={
-            "status": "COMPLETED",
-            "completed_at": now,
-            "updated_at": now,
-            "processed_events": events,
-        })
-        await repo.save_payout(updated)
-
-        # PAID means the supplier received everything they are owed — not
-        # merely that *a* payout went through. Partial payouts (capped by the
-        # escrow releases) leave the deal CLEARED until the balance is paid.
-        owed = await _net_owed(payout.deal_id, updated.total_owed if updated.total_owed is not None
-                               else await _supplier_owed(payout.deal_id))
-        all_payouts = await repo.list_payouts_by_deal(payout.deal_id)
-        completed, pending = _payout_totals(all_payouts)
-        fully_paid = owed is None or completed >= owed - _FUNDING_TOLERANCE
-        try:  # a multi-supplier deal is PAID only when every leg is paid in full (todo 13.4)
-            from shared.orchestration import supplier_legs
-            _deal = await _fetch_deal(payout.deal_id)
-            if fully_paid and supplier_legs.is_multi(_deal):
-                fully_paid = supplier_legs.every_leg_paid(
-                    _deal, all_payouts, await supplier_legs.owed_by_leg(payout.deal_id, _deal), _FUNDING_TOLERANCE)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("EscrowGuard: leg payment check for %s failed: %s", payout.deal_id, exc)
-        balance_due = round(owed - completed, 2) if owed is not None else None
-        if fully_paid:
-            if await _deal_status(payout.deal_id) != "PAID":
-                try:
-                    await _transition_deal(payout.deal_id, "PAID", f"Payout completed — ref {payload.ext_ref}")
-                except Exception as exc:
-                    logger.error("EscrowGuard: PAID transition failed for deal %s: %s", payout.deal_id, exc)
-        else:
-            logger.info(
-                "EscrowGuard: payout %s completed but supplier still owed %.2f of %.2f for deal %s — "
-                "deal stays CLEARED until the balance is paid",
-                payout.payout_id, balance_due or 0.0, owed or 0.0, payout.deal_id,
-            )
-        retained = 0.0
-        if not fully_paid:
-            try:
-                hold = await repo.get_hold_by_deal(payout.deal_id)
-                retained = _retained_until_acceptance(hold, owed) if hold else 0.0
-            except Exception as exc:  # the notice still goes out, without the holdback line
-                logger.warning("EscrowGuard: retention lookup failed for deal %s: %s", payout.deal_id, exc)
-        await _emit(EventTopic.PAYOUT_COMPLETED, payout.deal_id, {
-            "payout_id": payout.payout_id,
-            "ext_ref": payload.ext_ref,
-            "amount": payout.amount,
-            "currency": payout.currency,
-            "kind": updated.kind,
-            "fully_paid": fully_paid,
-            "completed_total": completed,
-            "pending_total": pending,
-            "supplier_owed": owed,
-            "balance_due": balance_due,
-            "retained_until_acceptance": retained,
-        })
-        await _patch_deal_realized_margin(payout.deal_id)
+        await _payout_completed(payout, payload.ext_ref, events)
     elif payload.status == "FAILED":
         updated = payout.model_copy(update={
             "status": "FAILED",
@@ -890,6 +976,7 @@ async def handle_payout_webhook(
             "processed_events": events,
         })
         await repo.save_payout(updated)
+        await _mark_payout_gate(updated, "FAILED", f"the provider reported the payment as failed: {payload.notes or 'no reason given'}"[:500])
         await _emit(EventTopic.DEAL_EXCEPTION, payout.deal_id, {
             "source": "escrow_guard",
             "payout_id": payout.payout_id,
@@ -1008,6 +1095,13 @@ def _buyer_details(deal: Any) -> dict[str, Any]:
     }
 
 
+def _never_opened(hold: EscrowHoldRecord) -> bool:
+    """The provider refused it, or the server stopped before the answer: nothing the buyer can pay into."""
+    cut_off = (hold.status == "PENDING" and not hold.ext_ref
+               and datetime.now(timezone.utc) - hold.created_at > _PAYOUT_ANSWER_TIME)
+    return hold.status == "FAILED" or cut_off
+
+
 async def create_escrow(req: CreateEscrowRequest) -> EscrowResponse:
     """Open a neutral, staged-release escrow with the buyer's chosen provider.
 
@@ -1020,11 +1114,14 @@ async def create_escrow(req: CreateEscrowRequest) -> EscrowResponse:
 
     if req.idempotency_key:
         existing = await repo.get_hold_by_idempotency_key(req.idempotency_key)
-        if existing is not None:
+        if existing is not None and _never_opened(existing):
+            await repo.save_hold(existing.model_copy(update={
+                "status": "FAILED", "idempotency_key": f"{req.idempotency_key}#failed-{existing.escrow_id}"}))
+        elif existing is not None:
             return EscrowResponse.from_record(existing)
 
     existing_by_deal = await repo.get_hold_by_deal(req.deal_id)
-    if existing_by_deal and existing_by_deal.status not in ("FAILED",):
+    if existing_by_deal and not _never_opened(existing_by_deal):
         return EscrowResponse.from_record(existing_by_deal)
 
     deal = await _fetch_deal(req.deal_id)
@@ -1875,6 +1972,17 @@ async def check_inspection_windows(now: datetime | None = None) -> int:
     return released
 
 
+async def watch_once() -> dict[str, Any]:
+    """One pass: lapsed acceptance windows, what the providers did, the books, the daily comparison."""
+    from shared.orchestration import provider_reconciliation
+    return {
+        "windows": await check_inspection_windows(),
+        "polled": await poll_open_escrows(),
+        "unreconciled": await check_reconciliation(),
+        "daily": bool(await provider_reconciliation.due_daily()),
+    }
+
+
 async def run_inspection_watcher() -> None:
     """Background loop: each tick (a) auto-releases final tranches whose inspection
     window lapsed, and (b) sweeps every hold for ledger-reconciliation breaches.
@@ -1889,11 +1997,7 @@ async def run_inspection_watcher() -> None:
             from shared import leader_lock
             if not await leader_lock.acquire("escrow_watcher", ttl_seconds=interval * 3):
                 continue  # another instance runs the auto-release and reconciliation
-            await check_inspection_windows()
-            await poll_open_escrows()
-            await check_reconciliation()
-            from shared.orchestration import provider_reconciliation
-            await provider_reconciliation.due_daily()  # once a day: the books vs what the providers report
+            await watch_once()
             from shared import heartbeat
             await heartbeat.beat("escrow_watcher", interval)
         except asyncio.CancelledError:

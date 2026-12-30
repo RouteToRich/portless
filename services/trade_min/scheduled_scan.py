@@ -72,6 +72,11 @@ async def _runs_left_for_scans() -> bool:
     return bool(usage["budget_left"]) and (not cap or usage["runs_today"] < cap * share)
 
 
+async def _any_runs_left() -> bool:
+    from shared.connectors import apify_usage
+    return bool((await apify_usage.usage_today())["budget_left"])
+
+
 async def _scan_next(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Scan the first due corridor nobody else holds."""
     from shared import leader_lock
@@ -147,6 +152,8 @@ async def step(now: datetime | None = None) -> dict[str, Any]:
                 return out
         else:
             waiting = len(rows)
+    if not await _any_runs_left():  # a daily job started now would find nothing and be spent for the day
+        return _finished(f"today's Apify runs are used ({waiting} corridors wait)", waiting=waiting)
     if profit_inputs.enabled():
         out = await _daily("trade_min_prices", _prices, now)
         if out is not None:

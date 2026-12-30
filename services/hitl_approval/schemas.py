@@ -63,6 +63,12 @@ class ApprovalRecord(BaseModel):
     required_approvals: int = 1
     approvals: list[ApprovalSignature] = Field(default_factory=list)
 
+    # What became of the approved action: RUNNING is saved with the decision, so an action cut off by
+    # the host is seen (shared/orchestration/recovery.py). None on records from before this field.
+    callback_state: Literal["RUNNING", "DONE", "FAILED", "LOST"] | None = None
+    callback_error: str | None = None
+    callback_at: datetime | None = None
+
     created_at: datetime
     updated_at: datetime
     idempotency_key: str | None = None
@@ -123,6 +129,10 @@ class ApprovalResponse(BaseModel):
     approvals: list[ApprovalSignature] = Field(default_factory=list)
     approvals_remaining: int = 0
     """How many more distinct approvers a PENDING four-eyes gate still needs."""
+    callback_state: str | None = None
+    """Approved gates: RUNNING, DONE, FAILED or LOST (the server stopped). FAILED and LOST can be run
+    again with ``POST /hitl-approval/approvals/{id}/retry``."""
+    callback_error: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
 
@@ -133,6 +143,8 @@ class ApprovalResponse(BaseModel):
             required_approvals=r.required_approvals,
             approvals=r.approvals,
             approvals_remaining=remaining,
+            callback_state=r.callback_state,
+            callback_error=r.callback_error,
             approval_id=r.approval_id,
             deal_id=r.deal_id,
             action=r.action,

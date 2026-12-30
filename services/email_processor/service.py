@@ -192,11 +192,37 @@ async def process_inbound(
     return result
 
 
+async def cut_off(before: datetime) -> list[InboundEmailRecord]:
+    """Mails kept but not read to the end: the server stopped in between."""
+    rows = await get_repository().list_all(status=InboundEmailStatus.RECEIVED, limit=50)
+    rows += await get_repository().list_all(status=InboundEmailStatus.MAPPED, limit=50)
+    return [r for r in rows if (r.updated_at if r.updated_at.tzinfo else r.updated_at.replace(tzinfo=timezone.utc)) < before]
+
+
+async def read_again(record: InboundEmailRecord) -> None:
+    """Only a mail not yet matched to a deal is read again from the start. After that its price or
+    answer may have been used already, so a person looks at it."""
+    if record.status == InboundEmailStatus.RECEIVED:
+        raw = InboundRawEmail(**{k: getattr(record, k) for k in InboundRawEmail.model_fields})
+        await _process_inbound(raw, party_override=record.party_hint, resume=record)
+        return
+    await get_repository().save(record.model_copy(update={
+        "status": InboundEmailStatus.NEEDS_OPERATOR, "updated_at": datetime.now(timezone.utc),
+        "error": "the server stopped while reading this mail"}))
+    from shared.bus import get_publisher
+    from shared.domain.events import DomainEvent, EventTopic
+    await get_publisher().publish(DomainEvent(topic=EventTopic.DEAL_EXCEPTION, deal_id=record.deal_id or "", payload={
+        "source": "recovery", "stage": "INBOUND_MAIL:cut_off", "inbound_id": record.inbound_id,
+        "error": f"the {record.party or 'counterparty'}'s e-mail \"{record.subject}\" was not read to the end — read it and act on it",
+        "action_required": "read_the_mail"}))
+
+
 async def _process_inbound(
     raw: InboundRawEmail,
     negotiation_id_override: str | None = None,
     party_override: str | None = None,
     counter_price_override: float | None = None,
+    resume: InboundEmailRecord | None = None,
 ) -> ProcessingResult:
     """Process one inbound email end-to-end.  Safe to call multiple times
     for the same message_id (idempotent via deduplication)."""
@@ -205,7 +231,7 @@ async def _process_inbound(
     inbound_id = f"IN-{uuid.uuid4().hex[:10].upper()}"
 
     # ── Deduplicate by message_id ──────────────────────────────────────────
-    if raw.message_id:
+    if raw.message_id and resume is None:
         existing = await repo.find_by_message_id(raw.message_id)
         if existing:
             logger.info(
@@ -220,7 +246,7 @@ async def _process_inbound(
             )
 
     # ── Persist initial record immediately (crash-safe) ───────────────────
-    record = InboundEmailRecord(
+    record = resume or InboundEmailRecord(
         inbound_id=inbound_id,
         from_address=raw.from_address,
         to_address=raw.to_address,
@@ -234,9 +260,12 @@ async def _process_inbound(
         source=raw.source,
         status=InboundEmailStatus.RECEIVED,
         received_at=raw.received_at,
+        party_hint=party_override,
+        raw_headers=raw.raw_headers,
         created_at=now,
         updated_at=now,
     )
+    inbound_id = record.inbound_id
     await repo.save(record)
 
     # ── Reject self-echo before anything else touches it ──────────────────

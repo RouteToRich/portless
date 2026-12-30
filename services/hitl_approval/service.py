@@ -40,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
+from shared.background import spawn
 from shared.bus import get_publisher
 from shared.domain.enums import ApprovalAction
 from shared.domain.events import DomainEvent, EventTopic
@@ -329,6 +330,8 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
             resolved_by=f"system:auto_{req.autonomy_level.lower()}",
             resolved_at=now,
             resolution_note=f"Auto-approved by autonomy level {req.autonomy_level}",
+            callback_state="RUNNING",
+            callback_at=now,
             created_at=now,
             updated_at=now,
             idempotency_key=req.idempotency_key,
@@ -340,7 +343,7 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
         await notify("approval_created", response.model_dump(mode="json"))
 
         # Execute saga callback
-        asyncio.create_task(
+        spawn(
             execute_callback(req.action, req.deal_id, req.callback_payload, approval_id)
         )
 
@@ -474,6 +477,8 @@ async def resolve_approval(
         "resolution_note": req.note,
         "modified_body": req.modified_body or record.modified_body,
         "approvals": signatures,
+        "callback_state": "RUNNING" if req.decision == "APPROVE" else None,
+        "callback_at": now,
         "updated_at": now,
     })
     if not await _save_decision(repo, updated, len(record.approvals)):
@@ -497,7 +502,7 @@ async def resolve_approval(
         if req.modified_body:
             payload_for_callback["modified_body"] = req.modified_body
 
-        asyncio.create_task(
+        spawn(
             execute_callback(record.action, record.deal_id, payload_for_callback, approval_id)
         )
         await _emit(EventTopic.APPROVAL_RESOLVED, record.deal_id, {
@@ -510,7 +515,7 @@ async def resolve_approval(
         if record.action in _SOFT_REJECT_ACTIONS:
             # Soft reject (e.g. email draft) — call the reject callback to update
             # the draft status, but do NOT raise a deal exception.
-            asyncio.create_task(
+            spawn(
                 execute_reject_callback(
                     record.action, record.deal_id, record.callback_payload, approval_id
                 )
@@ -537,6 +542,52 @@ async def resolve_approval(
         "HitlApproval: approval %s resolved %s by %s",
         approval_id, req.decision, req.resolved_by,
     )
+    return response
+
+
+RETRY_RUNNING_AFTER = timedelta(minutes=15)
+
+
+class CallbackNotRetryable(Exception):
+    """The gate's action is running, has been done, or was never approved."""
+
+
+async def retry_callback(approval_id: str, by: str) -> ApprovalResponse:
+    """Run an approved gate's action again after it failed or was cut off.
+
+    The approval stands (both signatures of a two-person gate included), so this asks for no new
+    decision, only that ``by`` may approve this kind of gate. Every check of the first run applies
+    again, and one of two people pressing at the same moment wins.
+    """
+    from shared.orchestration import compliance, kill_switch
+    repo = get_repository()
+    record = await repo.get(approval_id)
+    if record is None:
+        raise ApprovalNotFoundError(approval_id)
+    state = record.callback_state
+    since = record.callback_at or record.resolved_at or record.updated_at
+    since = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+    cut_off = state == "RUNNING" and datetime.now(timezone.utc) - since > RETRY_RUNNING_AFTER
+    if record.decision != "APPROVE" or not (state in ("FAILED", "LOST") or cut_off):
+        raise CallbackNotRetryable(f"Approval {approval_id!r} has nothing to run again "
+                                   f"({record.status}, action {(state or 'not recorded').lower()})")
+    if not may_approve(record.action, by, record.risk_flags):
+        raise NotMoneyApprover(approval_id, record.action, by)
+    await kill_switch.assert_running(f"Running {record.action} again")
+    if record.action in compliance.MONEY_RELEASE_ACTIONS:
+        blocks = await compliance.open_blocks(record.deal_id)
+        if blocks:
+            raise ComplianceBlockedError(approval_id, blocks)
+    if not await repo.set_callback(approval_id, "RUNNING", None, state):
+        raise CallbackNotRetryable(f"Approval {approval_id!r} is being run by someone else")
+    payload = dict(record.callback_payload)
+    if record.modified_body:
+        payload["modified_body"] = record.modified_body
+    await execute_callback(record.action, record.deal_id, payload, approval_id)
+    logger.info("HitlApproval: %s of approval %s run again by %s", record.action, approval_id, by)
+    done = await repo.get(approval_id)
+    response = ApprovalResponse.from_record(done or record)
+    await notify("approval_resolved", response.model_dump(mode="json"))
     return response
 
 
@@ -586,9 +637,12 @@ async def _auto_resolve(record: ApprovalRecord, decision: str, reason: str) -> N
         "resolved_by": "system:timeout",
         "resolved_at": now,
         "resolution_note": reason,
+        "callback_state": "RUNNING" if decision == "APPROVE" else None,
+        "callback_at": now,
         "updated_at": now,
     })
-    await repo.save(updated)
+    if not await _save_decision(repo, updated, len(record.approvals)):
+        return  # a person decided it at the same moment
     response = ApprovalResponse.from_record(updated)
     await notify("approval_resolved", response.model_dump(mode="json"))
 
@@ -622,6 +676,18 @@ async def _auto_resolve(record: ApprovalRecord, decision: str, reason: str) -> N
 # Background timeout watcher
 # ---------------------------------------------------------------------------
 
+async def resolve_expired() -> int:
+    """Decide every L1 gate past its time with its own default. Nothing while the platform is paused."""
+    from shared.orchestration import kill_switch
+    if await kill_switch.is_paused():
+        return 0
+    expired = await get_repository().list_pending_expired(datetime.now(timezone.utc).isoformat())
+    for record in expired:
+        decision = record.default_on_timeout
+        await _auto_resolve(record, decision, f"Auto-resolved after timeout (default={decision})")
+    return len(expired)
+
+
 async def run_timeout_watcher() -> None:
     """Coroutine that periodically auto-resolves expired L1 approvals.
 
@@ -632,24 +698,12 @@ async def run_timeout_watcher() -> None:
     while True:
         try:
             await asyncio.sleep(poll)
-            from shared.orchestration import kill_switch
-            if await kill_switch.is_paused():
-                continue
             from shared import leader_lock
             if not await leader_lock.acquire("hitl_timeout_watcher", ttl_seconds=poll * 3):
                 continue  # another instance resolves the timeouts
             from shared import heartbeat
             await heartbeat.beat("hitl_timeout_watcher", poll)
-            now_iso = datetime.now(timezone.utc).isoformat()
-            repo = get_repository()
-            expired = await repo.list_pending_expired(now_iso)
-            for record in expired:
-                decision = record.default_on_timeout
-                await _auto_resolve(
-                    record,
-                    decision,
-                    f"Auto-resolved after timeout (default={decision})",
-                )
+            await resolve_expired()
         except asyncio.CancelledError:
             logger.info("HitlApproval: timeout watcher stopped")
             return

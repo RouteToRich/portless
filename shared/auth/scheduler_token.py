@@ -1,14 +1,14 @@
-"""Who may run the scheduled jobs: our own GitHub Actions workflow, without a stored secret.
+"""Who may run the scheduled jobs: our own GitHub Actions workflows, without a stored secret.
 
 The deployed backend cannot run a timer (shared/hosting.py), so ``.github/workflows/scheduled-scans.yml``
-calls ``POST /trade-min/scheduled/run``. GitHub signs a short-lived identity token (OpenID Connect)
+calls ``POST /trade-min/scheduled/run`` and ``watchers.yml`` calls ``POST /scheduled/watchers``. GitHub signs a short-lived identity token (OpenID Connect)
 for that workflow run, naming the repository, branch and workflow file. This module checks the
-signature against GitHub's public keys and that the token is for exactly this workflow on ``main``,
+signature against GitHub's public keys and that the token is for exactly these workflows on ``main``,
 issued for this purpose (audience). A fork, a pull request or another workflow gets a token with
 other names in it and is refused.
 
-It opens that one route only, and the route only does work that is due. PortLess staff may call it
-with their own sign-in. ``SCHEDULER_GITHUB_WORKFLOW`` names another workflow
+It opens those two routes only, and they only do work that is due. PortLess staff may call it
+with their own sign-in. ``SCHEDULER_GITHUB_WORKFLOW`` names other workflows, comma-separated
 (``owner/repo/.github/workflows/file.yml@refs/heads/main``); empty closes this door.
 """
 from __future__ import annotations
@@ -25,15 +25,16 @@ logger = logging.getLogger(__name__)
 
 ISSUER = "https://token.actions.githubusercontent.com"
 AUDIENCE = "portless-scheduler"
-PATH_SUFFIX = "/trade-min/scheduled/run"
-DEFAULT_WORKFLOW = "RouteToRich/portless/.github/workflows/scheduled-scans.yml@refs/heads/main"
+PATH_SUFFIXES = ("/trade-min/scheduled/run", "/scheduled/watchers")
+DEFAULT_WORKFLOWS = ",".join(f"RouteToRich/portless/.github/workflows/{f}.yml@refs/heads/main"
+                             for f in ("scheduled-scans", "watchers"))
 _EVENTS = ("schedule", "workflow_dispatch")
 
 _jwks: Any = None
 
 
-def allowed_workflow() -> str:
-    return os.getenv("SCHEDULER_GITHUB_WORKFLOW", DEFAULT_WORKFLOW).strip()
+def allowed_workflows() -> tuple[str, ...]:
+    return tuple(w.strip() for w in os.getenv("SCHEDULER_GITHUB_WORKFLOW", DEFAULT_WORKFLOWS).split(",") if w.strip())
 
 
 def is_github_token(token: str | None) -> bool:
@@ -55,8 +56,8 @@ def _signing_key(token: str) -> Any:
 
 async def verify(token: str) -> dict[str, Any] | None:
     """The token's claims when it proves our scheduler workflow, else None."""
-    workflow = allowed_workflow()
-    if not workflow:
+    workflows = allowed_workflows()
+    if not workflows:
         return None
     try:
         key = await asyncio.to_thread(_signing_key, token)
@@ -65,8 +66,9 @@ async def verify(token: str) -> dict[str, Any] | None:
     except jwt.PyJWTError as exc:
         logger.warning("Scheduler token refused: %s", exc)
         return None
-    if (claims.get("workflow_ref") != workflow or claims.get("event_name") not in _EVENTS
-            or claims.get("repository") != workflow.split("/.github/", 1)[0]):
+    ref = str(claims.get("workflow_ref"))
+    if (ref not in workflows or claims.get("event_name") not in _EVENTS
+            or claims.get("repository") != ref.split("/.github/", 1)[0]):
         logger.warning("Scheduler token refused: it is for %s (%s)", claims.get("workflow_ref"), claims.get("event_name"))
         return None
     return claims

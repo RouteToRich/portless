@@ -304,6 +304,38 @@ async def api_request_payout(req: PayoutRequest) -> PayoutResponse:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
+class PayoutRecordedByHand(BaseModel):
+    outcome: Literal["COMPLETED", "FAILED"]
+    reference: str = Field(min_length=4, max_length=80, description="bank or provider reference (UTR, SWIFT)")
+    reason: str = Field(min_length=10, max_length=500)
+
+
+@router.post("/payouts/{payout_id}/record", response_model=PayoutResponse)
+async def api_record_payout(payout_id: str, req: PayoutRecordedByHand, request: Request,
+                            user: AuthUser = Depends(require_portless)) -> PayoutResponse:
+    """A money approver records how an approved payout ended: paid by bank transfer, or looked up at
+    the provider. The payout must exist, so its approval gate has been passed."""
+    from shared.auth.roles import is_money_approver
+    if not is_money_approver(user.email):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            detail="recording a supplier payment needs a money approver (AUTH_MONEY_APPROVER_EMAILS)")
+    from shared.auth import money_network
+    if refused := money_network.check(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=refused)
+    from .service import record_payout_by_hand
+    try:
+        out = await record_payout_by_hand(payout_id, outcome=req.outcome, reference=req.reference, note=req.reason,
+                                          by=user.email or user.user_id)
+    except PayoutNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InvalidDealState as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "payout.recorded_by_hand", payout_id, deal_id=out.deal_id, outcome=req.outcome,
+                      reference=req.reference, reason=req.reason)
+    return out
+
+
 @router.get("/payouts/{payout_id}", response_model=PayoutResponse)
 async def api_get_payout(payout_id: str) -> PayoutResponse:
     try:

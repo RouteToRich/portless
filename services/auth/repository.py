@@ -221,6 +221,7 @@ class MongoOrganizationRepository:
 
 async def init_repository() -> None:
     global _user_repository, _org_repository, _motor_client
+    from shared.mongo import checked
 
     if not _MONGO_URI:
         logger.warning(
@@ -236,7 +237,7 @@ async def init_repository() -> None:
 
         from shared.mongo import get_client  # one pool per process (B-10)
         client = get_client(_MONGO_URI, serverSelectionTimeoutMS=5_000)
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
 
         users_col = client[_DB_NAME][_USERS_COLLECTION]

@@ -39,27 +39,50 @@ def _forward_callback():
     return processor.process_inbound
 
 
-async def on_startup() -> None:
-    global _buyer_poller, _supplier_poller
-    callback = _forward_callback()
+async def _already_stored(message_id: str) -> bool:
+    from services.email_processor.repository import get_repository
+    try:
+        return await get_repository().find_by_message_id(message_id) is not None
+    except Exception:  # noqa: BLE001 - the processor drops a duplicate itself
+        return False
+
+
+def _pollers(callback) -> list[ImapPoller]:
+    """The mailbox readers: one for a shared folder, else one per party."""
     if settings.imap_buyer_folder == settings.imap_supplier_folder:
         # One folder for both parties (the common single-account setup): run a
         # single poller with NO party hint — the Processor's mapper resolves the
         # party from the sender address via the negotiation's own outbound
         # records. Two pollers on one folder would fetch everything twice and
         # attach conflicting buyer/supplier hints to the same message.
-        _buyer_poller = ImapPoller(
-            on_email_received=callback,
-            folder=settings.imap_buyer_folder,
-            party_hint=None,
-            label="shared",
-        )
-        await _buyer_poller.start()
-    else:
-        _buyer_poller = create_buyer_poller(callback)
-        _supplier_poller = create_supplier_poller(callback)
-        await _buyer_poller.start()
-        await _supplier_poller.start()
+        return [ImapPoller(on_email_received=callback, folder=settings.imap_buyer_folder, party_hint=None,
+                           label="shared")]
+    return [create_buyer_poller(callback), create_supplier_poller(callback)]
+
+
+async def poll_once() -> int | str:
+    """Read the mailbox once (shared/orchestration/watch_tick.py)."""
+    if not (settings.imap_user and settings.imap_password):
+        return "no mailbox (IMAP_USER / IMAP_PASSWORD)"
+    n = 0
+    for poller in _pollers(_forward_callback()):
+        poller._stored = None if settings.forward_via_http else _already_stored
+        n += await poller.poll_once()
+    return n
+
+
+async def on_startup() -> None:
+    global _buyer_poller, _supplier_poller
+    from shared.hosting import serverless
+    if serverless():
+        logger.info("EmailGateway: no mailbox loop on this host - the watchers workflow reads the mailbox")
+        return
+    callback = _forward_callback()
+    pollers = _pollers(callback)
+    _buyer_poller = pollers[0]
+    _supplier_poller = pollers[1] if len(pollers) > 1 else None
+    for poller in pollers:
+        await poller.start()
     logger.info("EmailGateway startup complete (IMAP pollers active + SMTP send ready)")
 
 

@@ -135,6 +135,9 @@ async def sweep(deals: list[Any], now: datetime | None = None, *, send=None, not
             if key in _sent:
                 continue
             _sent.add(key)
+            from shared import leader_lock
+            if not await leader_lock.once("demurrage:" + ":".join(key), 60 * 86400.0):
+                continue
             sent += 1
             msg = (f"{row['kind'].upper()} {'RUNNING' if row['stage'] == 'running' else 'SOON'}: {deal.deal_id} — "
                    f"{row['days_used']:g} of {row['free_days']:g} free days used"

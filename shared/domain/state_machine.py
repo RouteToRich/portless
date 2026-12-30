@@ -20,7 +20,8 @@ DEAL_TRANSITIONS: dict[DealStatus, set[DealStatus]] = {
         DealStatus.NEGOTIATION_FAILED,
     },
     DealStatus.NEGOTIATION_FAILED: {DealStatus.MATCHING, DealStatus.CANCELLED},
-    DealStatus.NEGOTIATION_AGREED: {DealStatus.PI_SENT},
+    # Agreed, then no invoice possible (compliance block, no supplier left): closed by an operator.
+    DealStatus.NEGOTIATION_AGREED: {DealStatus.PI_SENT, DealStatus.CANCELLED},
     # A buyer who never accepts / never funds can be cancelled by the
     # unfunded-deal playbook (operator-gated) instead of stalling forever.
     DealStatus.PI_SENT: {DealStatus.PI_ACCEPTED, DealStatus.CANCELLED},

@@ -1,0 +1,29 @@
+# The background watchers on the deployed backend: inbound mail, approval timeouts, escrow and payment
+# status, reminders and stalled deals, work a stopped instance left half done, the daily digest.
+# The backend runs on serverless functions, where no loop stays alive, so this workflow calls it every
+# ten minutes (shared/orchestration/watch_tick.py); a long-running server runs its own loops.
+# No secret: see scheduled-scans.yml and shared/auth/scheduler_token.py.
+name: watchers
+
+on:
+  schedule:
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: watchers
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PORTLESS_BACKEND_URL: ${{ vars.PORTLESS_BACKEND_URL || 'https://portless-five.vercel.app' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -u scripts/run_scheduled_scans.py /scheduled/watchers

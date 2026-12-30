@@ -123,11 +123,18 @@ def get_catalogue() -> Catalogue:
 
 
 async def set_catalogue(products: list[ProductLine] | list[dict[str, Any]], updated_by: str = "operator") -> Catalogue:
+    """Replace the product list. A field the caller did not send keeps its stored value, so an editor
+    that knows only some of the fields does not empty the others."""
     global _state
+    await load_catalogue()  # what is kept is the stored list, not this instance's older copy
+    stored = {p.product_id: p for p in _state.products}
     lines: list[ProductLine] = []
     seen: set[str] = set()
     for raw in products:
         line = raw if isinstance(raw, ProductLine) else ProductLine(**raw)
+        old = stored.get(line.product_id)
+        if old is not None:
+            line = old.model_copy(update={f: getattr(line, f) for f in line.model_fields_set})
         line.hs_code = "".join(ch for ch in line.hs_code if ch.isdigit())
         if len(line.hs_code) < 4:
             raise ValueError(f"HS code {raw!r} must have at least 4 digits")

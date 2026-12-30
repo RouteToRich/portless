@@ -116,8 +116,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if request.method in ("GET", "POST") and request.url.path.rstrip("/").endswith(_SIGNED_FORM_PATHS):
             return _limited(request) or await call_next(request)
 
-        # The scheduled scans: our GitHub workflow proves itself with GitHub's signed token.
-        if request.method == "POST" and request.url.path.endswith(scheduler_token.PATH_SUFFIX):
+        # The scheduled jobs: our GitHub workflows prove themselves with GitHub's signed token.
+        if request.method == "POST" and request.url.path.endswith(scheduler_token.PATH_SUFFIXES):
             token = bearer_token(request)
             if scheduler_token.is_github_token(token):
                 limited = _limited(request)

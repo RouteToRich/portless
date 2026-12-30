@@ -203,6 +203,7 @@ def get_repository() -> NegotiationRepository:
 
 async def init_repository() -> None:
     global _repo
+    from shared.mongo import checked
     uri = settings.negotiation_mongo_uri
     if not uri:
         logger.info("NEGOTIATION_MONGO_URI not set — using in-memory negotiation repository")
@@ -215,7 +216,7 @@ async def init_repository() -> None:
             sessions_col=settings.negotiation_sessions_collection,
             rounds_col=settings.negotiation_rounds_collection,
         )
-        await mongo_repo._ensure_indexes()
+        await checked(mongo_repo._ensure_indexes())
         _repo = mongo_repo
         logger.info("MongoNegotiationRepository initialised (db=%s)", settings.negotiation_mongo_db_name)
     except Exception as exc:

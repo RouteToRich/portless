@@ -112,6 +112,7 @@ _repository: EmailProcessorRepository | None = None
 
 async def init_repository() -> None:
     global _repository
+    from shared.mongo import checked
     if settings.email_processor_mongo_uri:
         repo = MongoEmailProcessorRepository(
             settings.email_processor_mongo_uri,
@@ -119,7 +120,7 @@ async def init_repository() -> None:
             settings.email_processor_inbound_collection,
         )
         try:
-            await repo._ensure_indexes()
+            await checked(repo._ensure_indexes())
             logger.info("EmailProcessor: MongoDB repository ready")
         except Exception as exc:
             logger.warning(

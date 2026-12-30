@@ -9,6 +9,7 @@ Two collections:
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Protocol, runtime_checkable
 
 from .config import settings
@@ -18,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 _repository: "EscrowGuardRepository | None" = None
 _motor_client = None
+
+CLAIM_LIFE = timedelta(minutes=15)
+"""A release takes seconds; an older claim is from one the host cut off."""
 
 
 @runtime_checkable
@@ -38,6 +42,7 @@ class EscrowGuardRepository(Protocol):
     async def get_payout_by_idempotency_key(self, key: str) -> PayoutRecord | None: ...
     async def get_payout_by_ext_ref(self, ext_ref: str) -> PayoutRecord | None: ...
     async def list_payouts_by_deal(self, deal_id: str) -> list[PayoutRecord]: ...
+    async def list_payouts(self) -> list[PayoutRecord]: ...
 
 
 class InMemoryEscrowGuardRepository:
@@ -78,10 +83,11 @@ class InMemoryEscrowGuardRepository:
             return False
         for i, t in enumerate(hold.tranches):
             if t.tranche_id == tranche_id:
-                if t.status != "PENDING" or t.claim:
+                now = datetime.now(timezone.utc)
+                if t.status != "PENDING" or (t.claim and not (t.claim_at and now - t.claim_at > CLAIM_LIFE)):
                     return False
                 tranches = list(hold.tranches)
-                tranches[i] = t.model_copy(update={"claim": token})
+                tranches[i] = t.model_copy(update={"claim": token, "claim_at": now})
                 self._holds[escrow_id] = hold.model_copy(update={"tranches": tranches})
                 return True
         return False
@@ -115,6 +121,9 @@ class InMemoryEscrowGuardRepository:
 
     async def list_payouts_by_deal(self, deal_id: str) -> list[PayoutRecord]:
         return [p for p in self._payouts.values() if p.deal_id == deal_id]
+
+    async def list_payouts(self) -> list[PayoutRecord]:
+        return list(self._payouts.values())
 
 
 class MongoEscrowGuardRepository:
@@ -164,11 +173,18 @@ class MongoEscrowGuardRepository:
 
     async def claim_tranche(self, escrow_id: str, tranche_id: str, token: str) -> bool:
         """One atomic update: the tranche must be PENDING and unclaimed (DEF-13)."""
+        now = datetime.now(timezone.utc)
         res = await self._holds.update_one(
             {"escrow_id": escrow_id,
              "tranches": {"$elemMatch": {"tranche_id": tranche_id, "status": "PENDING", "claim": None}}},
-            {"$set": {"tranches.$.claim": token}},
+            {"$set": {"tranches.$.claim": token, "tranches.$.claim_at": now.isoformat()}},
         )
+        if not getattr(res, "modified_count", 0):  # a claim whose release was cut off
+            res = await self._holds.update_one(
+                {"escrow_id": escrow_id, "tranches": {"$elemMatch": {
+                    "tranche_id": tranche_id, "status": "PENDING", "claim_at": {"$lt": (now - CLAIM_LIFE).isoformat()}}}},
+                {"$set": {"tranches.$.claim": token, "tranches.$.claim_at": now.isoformat()}},
+            )
         return bool(getattr(res, "modified_count", 0))
 
     async def release_claim(self, escrow_id: str, tranche_id: str, token: str) -> None:
@@ -210,6 +226,9 @@ class MongoEscrowGuardRepository:
             results.append(PayoutRecord(**doc))
         return results
 
+    async def list_payouts(self) -> list[PayoutRecord]:
+        return [PayoutRecord(**{k: v for k, v in doc.items() if k != "_id"}) async for doc in self._payouts.find({})]
+
 
 async def _create_indexes(holds_col, payouts_col) -> None:
     from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -231,6 +250,7 @@ async def _create_indexes(holds_col, payouts_col) -> None:
 
 async def init_repository() -> None:
     global _repository, _motor_client
+    from shared.mongo import checked
     uri = settings.escrow_guard_mongo_uri
     if not uri:
         logger.warning("ESCROW_GUARD_MONGO_URI not set — using in-memory fallback")
@@ -239,12 +259,12 @@ async def init_repository() -> None:
     try:
         from shared.mongo import get_client  # one pool per process (B-10)
         client = get_client(uri, serverSelectionTimeoutMS=5_000)
-        await client.admin.command("ping")
+        await checked(client.admin.command("ping"))
         _motor_client = client
         db = client[settings.escrow_guard_mongo_db_name]
         holds_col = db[settings.escrow_guard_holds_collection]
         payouts_col = db[settings.escrow_guard_payouts_collection]
-        await _create_indexes(holds_col, payouts_col)
+        await checked(_create_indexes(holds_col, payouts_col))
         _repository = MongoEscrowGuardRepository(holds_col, payouts_col)
         logger.info("EscrowGuard repository: MongoDB at %s", uri.split("@")[-1])
     except Exception as exc:
