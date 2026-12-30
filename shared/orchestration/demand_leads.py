@@ -42,7 +42,7 @@ def _collection() -> Any:
 
 def lead_id(lead: dict[str, Any]) -> str:
     key = "|".join(str(lead.get(k) or "").lower() for k in ("source", "buyer_name", "product", "posted_on", "url"))
-    return "LEAD-" + hashlib.sha1(key.encode()).hexdigest()[:12].upper()
+    return "LEAD-" + hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:12].upper()
 
 
 async def store(lead: dict[str, Any]) -> tuple[dict[str, Any], bool]:

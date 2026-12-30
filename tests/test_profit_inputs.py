@@ -441,7 +441,7 @@ async def test_endpoints(monkeypatch):
     monkeypatch.setattr(pi, "refresh", AsyncMock(return_value={"opportunities": 0, "changed": 0, "steps": {}}))
     app = FastAPI()
     app.include_router(trade_router.router)
-    staff = next(r for r in app.routes if getattr(r, "path", "") == "/trade-min/profit-inputs/refresh")
+    staff = next(r for r in trade_router.router.routes if getattr(r, "path", "") == "/trade-min/profit-inputs/refresh")
     for dep in staff.dependant.dependencies:
         app.dependency_overrides[dep.call] = lambda: None
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:

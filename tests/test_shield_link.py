@@ -186,7 +186,7 @@ class TestQcWebhook:
         ):
             result = await handle_qc_result(ext_ref, payload, {}, b"{}")
         assert result["result"] == "PASS"
-        mock_trans.assert_awaited_once_with("DEAL-SL-01", "QC_PASSED", pytest.approx("QC passed — ref " + ext_ref, rel=0))
+        mock_trans.assert_awaited_once_with("DEAL-SL-01", "QC_PASSED", "QC passed — ref " + ext_ref)
 
     @pytest.mark.asyncio
     async def test_qc_fail_transitions_deal(self):
@@ -298,7 +298,7 @@ class TestFreightMilestone:
         ):
             result = await handle_freight_milestone(tpo.ext_ref, payload, {}, b"{}")
         assert result["milestone"] == "ARRIVED"
-        mock_trans.assert_awaited_once_with("DEAL-SL-01", "CLEARED", pytest.approx("Cargo ARRIVED — ref " + tpo.ext_ref, rel=0))
+        mock_trans.assert_awaited_once_with("DEAL-SL-01", "CLEARED", "Cargo ARRIVED — ref " + tpo.ext_ref)
 
     @pytest.mark.asyncio
     async def test_departed_no_deal_transition(self):

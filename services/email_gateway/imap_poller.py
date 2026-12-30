@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from typing import Any, AsyncIterator
 
+from shared.heartbeat import WatcherProblem
 from services.email_processor.schemas import (
     EmailAttachment,
     InboundEmailSource,
@@ -334,8 +335,14 @@ class ImapPoller:
         )
         try:
             await imap.wait_hello_from_server()
-            await imap.login(settings.imap_user, settings.imap_password)
-            await imap.select(self._folder)
+            # aioimaplib does not raise on a refusal: the next command then aborts without a reason.
+            answer = await imap.login(settings.imap_user, settings.imap_password)
+            if answer.result != "OK":
+                raise WatcherProblem(f"the mailbox refused the sign-in at {settings.imap_host} "
+                                     "(IMAP_USER / IMAP_PASSWORD; Gmail needs an app password)")
+            answer = await imap.select(self._folder)
+            if answer.result != "OK":
+                raise WatcherProblem(f"the mailbox has no folder '{self._folder}' (IMAP_BUYER_FOLDER / IMAP_SUPPLIER_FOLDER)")
 
             since = self._imap_since_date(settings.imap_lookback_days)
             status, data = await imap.search("SINCE", since)

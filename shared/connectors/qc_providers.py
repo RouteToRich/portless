@@ -379,7 +379,7 @@ class QimaConnector(QcProviderConnector):
         self._account = os.getenv("QIMA_ACCOUNT", "")
         password = os.getenv("QIMA_PASSWORD", "")
         self._password_md5 = os.getenv("QIMA_PASSWORD_MD5", "").lower() or (
-            hashlib.md5(password.encode("utf-8")).hexdigest() if password else "")  # noqa: S324 — QIMA's documented hash
+            hashlib.md5(password.encode("utf-8"), usedforsecurity=False).hexdigest() if password else "")  # noqa: S324 — QIMA's documented hash
         self._referer = os.getenv("QIMA_REFERER", "https://preprodmy.qima.com/")
         from shared.integration_mode import is_placeholder
         real = all(v and not is_placeholder(v) for v in (self._access_token, self._account,

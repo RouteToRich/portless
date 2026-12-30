@@ -10,7 +10,7 @@ Feature: app — unit tests
     Scenario: Health route registered
       # tests/test_cost_meter.py::test_health_route_registered
       When from app import app
-      Then '/health/costs' in {getattr(r, 'path', None) for r in app.routes}
+      Then '/health/costs' in app.openapi()['paths']
 
   Rule: tests/test_serverless_background.py
     Work after the answer, the watchers called from outside, and what a stopped host left half done.

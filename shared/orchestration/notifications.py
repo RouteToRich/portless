@@ -48,7 +48,7 @@ def enabled() -> bool:
 def _email_id(kind: str, deal_id: str, suffix: str) -> str:
     # Must match the Email Processor's Message-ID regex: EMAIL-[A-Z0-9]+ — so
     # hash the key rather than embedding the hyphenated deal id.
-    digest = hashlib.sha1(f"{kind}:{deal_id}:{suffix}".encode()).hexdigest()[:12].upper()
+    digest = hashlib.sha1(f"{kind}:{deal_id}:{suffix}".encode(), usedforsecurity=False).hexdigest()[:12].upper()
     return f"EMAIL-N{digest}"
 
 

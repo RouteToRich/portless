@@ -1,7 +1,6 @@
 """Tests for DealMaker service: PI issuance, PI acceptance, PO issuance, margin guard."""
 from __future__ import annotations
 
-import asyncio
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -134,8 +133,7 @@ def _po_request(**overrides) -> IssuePoRequest:
 # Helpers
 # ---------------------------------------------------------------------------
 
-def run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+from tests.factories import run  # noqa: E402
 
 
 # ---------------------------------------------------------------------------

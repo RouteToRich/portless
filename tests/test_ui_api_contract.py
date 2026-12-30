@@ -38,14 +38,10 @@ def _ui_calls() -> set[tuple[str, str]]:
 def _backend_routes() -> list[tuple[set[str], re.Pattern[str]]]:
     from app import app
     out = []
-    for r in app.routes:
-        methods = getattr(r, "methods", None)
-        path = getattr(r, "path", None)
-        if not methods or not path:
-            continue
-        pattern = re.sub(r"\{[^}:]+:path\}", ".+", path)
-        pattern = re.sub(r"\{[^}]+\}", "[^/]+", pattern)
-        out.append((set(methods), re.compile("^" + pattern.rstrip("/") + "/?$")))
+    for path, operations in app.openapi()["paths"].items():  # the same on every FastAPI version
+        # a company id may hold slashes ({record_id:path}); the schema no longer says so
+        pattern = re.sub(r"\{(\w+)\}", lambda m: ".+" if m.group(1) == "record_id" else "[^/]+", path)
+        out.append(({m.upper() for m in operations}, re.compile("^" + pattern.rstrip("/") + "/?$")))
     return out
 
 

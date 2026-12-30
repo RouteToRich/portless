@@ -7,6 +7,7 @@ import hmac
 import json
 from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -657,6 +658,8 @@ class TestMimeParsing:
 
 
 class _FakeImap:
+    login_result = select_result = "OK"
+
     def __init__(self, mails=None, search=("OK", None), head_status="OK", body_status="OK", logout_error=None):
         self.mails = mails or {}
         self.search_result = search
@@ -669,10 +672,11 @@ class _FakeImap:
         return None
 
     async def login(self, *_):
-        return None
+        return SimpleNamespace(result=self.login_result)
 
     async def select(self, folder):
         self.selected = folder
+        return SimpleNamespace(result=self.select_result)
 
     async def search(self, *_):
         status, data = self.search_result
@@ -713,6 +717,18 @@ async def _fetched(poller, fake):
 
 
 class TestFetch:
+    async def test_a_refused_sign_in_or_folder_says_what_to_fix(self, imap_env):
+        from shared.heartbeat import WatcherProblem
+        fake = _FakeImap()
+        fake.login_result = "NO"
+        with pytest.raises(WatcherProblem, match="refused the sign-in.*IMAP_PASSWORD"):
+            await _fetched(imap.ImapPoller(AsyncMock()), fake)
+        assert fake.selected is None and fake.logged_out
+        fake = _FakeImap()
+        fake.select_result = "NO"
+        with pytest.raises(WatcherProblem, match="no folder"):
+            await _fetched(imap.ImapPoller(AsyncMock()), fake)
+
     @pytest.fixture
     def poller(self, imap_env):
         return ImapPoller(AsyncMock(), folder="Replies")

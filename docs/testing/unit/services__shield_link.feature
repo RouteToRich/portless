@@ -1380,7 +1380,7 @@ Feature: services/shield_link — unit tests
       When tpo = await book_qc(QcBookingRequest(deal_id='DEAL-SL-01', provider='sgs'))
       And result = await handle_qc_result(ext_ref, payload, {}, b'{}')
       Then result['result'] == 'PASS'
-      And mock_trans.assert_awaited_once_with('DEAL-SL-01', 'QC_PASSED', pytest.approx('QC passed — ref ' + ext_ref, rel=0))
+      And mock_trans.assert_awaited_once_with('DEAL-SL-01', 'QC_PASSED', 'QC passed — ref ' + ext_ref)
 
     @unit @shield_link @async @asyncio
     Scenario: Qc fail transitions deal
@@ -1457,7 +1457,7 @@ Feature: services/shield_link — unit tests
       When tpo = await book_freight(FreightBookingRequest(deal_id='DEAL-SL-01'))
       And result = await handle_freight_milestone(tpo.ext_ref, payload, {}, b'{}')
       Then result['milestone'] == 'ARRIVED'
-      And mock_trans.assert_awaited_once_with('DEAL-SL-01', 'CLEARED', pytest.approx('Cargo ARRIVED — ref ' + tpo.ext_ref, rel=0))
+      And mock_trans.assert_awaited_once_with('DEAL-SL-01', 'CLEARED', 'Cargo ARRIVED — ref ' + tpo.ext_ref)
 
     @unit @shield_link @async @asyncio
     Scenario: Departed no deal transition

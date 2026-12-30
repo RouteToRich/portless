@@ -265,7 +265,8 @@ Feature: shared/connectors/regulatory — unit tests
     @unit @denied_list @async
     Scenario: The connector uses the list
       # tests/test_denied_list.py::test_the_connector_uses_the_list
-      Given from shared.connectors.regulatory import DgftConnector
+      Given monkeypatch.setenv('API_SETU_KEY', 'k')
+      And from shared.connectors.regulatory import DgftConnector
       And await dl.load(CSV, by='co@portless.in')
       When out = await DgftConnector().book({'supplier_id': 'S1', 'iec': '0400012345', 'entity_name': 'x'})
       Then out['on_denied_list'] is True

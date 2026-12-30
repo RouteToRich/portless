@@ -603,7 +603,7 @@ async def propose_gate(deal: Any, result: CompositionResult) -> str | None:
             "alternatives": [c.model_dump(mode="json") for c in result.alternatives],
             "decision_reason": result.decision_reason,
         },
-        idempotency_key=f"composition-{deal.deal_id}-{hashlib.sha1(best.signature().encode()).hexdigest()[:12]}",
+        idempotency_key=f"composition-{deal.deal_id}-{hashlib.sha1(best.signature().encode(), usedforsecurity=False).hexdigest()[:12]}",
     ))
     logger.info("Composition: gate %s for deal %s — %s", approval.approval_id, deal.deal_id, best.signature())
     return approval.approval_id

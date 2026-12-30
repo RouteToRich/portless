@@ -46,16 +46,34 @@ def set_collection_for_tests(col: Any) -> None:
     _memory.clear()
 
 
+_NEVER = datetime(1970, 1, 2, tzinfo=timezone.utc)
+
+
+class WatcherProblem(RuntimeError):
+    """A watcher could not do its work for a reason a person can fix; the text is safe to show."""
+
+
 async def beat(name: str, interval_seconds: float, *, now: datetime | None = None, note: str | None = None) -> None:
     from shared.leader_lock import HOLDER
     now = now or datetime.now(timezone.utc)
-    doc = {"name": name, "at": now, "interval_seconds": float(interval_seconds), "holder": HOLDER, "note": note}
+    await _put(name, {"name": name, "at": now, "interval_seconds": float(interval_seconds), "holder": HOLDER,
+                      "note": note, "problem": None})
+
+
+async def fail(name: str, interval_seconds: float, problem: str) -> None:
+    """The watcher ran and could not do its work: shown as not running, with the reason, until its
+    next good beat. The time of the last good beat is kept."""
+    await _put(name, {"name": name, "interval_seconds": float(interval_seconds), "problem": problem[:300]})
+
+
+async def _put(name: str, fields: dict[str, Any]) -> None:
+    doc = {**_memory.get(name, {}), **fields}
     _memory[name] = doc
     col = _collection()
     if col is None:
         return
     try:
-        await col.update_one({"_id": name}, {"$set": doc}, upsert=True)
+        await col.update_one({"_id": name}, {"$set": fields}, upsert=True)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Heartbeat: %s not stored: %s", name, exc)
 
@@ -77,7 +95,8 @@ async def status(now: datetime | None = None) -> dict[str, Any]:
             async for d in col.find({}):
                 d.pop("_id", None)
                 cur = docs.get(d["name"])
-                if cur is None or (_aware(d.get("at")) or now) > (_aware(cur.get("at")) or now):
+                # The store wins a tie: it also has what another instance wrote, and keeps milliseconds only.
+                if cur is None or (_aware(d.get("at")) or _NEVER) >= (_aware(cur.get("at")) or _NEVER) - timedelta(milliseconds=2):
                     docs[d["name"]] = d
         except Exception as exc:  # noqa: BLE001
             logger.debug("Heartbeat: read failed: %s", exc)
@@ -88,7 +107,8 @@ async def status(now: datetime | None = None) -> dict[str, Any]:
         age = (now - at).total_seconds() if at else None
         rows.append({"name": name, "last_beat_at": at.isoformat() if at else None, "age_seconds": round(age or 0),
                      "interval_seconds": interval, "holder": d.get("holder"),
-                     "stale": age is None or age > STALE_FACTOR * interval + 30})
+                     "problem": d.get("problem"),
+                     "stale": bool(d.get("problem")) or age is None or age > STALE_FACTOR * interval + 30})
     return {"ok": not any(r["stale"] for r in rows), "watchers": rows,
             "stale": [r["name"] for r in rows if r["stale"]]}
 
@@ -108,12 +128,13 @@ async def check_and_alert(now: datetime | None = None, *, send=None) -> list[str
     st = await status(now)
     messages: list[str] = []
     stale = set(st["stale"])
+    why = {r["name"]: r["problem"] for r in st["watchers"] if r["problem"]}
     from shared import leader_lock
     for name in sorted(stale - _alerted):
         if not await leader_lock.once(f"alert:{name}", 6 * 3600.0) and leader_lock.last_error_at is None:
             continue  # another instance already told someone
-        messages.append(f"WATCHER NOT RUNNING: {name} — reminders, auto-releases or timeouts may be waiting "
-                        "(GET /health/watchers)")
+        messages.append(f"WATCHER NOT RUNNING: {name} — " + (
+            why.get(name) or "reminders, auto-releases or timeouts may be waiting") + " (GET /health/watchers)")
     for name in sorted((_alerted - {"_lock_store"}) - stale):
         messages.append(f"Watcher back: {name}")
         await leader_lock.again_in(f"alert:{name}")

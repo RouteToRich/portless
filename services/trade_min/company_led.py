@@ -105,7 +105,7 @@ async def create(now: datetime | None = None) -> dict[str, Any]:
         sellers = [_seller(s, hs) for s in g["suppliers"][:15]]
         verified = sum(1 for b in g["buyers"] if b.validation and b.validation.status == "verified")
         rank = round(min(100.0, 30.0 + 8.0 * verified + 5.0 * len(sellers)), 1)
-        oid = "OPP-DIR-" + hashlib.sha1(f"{hs}:{market}".encode()).hexdigest()[:10].upper()
+        oid = "OPP-DIR-" + hashlib.sha1(f"{hs}:{market}".encode(), usedforsecurity=False).hexdigest()[:10].upper()
         opp = EnrichedOpportunity(
             opportunity_id=oid, hs_code=hs, market=market, status="MARGINAL", scanned_at=now,
             demand_index=0.0, price_gap_pct=0.0, net_price_gap_pct=0.0, source="apify_company_search",

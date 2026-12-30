@@ -321,7 +321,6 @@ class TestHandOff:
         assert seed.flags == ["no_supplier_price"]
 
     def test_deal_keeps_the_radar_estimate_and_uses_its_lot(self, monkeypatch):
-        import asyncio
         from services.deals import service as deals
         from services.deals.repository import InMemoryFallbackRepository
         from services.deals.schemas import CreateDealRequest
@@ -335,7 +334,8 @@ class TestHandOff:
               patch.object(deals, "_fetch_opportunity", AsyncMock(return_value=None)),
               patch.object(deals, "_mark_opportunity_converted", AsyncMock()),
               patch.object(deals, "_emit_event", AsyncMock())):
-            deal = asyncio.get_event_loop().run_until_complete(deals.create_deal(
+            from tests.factories import run
+            deal = run(deals.create_deal(
                 CreateDealRequest(operator_id="u1", hs_code="090422", market="DE", opportunity_id="OPP-1"), org_id="o"))
         assert deal.quantity_mt == 18.0 and deal.buyer_target_price_usd == 3100.0
         assert deal.buyer_price_source == "radar:price_book"

@@ -108,6 +108,7 @@ def test_network_guard(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect_ex", fake_connect_ex)
     monkeypatch.setattr(socket, "getaddrinfo", fake_lookup)
     monkeypatch.setattr(safety.asyncio, "set_event_loop_policy", MagicMock())
+    monkeypatch.setattr(safety.asyncio, "WindowsSelectorEventLoopPolicy", MagicMock(), raising=False)  # Windows only
     monkeypatch.setattr(safety.sys, "platform", "win32")
     monkeypatch.setenv("LLM_GATEWAY_URL", "https://gateway.example/api")
     monkeypatch.setenv("AUTOMATION_APIFY", "1")

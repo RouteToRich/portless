@@ -20,7 +20,6 @@ and Match Engine (`score_match`) are mocked, so these run fully in-memory.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
@@ -70,8 +69,7 @@ from agents.negotiation_agent.service import (
 # Helpers & fixtures
 # ---------------------------------------------------------------------------
 
-def run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+from tests.factories import run  # noqa: E402
 
 
 def _policy(**overrides) -> NegotiationPolicy:

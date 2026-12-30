@@ -413,9 +413,9 @@ async def test_retention_sweep_only_untouched_old_contacts(monkeypatch):
 
 def test_new_routes_registered():
     from app import app
-    paths = {r.path for r in app.routes}
+    paths = set(app.openapi()["paths"])
     for p in ("/deals/{deal_id}/supplier-steps", "/deals/{deal_id}/claim-options", "/deals/{deal_id}/documents/check",
               "/deals/reorders/{deal_id}/offer", "/deals/outreach/variants", "/trade-min/opportunities/company-led",
-              "/trade-min/suppliers/{record_id:path}/documents", "/trade-min/suppliers/{record_id:path}/bank-verified",
-              "/trade-min/{role}/{record_id:path}/erase", "/trade-min/personal-data/retention"):
+              "/trade-min/suppliers/{record_id}/documents", "/trade-min/suppliers/{record_id}/bank-verified",
+              "/trade-min/{role}/{record_id}/erase", "/trade-min/personal-data/retention"):
         assert p in paths, p

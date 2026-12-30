@@ -40,7 +40,8 @@ async def test_bad_csv_is_refused():
         await dl.load("foo,bar\n1,2\n", by="x")
 
 
-async def test_the_connector_uses_the_list():
+async def test_the_connector_uses_the_list(monkeypatch):
+    monkeypatch.setenv("API_SETU_KEY", "k")
     from shared.connectors.regulatory import DgftConnector
     await dl.load(CSV, by="co@portless.in")
     out = await DgftConnector().book({"supplier_id": "S1", "iec": "0400012345", "entity_name": "x"})

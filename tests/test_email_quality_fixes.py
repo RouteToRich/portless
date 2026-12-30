@@ -1,7 +1,6 @@
 """E-mail quality fixes found by reading a real LLM run (UC-01, 2026-11-10)."""
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,8 +11,7 @@ from agents.negotiation_agent.graph import strip_false_target_claim
 from shared.orchestration import notifications as nf
 
 
-def run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+from tests.factories import run  # noqa: E402
 
 
 # 1. "our price meets your target" when it does not ------------------------------

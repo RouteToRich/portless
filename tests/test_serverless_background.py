@@ -159,12 +159,18 @@ async def test_due_watchers_run_once_and_a_failing_one_does_not_stop_the_rest(mo
     monkeypatch.setattr(heartbeat, "status", AsyncMock(side_effect=lambda: {
         "watchers": [{"name": n, "age_seconds": a} for n, a in beats.items()]}))
     monkeypatch.setattr(heartbeat, "beat", beat)
+    failures = AsyncMock()
+    monkeypatch.setattr(heartbeat, "fail", failures)
+    monkeypatch.setattr(leader_lock, "once", AsyncMock(side_effect=[True, False]))
     monkeypatch.setattr(watch_tick, "JOBS", (("fresh", 60.0, job("fresh")), ("bad", 60.0, job("bad", error=ValueError("x"))),
                                             ("good", 60.0, job("good", 3))))
     out = await watch_tick.step()
     assert ran == ["bad", "good"] and out["done"] and out["problem"]
     assert out["detail"] == {"bad": "failed: ValueError", "good": "3"}
     assert "bad" not in beats  # it is due again at the next call
+    failures.assert_awaited_once_with("bad", watch_tick.EXPECTED_SECONDS, "ValueError")
+    again = await watch_tick.step()  # a standing fault is reported once a day, kept on System Health
+    assert again["detail"] == {"bad": "failed: ValueError"} and again["problem"] is False
     beats["bad"] = 0.0
     assert (await watch_tick.step())["detail"] == "nothing is due"
 
@@ -186,6 +192,7 @@ async def test_every_job_calls_its_watcher(monkeypatch):
         return run
     for path in ("services.email_gateway.main.poll_once", "services.hitl_approval.service.resolve_expired",
                  "services.escrow_guard.service.watch_once", "shared.orchestration.deal_watcher.sweep_stalled_deals",
+                 "shared.orchestration.deal_watcher.sweep_data_jobs",
                  "agents.negotiation_agent.service.sweep_stale_negotiations", "shared.orchestration.recovery.sweep",
                  "shared.orchestration.digest.send_if_due", "shared.heartbeat.check_and_alert",
                  "shared.failure_monitor.check_and_alert"):
@@ -193,7 +200,7 @@ async def test_every_job_calls_its_watcher(monkeypatch):
     monkeypatch.setattr("agents.negotiation_agent.service.settings", SimpleNamespace(stale_watcher_enabled=True))
     for _name, _gap, job in watch_tick.JOBS:
         await job()
-    assert len(seen) == 9
+    assert len(seen) == 10 and "sweep_data_jobs" in seen[-1]
 
 
 # ── what was left half done ─────────────────────────────────────────────────

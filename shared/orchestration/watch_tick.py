@@ -15,6 +15,8 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
+from shared.heartbeat import WatcherProblem
+
 logger = logging.getLogger(__name__)
 
 EXPECTED_SECONDS = 3600.0
@@ -41,7 +43,12 @@ async def _escrow() -> Any:
 
 async def _deals() -> Any:
     from shared.orchestration.deal_watcher import sweep_stalled_deals
-    return await sweep_stalled_deals()
+    return await sweep_stalled_deals(data_jobs=False)
+
+
+async def _data() -> Any:
+    from shared.orchestration.deal_watcher import sweep_data_jobs
+    return await sweep_data_jobs()
 
 
 async def _negotiations() -> Any:
@@ -75,6 +82,7 @@ JOBS: tuple[tuple[str, float, Callable[[], Awaitable[Any]]], ...] = (
     ("recovery", 540.0, _recovery),
     ("daily_digest_check", 540.0, _digest),
     ("heartbeat_monitor", 240.0, _monitor),
+    ("data_jobs", 540.0, _data),  # last: a slow outside website holds nothing else up
 )
 
 
@@ -85,12 +93,13 @@ async def step() -> dict[str, Any]:
     started = time.monotonic()
     beats = {w["name"]: w["age_seconds"] for w in (await heartbeat.status())["watchers"]}
     ran: dict[str, str] = {}
+    failed: dict[str, str] = {}
     for name, gap, job in JOBS:
         age = beats.get(name)
         if age is not None and age < gap:
             continue
         if time.monotonic() - started > CALL_SECONDS:
-            return {"done": False, "job": "watchers", "detail": ran}
+            return {"done": False, "job": "watchers", "detail": ran, "problem": await _report(failed)}
         holder = uuid.uuid4().hex
         if not await leader_lock.acquire(f"tick:{name}", JOB_SECONDS * 2, holder=holder):
             continue
@@ -100,12 +109,24 @@ async def step() -> dict[str, Any]:
             ran[name] = str(out)[:200]
         except TimeoutError:
             logger.error("Watcher %s not finished in %.0f s", name, JOB_SECONDS)
-            ran[name] = "timeout"
+            ran[name] = failed[name] = f"not finished in {JOB_SECONDS:.0f} s"
         except Exception as exc:  # noqa: BLE001 - the others still run
             logger.exception("Watcher %s failed", name)
-            ran[name] = f"failed: {type(exc).__name__}"
+            failed[name] = str(exc) if isinstance(exc, WatcherProblem) else type(exc).__name__
+            ran[name] = f"failed: {failed[name]}"
         else:
             await heartbeat.beat(name, EXPECTED_SECONDS, now=datetime.now(timezone.utc))
         await leader_lock.release(f"tick:{name}", holder=holder)
     return {"done": True, "job": "watchers", "detail": ran or "nothing is due",
-            "problem": any(v == "timeout" or v.startswith("failed") for v in ran.values())}
+            "problem": await _report(failed)}
+
+
+async def _report(failed: dict[str, str]) -> bool:
+    """Keep each failure on System Health; True when one is new, so a standing fault (a refused
+    mailbox password) turns the workflow red once a day and not every ten minutes."""
+    from shared import heartbeat, leader_lock
+    new = False
+    for name, why in failed.items():
+        await heartbeat.fail(name, EXPECTED_SECONDS, why)
+        new = await leader_lock.once(f"problem:{name}", 20 * 3600.0) or new
+    return new

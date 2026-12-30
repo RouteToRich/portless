@@ -15,7 +15,6 @@ with no MongoDB, no network, and no sibling services.
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -57,8 +56,7 @@ def _repo(monkeypatch) -> InMemorySourcingRepository:
     return repo
 
 
-def run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+from tests.factories import run  # noqa: E402
 
 
 def _supplier(

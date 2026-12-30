@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from mongomock_motor import AsyncMongoMockClient
@@ -70,3 +71,23 @@ async def test_alert_when_the_lock_store_stops_answering(store, monkeypatch):
     await hb.check_and_alert(NOW, send=send)
     assert len([m for m in sent if "LEADER-LOCK STORE" in m]) == 1
     hb.reset_for_tests()
+
+
+async def test_a_failed_watcher_shows_its_reason_until_the_next_good_beat(store, monkeypatch):
+    hb.reset_for_tests()
+    monkeypatch.setattr("shared.leader_lock.once", AsyncMock(return_value=True))
+    await hb.beat("inbound_mail", 3600, now=NOW)
+    await hb.fail("inbound_mail", 3600, "the mailbox refused the sign-in")
+    await hb.fail("never_ran", 3600, "TimeoutError")
+    by = {w["name"]: w for w in (await hb.status(NOW))["watchers"]}
+    assert by["inbound_mail"]["stale"] and by["inbound_mail"]["problem"] == "the mailbox refused the sign-in"
+    assert by["inbound_mail"]["last_beat_at"] and by["never_ran"]["last_beat_at"] is None
+    sent = []
+
+    async def send(m):
+        sent.append(m)
+    await hb.check_and_alert(NOW, send=send)
+    assert any("the mailbox refused the sign-in" in m for m in sent)
+    await hb.beat("inbound_mail", 3600, now=NOW)
+    by = {w["name"]: w for w in (await hb.status(NOW))["watchers"]}
+    assert not by["inbound_mail"]["stale"] and by["inbound_mail"]["problem"] is None

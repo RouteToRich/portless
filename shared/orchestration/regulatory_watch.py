@@ -115,6 +115,33 @@ def _collection() -> Any:
         return None
 
 
+def _item_id(text: str) -> str:
+    return hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest()
+
+
+async def _known_ids(ids: list[str]) -> set[str]:
+    """Which of a page's links were seen before: one read, a page has hundreds."""
+    known = {i for i in ids if i in _seen}
+    col = _collection()
+    if col is not None and len(known) < len(ids):
+        try:
+            known |= {d["_id"] async for d in col.find({"_id": {"$in": ids}}, {"_id": 1})}
+        except Exception:  # noqa: BLE001
+            pass
+    return known
+
+
+async def _store_new(items: list[dict[str, Any]]) -> None:
+    """Items no product matches, written together."""
+    _seen.update({i["_id"]: i for i in items})
+    col = _collection()
+    if col is not None and items:
+        try:
+            await col.insert_many(items, ordered=False)
+        except Exception as exc:  # noqa: BLE001 - also: another instance stored some of them
+            logger.debug("RegulatoryWatch: items not stored: %s", exc)
+
+
 async def _known(item_id: str) -> bool:
     if item_id in _seen:
         return True
@@ -184,19 +211,24 @@ async def run(*, transport: Any = None, now: datetime | None = None) -> dict[str
                 out["failed"].append({"source": name, "error": str(exc)[:200]})
                 continue
             out["read"].append(name)
-            for link in links(page, url):
-                item_id = hashlib.sha1(f"{name}|{link['url']}|{link['title']}".encode()).hexdigest()
-                if await _known(item_id):
+            found = {_item_id(f"{name}|{link['url']}|{link['title']}"): link for link in links(page, url)}
+            known = await _known_ids(list(found))
+            quiet: list[dict[str, Any]] = []
+            for item_id, link in found.items():
+                if item_id in known:
                     continue
                 m = match(link["title"], lines)
                 item = {"_id": item_id, "source": name, **link, **m, "seen_at": now.isoformat(),
                         "hit": bool(m["hs_codes"])}
-                await _store(item)
                 out["new"] += 1
-                if item["hit"]:
+                if not item["hit"]:
+                    quiet.append(item)
+                else:
+                    await _store(item)
                     item["deals_held"] = await _act_on_hit(item)
                     await _store(item)
                     out["hits"].append({k: item[k] for k in ("source", "title", "url", "hs_codes", "products")})
+            await _store_new(quiet)
         out["denied_list"] = await _denied_list_newer(client)
     return out
 
@@ -231,7 +263,7 @@ async def _denied_list_newer(client: Any) -> dict[str, Any] | None:
 
 async def _ingest(item: dict[str, Any], lines: list[Any], now: datetime) -> dict[str, Any] | None:
     """Store one structured item (actor row or staff entry) and act on a hit; None when seen before."""
-    item_id = item.get("hash") or hashlib.sha1(f"{item.get('source')}|{item.get('number')}|{item.get('title')}".encode()).hexdigest()
+    item_id = item.get("hash") or _item_id(f"{item.get('source')}|{item.get('number')}|{item.get('title')}")
     if await _known(item_id):
         return None
     text = " ".join([item.get("title") or "", " ".join(item.get("hs_codes") or []), " ".join(item.get("products") or []),
@@ -280,7 +312,7 @@ async def record_manual(*, title: str, url: str | None, number: str | None, date
     from shared import catalogue
     item = {"source": "staff", "title": title.strip(), "url": url or "", "number": number, "date": date,
             "hs_codes": ["".join(ch for ch in h if ch.isdigit()) for h in hs_codes or []], "products": products or [],
-            "entered_by": by, "hash": hashlib.sha1(f"staff|{number}|{title}".encode()).hexdigest()}
+            "entered_by": by, "hash": _item_id(f"staff|{number}|{title}")}
     row = await _ingest(item, catalogue.active_lines(), datetime.now(timezone.utc))
     if row is None:
         raise ValueError("this notification is already recorded")

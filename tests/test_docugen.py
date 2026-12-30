@@ -1,7 +1,6 @@
 """Tests for DocuGen service: document generation and customs filing."""
 from __future__ import annotations
 
-import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -62,8 +61,7 @@ def _repo(tmp_path, monkeypatch) -> InMemoryDocuGenRepository:
     return repo
 
 
-def run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+from tests.factories import run  # noqa: E402
 
 
 def _gen_req(doc_type: DocumentType, **overrides) -> GenerateDocumentRequest:

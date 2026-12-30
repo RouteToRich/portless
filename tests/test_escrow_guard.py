@@ -143,7 +143,7 @@ class TestEscrowFundedWebhook:
         ):
             result = await handle_escrow_funded_webhook(payload, {}, b"{}")
         assert result["status"] == "ok"
-        mock_trans.assert_awaited_once_with("DEAL-EG-01", "ESCROW_FUNDED", pytest.approx("Escrow funded — ref " + hold.ext_ref, rel=0))
+        mock_trans.assert_awaited_once_with("DEAL-EG-01", "ESCROW_FUNDED", "Escrow funded — ref " + hold.ext_ref)
 
     @pytest.mark.asyncio
     async def test_funded_webhook_idempotent(self):

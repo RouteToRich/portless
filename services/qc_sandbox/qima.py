@@ -63,7 +63,7 @@ _DEFAULT_SEARCH = "psi,ipc,dupro,clc,pm,peo,sr,fpsi,sc"
 
 
 def md5_hex(text: str) -> str:
-    return hashlib.md5(text.encode("utf-8")).hexdigest()  # noqa: S324 — QIMA's documented password hash
+    return hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()  # noqa: S324 — QIMA's documented password hash
 
 
 def _hex() -> str:

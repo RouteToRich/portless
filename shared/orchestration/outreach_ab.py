@@ -58,7 +58,7 @@ def choose(candidate_id: str, corridor: dict[str, dict[str, Any]] | None) -> str
     corridor = corridor or {}
     if all((corridor.get(v) or {}).get("sent", 0) >= min_sends() for v in VARIANTS):
         return max(VARIANTS, key=lambda v: (corridor[v]["reply_rate"] or 0.0, v == "a"))
-    return VARIANTS[int(hashlib.sha1(candidate_id.encode()).hexdigest(), 16) % 2]
+    return VARIANTS[int(hashlib.sha1(candidate_id.encode(), usedforsecurity=False).hexdigest(), 16) % 2]
 
 
 def opener_b(product: str) -> str:

@@ -1,11 +1,13 @@
 """Build valid Pydantic records for tests: only the fields a test cares about are named."""
 from __future__ import annotations
 
+import asyncio
 import enum
 import types
 import typing
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -47,3 +49,14 @@ def make(model: type[BaseModel], **values):
         if field.is_required() and name not in values
     }
     return model(**filled, **values)
+
+
+_loop: asyncio.AbstractEventLoop | None = None
+
+
+def run(coro: Any) -> Any:
+    """Await ``coro`` from a plain test. One loop of our own: newer pytest-asyncio leaves none behind."""
+    global _loop
+    if _loop is None or _loop.is_closed():
+        _loop = asyncio.new_event_loop()
+    return _loop.run_until_complete(coro)

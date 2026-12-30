@@ -51,4 +51,4 @@ async def test_deal_cost_also_counts_platform_wide():
 
 def test_health_route_registered():
     from app import app
-    assert "/health/costs" in {getattr(r, "path", None) for r in app.routes}
+    assert "/health/costs" in app.openapi()["paths"]

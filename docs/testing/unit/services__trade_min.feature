@@ -2757,7 +2757,7 @@ Feature: services/trade_min — unit tests
       And app = FastAPI()
       And app.include_router(trade_router.router)
       And … 1 more setup step(s)
-      When staff = next((r for r in app.routes if getattr(r, 'path', '') == '/trade-min/profit-inputs/refresh'))
+      When staff = next((r for r in trade_router.router.routes if getattr(r, 'path', '') == '/trade-min/profit-inputs/refresh'))
       And r = await c.post('/trade-min/profit-inputs/refresh')
       And await pi._task
       Then (await c.get('/trade-min/profit-inputs')).json() == {'running': False}
@@ -4184,7 +4184,7 @@ Feature: services/trade_min — unit tests
       # tests/test_supplier_ops_batch.py::test_new_routes_registered
       Given from app import app
       When for p in ('/deals/{deal_id}/supplier-steps', '/deals/{deal_id}/claim-options', '/deals/{…
-      And paths = {r.path for r in app.routes}
+      And paths = set(app.openapi()['paths'])
       Then p in paths
 
   Rule: tests/test_supplier_performance.py

@@ -13,11 +13,14 @@ Feature: shared/orchestration/watch_tick — unit tests
       And ran = []
       And async def beat(name, *_a, **_k): beats[name] = 0.0
       And def job(name, result=None, error=None): async def run(): ran.append(name) if error: raise error return result return run
-      And … 4 more setup step(s)
+      And … 7 more setup step(s)
       When out = await watch_tick.step()
+      And again = await watch_tick.step()
       Then ran == ['bad', 'good'] and out['done'] and out['problem']
       And out['detail'] == {'bad': 'failed: ValueError', 'good': '3'}
       And 'bad' not in beats
+      And failures.assert_awaited_once_with('bad', watch_tick.EXPECTED_SECONDS, 'ValueError')
+      And again['detail'] == {'bad': 'failed: ValueError'} and again['problem'] is False
       And (await watch_tick.step())['detail'] == 'nothing is due'
 
     @unit @serverless_background @async

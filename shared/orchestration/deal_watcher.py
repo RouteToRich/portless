@@ -409,7 +409,98 @@ async def _once(label: str, hours: float, job: Any) -> Any:
     return res
 
 
-async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
+async def _open_deals() -> list[Any] | None:
+    try:
+        from services.deals.repository import get_repository  # type: ignore[import]
+        return await get_repository().list_active(limit=1000)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("DealWatcher: could not list deals: %s", exc)
+        return None
+
+
+async def sweep_data_jobs(now: datetime | None = None, *, deals: list[Any] | None = None,
+                          counts: dict[str, int] | None = None) -> dict[str, int]:
+    """The daily / weekly / monthly readers of outside sources. Slow by nature: on a serverless host
+    they have a turn of their own (watch_tick.py), so a slow website never delays a deal."""
+    counts = {} if counts is None else counts
+    if not enabled():
+        return counts
+    from shared.orchestration import kill_switch
+    if await kill_switch.is_paused():
+        return counts
+    now = now or datetime.now(timezone.utc)
+    if deals is None:
+        deals = await _open_deals() or []
+    # DGFT / CBIC notices read once a day and matched to the catalogue (regulatory_watch.py),
+    # and the country-risk feed applied (country_profiles.py).
+    try:
+        from shared.orchestration import regulatory_watch
+        res = await _once("regulatory_watch", _DAY, lambda: regulatory_watch.daily(now))
+        if res and res.get("hits"):
+            counts["regulatory_hits"] = len(res["hits"])
+    except Exception as exc:  # noqa: BLE001
+        logger.error("DealWatcher: regulatory watch failed: %s", exc)
+    try:
+        from shared import country_profiles
+        if os.getenv("COUNTRY_RISK_FEED_URL", "").strip() and now.hour >= 2:
+            res = await _once("country_risk_feed", _DAY, country_profiles.refresh_from_feed)
+            if res and res.get("changed"):
+                counts["country_risk_changed"] = len(res["changed"])
+    except Exception as exc:  # noqa: BLE001
+        logger.error("DealWatcher: country risk feed failed: %s", exc)
+
+    # Reference exchange rates: refreshed from the published feed once a day (fx_rates.py).
+    try:
+        from shared import fx_rates
+        res = await _once("fx_rates", _DAY, lambda: fx_rates.daily_refresh(now))
+        if res and res.get("recorded"):
+            counts["fx_rates_refreshed"] = len(res["recorded"])
+    except Exception as exc:  # noqa: BLE001
+        logger.error("DealWatcher: FX reference refresh failed: %s", exc)
+
+    # Data jobs (each off by its own switch, and an actor slot only once that actor is built):
+    # Gulf peg check (monthly), destination requirements (monthly ITP / weekly ePing), import refusals,
+    # PortLess registrations at their source, buy requests / tenders, courier AWBs, mission reminders.
+    data_jobs = (
+        ("fx_peg_check", "shared.fx_rates", "monthly_peg_check", _MONTH),
+        ("destination_itp", "shared.orchestration.destination_rules", "monthly", _MONTH),
+        ("destination_eping", "shared.orchestration.destination_rules", "weekly", _WEEK),
+        ("refusals", "shared.orchestration.refusals", "daily", _DAY),
+        ("registration_checks", "shared.orchestration.registration_checks", "monthly", _MONTH),
+        ("demand_leads", "shared.orchestration.demand_leads", "daily", _DAY),
+        ("india_exports", "services.trade_min.india_exports", "monthly", _MONTH),
+        ("directory_sources", "services.trade_min.directory_sources", "weekly", _WEEK),
+        ("profit_inputs", "services.trade_min.profit_inputs", "weekly", _DAY),
+        ("freight_procurement", "shared.orchestration.freight_procurement", "sweep", 0.0),
+        ("country_feeds", "shared.country_feeds", "daily", _DAY),
+    )
+    import importlib
+    from shared.hosting import serverless
+    for label, module, fn, hours in data_jobs:
+        if label == "profit_inputs" and serverless():
+            continue  # starts a task of its own; there the scheduled scans refresh the prices
+        try:
+            job = getattr(importlib.import_module(module), fn)
+            res = await (_once(label, hours, lambda job=job: job(now)) if hours else job(now))
+            if res and not res.get("stub"):
+                counts[label] = 1
+        except Exception as exc:  # noqa: BLE001
+            logger.error("DealWatcher: %s failed: %s", label, exc)
+    if os.getenv("DATA_JOBS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"):
+        try:
+            from shared.orchestration import gov_leads, samples
+            res = await samples.poll_couriers(deals)
+            if res.get("delivered"):
+                counts["samples_delivered"] = len(res["delivered"])
+            reminded = await gov_leads.reminders(now)
+            if reminded:
+                counts["mission_reminders"] = len(reminded)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("DealWatcher: courier / mission jobs failed: %s", exc)
+    return counts
+
+
+async def sweep_stalled_deals(now: datetime | None = None, *, data_jobs: bool = True) -> dict[str, int]:
     """One pass over every non-terminal deal. Returns counters for logging/tests."""
     counts = {"scanned": 0, "reminders": 0, "exceptions": 0}
     if not enabled():
@@ -418,11 +509,8 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     if await kill_switch.is_paused():
         return counts
     now = now or datetime.now(timezone.utc)
-    try:
-        from services.deals.repository import get_repository  # type: ignore[import]
-        deals = await get_repository().list_active(limit=1000)
-    except Exception as exc:  # noqa: BLE001
-        logger.error("DealWatcher: could not list deals: %s", exc)
+    deals = await _open_deals()
+    if deals is None:
         return counts
 
     for deal in deals:
@@ -492,24 +580,6 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: prospect clean-up failed: %s", exc)
 
-    # DGFT / CBIC notices read once a day and matched to the catalogue (regulatory_watch.py),
-    # and the country-risk feed applied (country_profiles.py).
-    try:
-        from shared.orchestration import regulatory_watch
-        res = await _once("regulatory_watch", _DAY, lambda: regulatory_watch.daily(now))
-        if res and res.get("hits"):
-            counts["regulatory_hits"] = len(res["hits"])
-    except Exception as exc:  # noqa: BLE001
-        logger.error("DealWatcher: regulatory watch failed: %s", exc)
-    try:
-        from shared import country_profiles
-        if os.getenv("COUNTRY_RISK_FEED_URL", "").strip() and now.hour >= 2:
-            res = await _once("country_risk_feed", _DAY, country_profiles.refresh_from_feed)
-            if res and res.get("changed"):
-                counts["country_risk_changed"] = len(res["changed"])
-    except Exception as exc:  # noqa: BLE001
-        logger.error("DealWatcher: country risk feed failed: %s", exc)
-
     # Buyers near their usual next order: a priced repeat offer behind its gate (reorder_agent.py).
     try:
         from shared.orchestration import reorder_agent
@@ -537,55 +607,6 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: quote reconfirmation failed: %s", exc)
 
-    # Reference exchange rates: refreshed from the published feed once a day (fx_rates.py).
-    try:
-        from shared import fx_rates
-        res = await _once("fx_rates", _DAY, lambda: fx_rates.daily_refresh(now))
-        if res and res.get("recorded"):
-            counts["fx_rates_refreshed"] = len(res["recorded"])
-    except Exception as exc:  # noqa: BLE001
-        logger.error("DealWatcher: FX reference refresh failed: %s", exc)
-
-    # Data jobs (each off by its own switch, and an actor slot only once that actor is built):
-    # Gulf peg check (monthly), destination requirements (monthly ITP / weekly ePing), import refusals,
-    # PortLess registrations at their source, buy requests / tenders, courier AWBs, mission reminders.
-    data_jobs = (
-        ("fx_peg_check", "shared.fx_rates", "monthly_peg_check", _MONTH),
-        ("destination_itp", "shared.orchestration.destination_rules", "monthly", _MONTH),
-        ("destination_eping", "shared.orchestration.destination_rules", "weekly", _WEEK),
-        ("refusals", "shared.orchestration.refusals", "daily", _DAY),
-        ("registration_checks", "shared.orchestration.registration_checks", "monthly", _MONTH),
-        ("demand_leads", "shared.orchestration.demand_leads", "daily", _DAY),
-        ("india_exports", "services.trade_min.india_exports", "monthly", _MONTH),
-        ("directory_sources", "services.trade_min.directory_sources", "weekly", _WEEK),
-        ("profit_inputs", "services.trade_min.profit_inputs", "weekly", _DAY),
-        ("freight_procurement", "shared.orchestration.freight_procurement", "sweep", 0.0),
-        ("country_feeds", "shared.country_feeds", "daily", _DAY),
-    )
-    import importlib
-    from shared.hosting import serverless
-    for label, module, fn, hours in data_jobs:
-        if label == "profit_inputs" and serverless():
-            continue  # starts a task of its own; there the scheduled scans refresh the prices
-        try:
-            job = getattr(importlib.import_module(module), fn)
-            res = await (_once(label, hours, lambda job=job: job(now)) if hours else job(now))
-            if res and not res.get("stub"):
-                counts[label] = 1
-        except Exception as exc:  # noqa: BLE001
-            logger.error("DealWatcher: %s failed: %s", label, exc)
-    if os.getenv("DATA_JOBS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"):
-        try:
-            from shared.orchestration import gov_leads, samples
-            res = await samples.poll_couriers(deals)
-            if res.get("delivered"):
-                counts["samples_delivered"] = len(res["delivered"])
-            reminded = await gov_leads.reminders(now)
-            if reminded:
-                counts["mission_reminders"] = len(reminded)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("DealWatcher: courier / mission jobs failed: %s", exc)
-
     # Containers at the port of discharge near the end of their free days (demurrage.py).
     try:
         from shared.orchestration import demurrage
@@ -604,6 +625,9 @@ async def sweep_stalled_deals(now: datetime | None = None) -> dict[str, int]:
                 counts[f"outreach_{key}"] = oc[key]
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: outreach follow-ups failed: %s", exc)
+
+    if data_jobs:
+        await sweep_data_jobs(now, deals=deals, counts=counts)
 
     if any(v for k, v in counts.items() if k != "scanned"):
         logger.info("DealWatcher: %s", counts)

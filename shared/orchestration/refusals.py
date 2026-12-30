@@ -57,7 +57,7 @@ def _collection() -> Any:
 
 def _id(r: dict[str, Any]) -> str:
     return hashlib.sha1("|".join(str(r.get(k) or "") for k in ("authority", "reference", "date", "product", "exporter"))
-                        .encode()).hexdigest()[:16]
+                        .encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 async def store(rows: list[dict[str, Any]]) -> int:

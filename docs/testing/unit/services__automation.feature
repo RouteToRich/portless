@@ -492,7 +492,7 @@ Feature: services/automation — unit tests
       And def fake_connect(sock, address): calls.append(('connect', address))
       And def fake_connect_ex(sock, address): calls.append(('connect_ex', address)) return 0
       And def fake_lookup(host, *args, **kwargs): calls.append(('dns', host)) return [(None, None, None, None, ('10.1.2.3', 0))]
-      And … 14 more setup step(s)
+      And … 15 more setup step(s)
       When guard.install()
       And socket.socket.connect(sock, ('8.8.4.4', 443))
       And socket.socket.connect(sock, '/tmp/unix.sock')
