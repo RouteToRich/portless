@@ -1475,7 +1475,7 @@ async def _phase5_assemble_and_persist(
     )
     pair_match.attach(opp)
     await start_check.annotate(opp, refresh_news=True)
-    container_mt, container_type = profit._container(opp, config)
+    container_mt, container_type = profit.container_for(opp.hs_code, config)
     await freight_lanes.refresh(market, hs_code, container_type, container_mt)
     await profit.attach(opp, config)
     if gate is not None:
@@ -1679,7 +1679,7 @@ async def _scan_one(
             # the landed costs; a missing price on either side still means no opportunity.
             sellers = await _phase4_seller_discovery(hs_code, config)
             buyers = phase1.buyer_signals + phase2.buyer_signals
-            gate = await _profit_gate(hs_code, market, phase1, buyers, sellers)
+            gate = await _profit_gate(hs_code, market, phase1, buyers, sellers, config)
             if not gate["clears"] and (not phase1.source or not phase1.price_gap_measured):
                 outcome = f"no opportunity: {gate['reason']}"
                 await directory.record_scan(hs_code, market, buyers, sellers, outcome=outcome)
@@ -1758,14 +1758,14 @@ _SOURCES = {"comtrade", "census", "uk_hmrc", "eurostat_comext", "alibaba_rfq", "
 
 
 async def _profit_gate(hs_code: str, market: str, phase1: _Phase1Result, buyers: list[BuyerSignal],
-                       sellers: list[SellerCandidate]) -> dict:
+                       sellers: list[SellerCandidate], config: TradeMinConfig = DEFAULT_CONFIG) -> dict:
     """Buyer price (a buyer's own price → the price book → the market benchmark) − supplier price (a
     supplier's own price → the price book) − landed costs, against the margin floor. Never invents a
     price: a side with none is named in ``missing``."""
     from shared import pricebook
     from shared.orchestration import landed_cost as lc
     bp, b_basis = None, None
-    own = [b.unit_price_usd for b in buyers if b.unit_price_usd and (b.price_unit or "USD/MT").upper() == "USD/MT"]
+    own = profit.buyer_quotes(buyers)
     if own:
         bp, b_basis = max(own), "buyer's own price"
     if bp is None:
@@ -1778,7 +1778,7 @@ async def _profit_gate(hs_code: str, market: str, phase1: _Phase1Result, buyers:
     if bp is None and phase1.price_benchmark_usd_per_mt:
         bp, b_basis = phase1.price_benchmark_usd_per_mt, "market unit value"
     sp, s_basis = None, None
-    quoted = [s.estimated_fob_price_usd for s in sellers if s.estimated_fob_price_usd and (s.price_unit or "USD/MT").upper() == "USD/MT"]
+    quoted = profit.supplier_quotes(sellers)
     if quoted:
         sp, s_basis = min(quoted), "supplier's listed price"
     if sp is None:
@@ -1796,9 +1796,14 @@ async def _profit_gate(hs_code: str, market: str, phase1: _Phase1Result, buyers:
     if missing:
         out["reason"] = f"no {' and no '.join(missing)} from any source (nothing is estimated without one)"
         return out
-    landed = lc.landed(float(sp), market, None, incoterm="CIF", margin_floor_pct=0.0).cost_usd_per_mt
+    from . import freight_lanes
+    container_mt, kind = profit.container_for(hs_code, config)
+    lot, _ = profit.lot_for(hs_code, buyers, config, bp, container_mt)
+    freight, _ = await freight_lanes.freight_per_mt(market, kind)
+    estimate = lc.cif_estimate(bp, sp, market, lot, floor, freight)
+    landed = estimate.cost
     margin = round((bp - landed) / bp * 100.0, 2)
-    out.update(landed_cost=round(landed, 2), margin_pct=margin, clears=margin >= floor)
+    out.update(landed_cost=round(landed, 2), margin_pct=margin, clears=estimate.buyer_min is not None and bp >= estimate.buyer_min)
     if not out["clears"]:
         out["reason"] = (f"buyer {bp:,.0f} ({b_basis}) vs landed {landed:,.0f} USD/MT ({s_basis}) is a {margin:.1f}% "
                          f"margin, under the {floor:.0f}% floor")

@@ -137,14 +137,53 @@ class TestProfit:
         p, flags = await pf.compute(opp)
         landed = lc.landed(2200.0, "DE", CONFIG.default_lot_mt, incoterm="CIF", margin_floor_pct=0.0)
         assert (p.buyer_price_basis, p.supplier_price_basis) == ("india_to_market", "supplier_quote")
-        assert p.landed_cost_usd_per_mt == landed.cost_usd_per_mt
-        assert p.margin_usd_per_mt == round(3000.0 - landed.cost_usd_per_mt, 2)
+        cost = round(2200 + landed.freight_usd_per_mt + lc.inspection_usd_per_shipment() / CONFIG.default_lot_mt
+                     + 3000 * (landed.insurance_pct + landed.escrow_fee_pct) / 100, 2)
+        assert p.landed_cost_usd_per_mt == cost
+        assert p.margin_usd_per_mt == round(3000.0 - cost, 2)
         assert p.margin_per_container_usd == round(p.margin_usd_per_mt * CONFIG.container_mt, 2)
         # 1/1 buyers verified → ×1.0; DE is a preferred market in its country profile → ×1.1
         expected_p = (CONFIG.p_close_floor + CONFIG.p_close_span * 0.70) * 1.1
         assert p.p_close == round(expected_p, 3)
         assert p.expected_profit_usd == round(p.margin_usd_per_mt * CONFIG.default_lot_mt * p.p_close, 2)
         assert p.meets_floor and pf.NO_SUPPLIER_PRICE not in flags and p.estimated
+
+    async def test_actor_prices_to_negotiation_targets(self, quotes, monkeypatch):
+        monkeypatch.setenv("LANDED_INSPECTION_USD_PER_SHIPMENT", "600")
+        monkeypatch.setenv("LANDED_INSURANCE_PCT", "0.5")
+        monkeypatch.setenv("LANDED_ESCROW_FEE_PCT", "1")
+        monkeypatch.setenv("DEALMAKER_PO_MARGIN_FLOOR_PCT", "8")
+        monkeypatch.setattr("services.trade_min.freight_lanes.freight_per_mt",
+                            AsyncMock(return_value=(95, "lane_quote")))
+        market = ap.ApifyExportMarketConnector._market({
+            "marketCountryCode": "GBR", "hsCode": "100199",
+            "exporterUnitValueUsdPerKg": 0.47, "exporterWorldUnitValueUsdPerKg": 0.37,
+        })
+        opp = _opp(hs_code=market["hs_code"], market=market["market"],
+                   india_to_market_usd_per_mt=market["exporter_unit_value_usd_per_mt"],
+                   india_world_fob_usd_per_mt=market["exporter_world_unit_value_usd_per_mt"],
+                   seller_candidates=[_seller(estimated_fob_price_usd=1, price_unit="USD/kg")])
+        p, flags = await pf.compute(opp)
+        assert p.supplier_price_basis == "india_export_average"
+        assert p.landed_cost_usd_per_mt == 502.05
+        assert p.buyer_min_cif_usd_per_mt == 546.97
+        assert p.supplier_max_fob_usd_per_mt == 300.35
+        assert pf.NEGATIVE_MARGIN in flags
+        for price, clears in [(546.96, False), (546.97, True)]:
+            gate = await svc._profit_gate(opp.hs_code, opp.market, svc._Phase1Result(),
+                                         [_buyer(unit_price_usd=price)], [_seller(estimated_fob_price_usd=370)])
+            assert gate["clears"] is clears
+
+    def test_unattainable_targets(self):
+        assert lc.cif_estimate(10, 100, "GB", 20, 8, 95).supplier_max is None
+        assert lc.cif_estimate(500, 100, "GB", 20, 100, 95).buyer_min is None
+
+    async def test_gate_rejects_flagged_prices(self, monkeypatch):
+        monkeypatch.setattr(pricebook, "estimate", AsyncMock(return_value=SimpleNamespace(median=None)))
+        gate = await svc._profit_gate("090422", "DE", svc._Phase1Result(),
+                                     [_buyer(unit_price_usd=5000, flags=[q.ROLE_SUSPECT])],
+                                     [_seller(estimated_fob_price_usd=200, flags=[q.PRODUCT_MISMATCH])])
+        assert not gate["clears"] and len(gate["missing"]) == 2
 
     async def test_buyer_quote_beats_benchmarks_and_ignores_flagged_buyers(self, quotes):
         opp = _opp(india_to_market_usd_per_mt=3000.0, buyer_signals=[

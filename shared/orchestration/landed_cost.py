@@ -17,6 +17,8 @@ overrides one country and ``LANDED_FREIGHT_USD_PER_MT`` all of them.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from pydantic import BaseModel
 
@@ -121,6 +123,33 @@ def escrow_fee_pct() -> float:
 
 def default_margin_floor_pct() -> float:
     return _f("DEALMAKER_PO_MARGIN_FLOOR_PCT", 8.0)
+
+
+@dataclass(frozen=True)
+class CifEstimate:
+    cost: float
+    freight: float
+    buyer_min: float | None
+    supplier_max: float | None
+
+
+def cif_estimate(buyer: float, supplier: float, market: str, quantity_mt: float | None,
+                 floor_pct: float, freight: float | None = None) -> CifEstimate:
+    """Evaluate a known CIF sale. Each target holds the opposite price fixed.
+    Round toward safety and exclude incentives and historical adjustments.
+    """
+    freight = freight_per_mt(market) if freight is None else freight
+    qty = quantity_mt if quantity_mt and quantity_mt > 0 else 25.0
+    fixed = Decimal(str(freight)) + Decimal(str(inspection_usd_per_shipment())) / Decimal(str(qty))
+    fees = (Decimal(str(insurance_pct())) + Decimal(str(escrow_fee_pct()))) / 100
+    keep = 1 - fees - Decimal(str(floor_pct)) / 100
+    base = Decimal(str(supplier)) + fixed
+    sale = Decimal(str(buyer))
+    cent = Decimal("0.01")
+    cost = float((base + sale * fees).quantize(cent))
+    minimum = float((base / keep).quantize(cent, rounding=ROUND_CEILING)) if keep > 0 else None
+    maximum = float((sale * keep - fixed).quantize(cent, rounding=ROUND_FLOOR))
+    return CifEstimate(cost, freight, minimum, maximum if maximum > 0 else None)
 
 
 class LandedCost(BaseModel):

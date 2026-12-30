@@ -570,6 +570,8 @@ class OpportunityProfit(BaseModel):
     """True while either price is an estimate (no quote on both sides)."""
     meets_floor: bool | None = None
     margin_floor_pct: float | None = None
+    buyer_min_cif_usd_per_mt: float | None = None
+    supplier_max_fob_usd_per_mt: float | None = None
     version: int = 0
     """profit.PROFIT_VERSION it was computed with; the list recomputes older ones."""
     # ── range, income, freight, yearly potential (to-do 16.3) ─────────────

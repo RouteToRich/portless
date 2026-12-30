@@ -382,3 +382,18 @@ tier at most; actual data access is paid in every case)*
   A/B/C is paid; the no-API rows in each group are free-to-browse but
   conflict with this pipeline's connector pattern (`shared/connectors/` —
   typed `quote/book/status/webhook_verify` interface, not a scraper).
+
+## Radar negotiation targets
+
+For a priced corridor, the scan gate and Radar use the same lot and freight selection
+rules. The gate tests the best usable quotes while Radar uses medians. Both charge
+insurance and escrow on the buyer price. With fixed cost per MT equal to freight plus
+inspection per lot divided by lot tonnes, and retained share equal to one minus the
+insurance, escrow and margin fractions, Radar calculates two independent targets.
+
+- Minimum CIF buyer price = (supplier FOB + fixed cost) / retained share, rounded up to cents.
+- Maximum FOB supplier price = buyer CIF ? retained share ? fixed cost, rounded down to cents.
+
+The targets exclude incentives and historical corrections. Expected profit continues
+to include those adjustments. A missing or nonpositive supplier ceiling means the
+current buyer price cannot support a positive cent-denominated supplier quote.

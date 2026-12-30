@@ -33,12 +33,12 @@ import time
 from typing import Any
 
 from .config import DEFAULT_CONFIG, TradeMinConfig
-from .schemas import EnrichedOpportunity, OpportunityProfit
+from .schemas import BuyerSignal, EnrichedOpportunity, OpportunityProfit, SellerCandidate
 
 logger = logging.getLogger(__name__)
 
 # Bump when the computation changes: listed opportunities are recomputed once.
-PROFIT_VERSION = 3
+PROFIT_VERSION = 4
 
 PRICE_CHECK_NEEDED = "price_check_needed"
 TARIFF_UNVERIFIED = "tariff_unverified"
@@ -101,10 +101,18 @@ async def _mandi(hs_code: str) -> dict[str, Any]:
         return {}
 
 
+def buyer_quotes(buyers: list[BuyerSignal]) -> list[float]:
+    return [b.unit_price_usd for b in buyers if b.unit_price_usd and b.unit_price_usd > 0
+            and "role_suspect" not in b.flags and (b.price_unit or "USD/MT").upper() == "USD/MT"]
+
+
+def supplier_quotes(sellers: list[SellerCandidate]) -> list[float]:
+    return [s.estimated_fob_price_usd for s in sellers if s.estimated_fob_price_usd and s.estimated_fob_price_usd > 0
+            and "product_mismatch" not in s.flags and (s.price_unit or "USD/MT").upper() == "USD/MT"]
+
+
 async def buyer_price(opp: EnrichedOpportunity) -> tuple[float | None, str | None]:
-    quoted = _median([b.unit_price_usd for b in opp.buyer_signals
-                      if b.unit_price_usd and (b.price_unit or "USD/MT") == "USD/MT"
-                      and "role_suspect" not in b.flags])
+    quoted = _median(buyer_quotes(opp.buyer_signals))
     if quoted:
         return quoted, "buyer_quote"
     book = await _price_book(opp.hs_code, "buyer", opp.market)
@@ -120,7 +128,7 @@ async def buyer_price(opp: EnrichedOpportunity) -> tuple[float | None, str | Non
 async def supplier_inputs(opp: EnrichedOpportunity) -> dict[str, Any]:
     """The supplier price with its basis, plus its spread and the mandi summary when used."""
     usable = [s for s in opp.seller_candidates if "product_mismatch" not in s.flags]
-    prices = [s.estimated_fob_price_usd for s in usable if s.estimated_fob_price_usd]
+    prices = supplier_quotes(opp.seller_candidates)
     listed = _median(prices)
     if listed:
         return {"price": listed, "basis": "supplier_quote", "note": f"median of {len(prices)} supplier price(s)",
@@ -169,26 +177,26 @@ async def _price_book_estimate(hs_code: str, side: str, market: str) -> dict[str
     return None
 
 
-def _container(opp: EnrichedOpportunity, config: TradeMinConfig) -> tuple[float, str]:
+def container_for(hs_code: str, config: TradeMinConfig) -> tuple[float, str]:
     try:
         from shared import catalogue
-        mt, kind = catalogue.container_for(opp.hs_code)
+        mt, kind = catalogue.container_for(hs_code)
     except Exception:  # noqa: BLE001
         mt, kind = None, None
     return (float(mt) if mt and mt > 0 else config.container_mt), (kind or "dry").lower()
 
 
-def _lot(opp: EnrichedOpportunity, config: TradeMinConfig, buyer_price: float | None = None,
-         container_mt: float | None = None) -> tuple[float, str]:
+def lot_for(hs_code: str, buyers: list[BuyerSignal], config: TradeMinConfig,
+            buyer_price: float | None, container_mt: float) -> tuple[float, str]:
     try:
         from shared import catalogue
-        qty = catalogue.default_quantity_for(opp.hs_code)
+        qty = catalogue.default_quantity_for(hs_code)
         if qty and qty > 0:
             return float(qty), "catalogue default quantity"
     except Exception:  # noqa: BLE001
         pass
     from .volume import stated_order_mt
-    stated, stated_basis = stated_order_mt(list(getattr(opp, "buyer_signals", None) or [])[:10])
+    stated, stated_basis = stated_order_mt(buyers[:10])
     lot = stated or container_mt or config.default_lot_mt
     basis = stated_basis or "one container"
     if buyer_price and buyer_price * lot > config.max_lot_value_usd:
@@ -306,8 +314,8 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
     sp, sbasis, snote = sup["price"], sup["basis"], sup["note"]
     if sbasis not in ("supplier_quote", "price_book"):
         flags.append(NO_SUPPLIER_PRICE)
-    container_mt, container_type = _container(opp, config)
-    lot, lot_basis = _lot(opp, config, bp, container_mt)
+    container_mt, container_type = container_for(opp.hs_code, config)
+    lot, lot_basis = lot_for(opp.hs_code, opp.buyer_signals, config, bp, container_mt)
     floor = lc.default_margin_floor_pct()
     out = OpportunityProfit(
         buyer_price_usd_per_mt=bp, buyer_price_basis=bbasis,
@@ -354,21 +362,22 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
         incentive, out.incentive_basis = incentives.income_per_mt(await incentives.entry_for(opp.hs_code), sp)
         out.incentive_usd_per_mt = incentive
 
-        def margin_at(buyer: float, supplier: float) -> float:
-            cost = lc.landed(supplier, opp.market, lot, incoterm="CIF", margin_floor_pct=0.0,
-                             freight_usd_per_mt=freight).cost_usd_per_mt
-            inc = incentives.income_per_mt_value(incentive, supplier, sp)
-            return buyer - cost + inc
+        landed = lc.cif_estimate(bp, sp, opp.market, lot, floor, freight)
+        out.buyer_min_cif_usd_per_mt = landed.buyer_min
+        out.supplier_max_fob_usd_per_mt = landed.supplier_max
 
-        landed = lc.landed(sp, opp.market, lot, incoterm="CIF", margin_floor_pct=0.0, freight_usd_per_mt=freight)
-        margin = round(margin_at(bp, sp), 2)
+        def margin_at(supplier: float) -> float:
+            cost = lc.cif_estimate(bp, supplier, opp.market, lot, floor, freight).cost
+            return bp - cost + incentives.income_per_mt_value(incentive, supplier, sp)
+
+        margin = round(bp - landed.cost + (incentive or 0.0), 2)
         factor, why = await accuracy.factor_for(opp.hs_code)
         if factor is not None and margin > 0:
             margin = round(margin * factor, 2)
             out.correction_factor, out.correction_basis = factor, why
         pct = round(margin / bp * 100.0, 2) if bp else None
-        out.landed_cost_usd_per_mt = landed.cost_usd_per_mt
-        out.freight_usd_per_mt = landed.freight_usd_per_mt
+        out.landed_cost_usd_per_mt = landed.cost
+        out.freight_usd_per_mt = landed.freight
         out.margin_usd_per_mt = margin
         out.margin_pct = pct
         out.margin_per_container_usd = round(margin * container_mt, 2)
@@ -407,8 +416,11 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
         lo_sp = sup.get("low") or sp
         hi_sp = sup.get("high") or sp
         cf = out.correction_factor or 1.0
-        hi_m = margin_at(bp, lo_sp) * (cf if margin_at(bp, lo_sp) > 0 else 1.0)
-        lo_m = margin_at(bp, hi_sp) * (cf if margin_at(bp, hi_sp) > 0 else 1.0)
+        hi_m, lo_m = margin_at(lo_sp), margin_at(hi_sp)
+        if hi_m > 0:
+            hi_m *= cf
+        if lo_m > 0:
+            lo_m *= cf
         out.expected_profit_low_usd = round(lo_m * lot * p, 2)
         out.expected_profit_high_usd = round(hi_m * lot * p, 2)
         out.range_basis = (f"supplier price {lo_sp:,.0f}–{hi_sp:,.0f} USD/MT"
