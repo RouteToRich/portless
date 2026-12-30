@@ -688,6 +688,30 @@ Feature: Trading with fewer clicks
   Scenario: Check a provider
     When I open System Health and click "Check sign-in" next to a provider
     Then I see "sign-in works" or the provider's refusal, and no key is shown
+
+  @TC-WEB-060 @P0 @positive
+  Scenario: The buyer accepts the invoice on its private page
+    Given deal "D1" is PI_SENT and I open the link in the buyer's e-mail
+    When I enter my name, tick the box and click "Accept the invoice"
+    Then I see "Your acceptance is recorded", the deal goes to ESCROW_PENDING and the page shows the payment link
+
+  @TC-WEB-061 @P0 @security
+  Scenario: An old link
+    Given staff clicked "New link" for the buyer
+    When I open the link sent before
+    Then I see "This link is not valid" and nothing about the order
+
+  @TC-WEB-062 @P1 @positive
+  Scenario: The supplier answers from the phone
+    Given a firm order is open and I open the supplier's link at 390 px width
+    When I confirm the order, later accept the purchase order with date and address, and send two photos
+    Then the inspection is booked for the date and the photos can be downloaded on the deal page
+
+  @TC-WEB-063 @P1 @positive
+  Scenario: Automation that grows
+    Given 20 negotiation e-mails on 3 deals were approved without a change
+    When I click "Do it by itself" on Autonomy Settings and confirm
+    Then the next one goes out without asking, and one with a warning still waits
 ```
 
 ## 5. Order of work

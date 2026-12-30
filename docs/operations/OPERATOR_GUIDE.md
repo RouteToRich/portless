@@ -81,3 +81,29 @@ Switch first (see `RUNBOOKS.md`).
   Each press is confirmed with a second one. A lost phone: "Unlink" next to the name.
 - **Connections** (System Health). What is missing for each provider, a check that only signs in, and the webhook address to
   give them.
+- **Private pages** (deal page). Every order e-mail carries a link to that company's own page. The buyer reads and accepts the
+  invoice, chooses who holds the payment, pays, follows the shipment and accepts the goods. The supplier confirms the order,
+  accepts the purchase order, gives the ready date and address, and sends photos and PDFs. An answer there is exact, so the deal
+  goes on without you, unless that step is set to "always ask" on Autonomy Settings, limits are exceeded or a compliance
+  question is open. Accepted goods still ask you before the last payment. The link is the key: if it went to the wrong person,
+  click "New link". Files come from outside: scan a download before you open it.
+- **Automation that grows** (Autonomy Settings). After 20 unchanged approvals of the same step on 3 deals, PortLess asks once, on
+  Telegram and there, whether it may do that step by itself. Payments and compliance are never offered. One rejection or one
+  failure and it asks again.
+
+## WhatsApp (optional)
+
+Buyers and suppliers can ask for WhatsApp news on their private page. The message says there is news and carries the link to the
+page, no price. Setup, once:
+
+1. At business.facebook.com open a business account and verify it; at developers.facebook.com create an app with WhatsApp and add
+   a phone number that is not used in the WhatsApp app.
+2. Create a message template named `order_update`, category Utility, language English (`en`), with this body:
+   `News on your order {{1}}: {{2}}. Your private page: {{3}} . Reply STOP to get no more messages.`
+   Sample values: `DEAL-1234`, `your invoice is ready to read and accept`, and a page link. Wait for Meta's approval.
+3. Create a system user with a permanent token for `whatsapp_business_messaging`. Set `WHATSAPP_ACCESS_TOKEN`,
+   `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` and a long random `WHATSAPP_VERIFY_TOKEN` on the server and redeploy.
+4. System Health > Connections > WhatsApp shows the webhook address. Enter it with the verify token in the app's WhatsApp
+   configuration and subscribe to "messages". Then click "Check sign-in".
+
+What people write on WhatsApp arrives as an approval to read; it never accepts anything by itself.

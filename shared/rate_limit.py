@@ -69,6 +69,8 @@ def door(path: str) -> str:
         return "webhook:" + path.rsplit("/", 1)[-1]
     if "/escrow-guard/proof/" in path:
         return "proof"
+    if path.startswith("/p/"):
+        return "private_page"
     if path.rstrip("/").endswith("/unsubscribe"):
         return "unsubscribe"
     return "public"

@@ -99,6 +99,9 @@ async def erase(role: str, record_id: str, *, by: str, reason: str, now: datetim
                                                "dnc_reason": "personal data erased on request", "dnc_at": now}))
     cleaned = 0
     if addresses:
+        from services.portal import links, whatsapp  # type: ignore[import]
+        for page in await links.states_with_consent_of(addresses):
+            await whatsapp.withdraw(page["deal_id"], page["role"])  # the number is removed with the consent
         from services.deals.service import update_buyer_candidate  # type: ignore[import]
         for d in deals:
             status = str(getattr(getattr(d, "status", ""), "value", getattr(d, "status", "")))

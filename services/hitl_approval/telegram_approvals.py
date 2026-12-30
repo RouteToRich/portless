@@ -274,7 +274,7 @@ async def _pressed(q: dict[str, Any]) -> str:
     message = q.get("message") or {}
     chat = str((message.get("chat") or {}).get("id") or "")
     verb, _, approval_id = str(q.get("data") or "").partition(":")
-    if chat != telegram.chat_id() or verb not in ("ap", "rj", "AP", "RJ", "bk") or not approval_id:
+    if chat != telegram.chat_id() or verb not in ("ap", "rj", "AP", "RJ", "bk", "ty", "TY", "tn") or not approval_id:
         await _answer(q, "This button does not work here.")
         return "ignored"
     who = await _get(f"user:{(q.get('from') or {}).get('id')}")
@@ -282,6 +282,9 @@ async def _pressed(q: dict[str, Any]) -> str:
         await _answer(q, "Your Telegram is not linked to a PortLess staff account. "
                          "Link it in the console: System Health, Telegram approvals.", alert=True)
         return "not_linked"
+
+    if verb in ("ty", "TY", "tn"):
+        return await _trust(q, message, verb, approval_id, who["email"])
 
     from .service import ApprovalNotFoundError, get_approval
     try:
@@ -310,6 +313,26 @@ async def _pressed(q: dict[str, Any]) -> str:
             {"text": "Back", "callback_data": f"bk:{approval_id}"}]]})
         return "asked_again"
     return await _decide(q, message, a, "APPROVE" if verb == "AP" else "REJECT", who["email"])
+
+
+async def _trust(q: dict[str, Any], message: dict[str, Any], verb: str, action: str, email: str) -> str:
+    """The answer to "should PortLess do this by itself from now on?" (shared/orchestration/trust.py)."""
+    from shared.orchestration import trust
+    if action not in trust.ELIGIBLE:
+        await _answer(q, "This button does not work here.")
+        return "ignored"
+    if verb == "ty":
+        await _answer(q)
+        await _set_keyboard(message, trust.keyboard(action, sure=True))
+        return "asked_again"
+    try:
+        await trust.answer(action, verb == "TY", email)
+    except ValueError as exc:
+        await _close(q, message, f"Not changed: {exc}")
+        return "refused"
+    await _close(q, message, f"From now on PortLess does this by itself (set by {email}). You can change it on Autonomy Settings."
+                 if verb == "TY" else f"PortLess keeps asking (answered by {email}).")
+    return "trusted" if verb == "TY" else "keeps_asking"
 
 
 async def _decide(q: dict[str, Any], message: dict[str, Any], a: dict[str, Any], decision: str, email: str) -> str:

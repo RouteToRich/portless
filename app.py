@@ -52,6 +52,7 @@ from services.exception_resolver.router import router as exception_resolver_rout
 from services.email_processor.router import router as email_processor_router
 from services.email_gateway.router import router as email_gateway_router
 from services.automation.router import router as automation_router
+from services.portal.router import router as portal_router
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ _SERVICE_ROUTERS = [
     email_processor_router,
     email_gateway_router,
     automation_router,
+    portal_router,
 ]
 
 

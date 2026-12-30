@@ -504,24 +504,12 @@ async def extend_pi(pi_id: str, req: ExtendPiRequest, by: str) -> PiResponse:
     if pi.status != "SENT":
         raise PiStateError(pi_id, pi.status, "SENT")
 
-    deal = await _fetch_deal(pi.deal_id)
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=req.validity_days)
-    html = _render_pi(
-        pi_id=pi.pi_id, deal_id=pi.deal_id, deal=deal, buyer_name=pi.buyer_name, buyer_address=pi.buyer_address,
-        buyer_vat_number=pi.buyer_vat_number, product_description=_hs_description(deal.hs_code, deal),
-        quantity_mt=pi.quantity_mt, agreed_price=pi.agreed_price, currency=pi.currency,
-        total_value=pi.total_value, incoterm=pi.incoterm, port_of_destination=pi.port_of_destination,
-        payment_terms=pi.payment_terms, validity_days=req.validity_days, issued_at=pi.issued_at,
-        expires_at=expires_at, qc_provider=pi.qc_provider, escrow_provider=pi.escrow_provider,
-        packing=pi.packing_spec or "",
-    )
-    storage_uri = await _write_document(pi.deal_id, f"{pi.pi_id}.html", html)
+    pi = pi.model_copy(update={"validity_days": req.validity_days})
     updated = pi.model_copy(update={
         "expires_at": expires_at,
-        "validity_days": req.validity_days,
-        "storage_uri": storage_uri,
-        "content_hash": _sha256(html),
+        **await _render_again(pi, expires_at=expires_at, escrow_provider=pi.escrow_provider),
         "extensions": [*pi.extensions, {
             "by": by, "reason": req.reason, "at": now.isoformat(),
             "previous_expires_at": pi_expiry(pi).isoformat(), "new_expires_at": expires_at.isoformat(),
@@ -795,6 +783,35 @@ async def get_deal_documents(deal_id: str) -> DealDocumentsResponse:
         pi=PiResponse.from_record(pi_rec) if pi_rec else None,
         po=PoResponse.from_record(po_rec) if po_rec else None,
     )
+
+
+async def _render_again(pi: PiRecord, *, expires_at: datetime, escrow_provider: str | None) -> dict[str, Any]:
+    """The same invoice printed with one changed fact; the fields that go with the new document."""
+    deal = await _fetch_deal(pi.deal_id)
+    html = _render_pi(
+        pi_id=pi.pi_id, deal_id=pi.deal_id, deal=deal, buyer_name=pi.buyer_name, buyer_address=pi.buyer_address,
+        buyer_vat_number=pi.buyer_vat_number, product_description=_hs_description(deal.hs_code, deal),
+        quantity_mt=pi.quantity_mt, agreed_price=pi.agreed_price, currency=pi.currency,
+        total_value=pi.total_value, incoterm=pi.incoterm, port_of_destination=pi.port_of_destination,
+        payment_terms=pi.payment_terms, validity_days=pi.validity_days, issued_at=pi.issued_at,
+        expires_at=expires_at, qc_provider=pi.qc_provider, escrow_provider=escrow_provider,
+        packing=pi.packing_spec or "",
+    )
+    return {"storage_uri": await _write_document(pi.deal_id, f"{pi.pi_id}.html", html), "content_hash": _sha256(html)}
+
+
+async def set_pi_escrow_provider(pi_id: str, provider: str) -> PiResponse:
+    """The buyer chose who holds its money before accepting: the invoice is printed again with it."""
+    repo = get_repository()
+    pi = await repo.get_pi(pi_id)
+    if pi is None:
+        raise PiNotFoundError(pi_id)
+    if pi.status != "SENT":
+        raise PiStateError(pi_id, pi.status, "SENT")
+    updated = pi.model_copy(update={"escrow_provider": provider, **await _render_again(
+        pi, expires_at=pi_expiry(pi), escrow_provider=provider)})
+    await repo.save_pi(updated)
+    return PiResponse.from_record(updated)
 
 
 async def get_pi_file(pi_id: str) -> tuple[bytes, str, str]:

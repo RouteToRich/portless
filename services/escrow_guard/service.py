@@ -1848,9 +1848,10 @@ async def accept_escrow(escrow_id: str, req: AcceptEscrowRequest) -> EscrowRespo
     return EscrowResponse.from_record(updated)
 
 
-async def request_buyer_acceptance(escrow_id: str, req: AcceptEscrowRequest) -> dict[str, Any]:
-    """Open the CONFIRM_BUYER_ACCEPTANCE gate for an acceptance an operator is
-    relaying (phone, portal). Reuses a gate that is already waiting."""
+async def request_buyer_acceptance(escrow_id: str, req: AcceptEscrowRequest, *,
+                                   by_buyer: bool = False) -> dict[str, Any]:
+    """Open the CONFIRM_BUYER_ACCEPTANCE gate for an acceptance an operator is relaying (phone), or
+    the buyer gave on its private page (``by_buyer``). Reuses a gate that is already waiting."""
     hold = await get_repository().get_hold(escrow_id)
     if hold is None:
         raise HoldNotFoundError(escrow_id)
@@ -1876,11 +1877,14 @@ async def request_buyer_acceptance(escrow_id: str, req: AcceptEscrowRequest) -> 
     approval = await create_approval(CreateApprovalRequest(
         deal_id=hold.deal_id,
         action="CONFIRM_BUYER_ACCEPTANCE",
-        summary=(f"{req.accepted_by or 'An operator'} reports the buyer accepted the goods — release the final "
+        summary=((f"The buyer accepted the goods on its private page ({req.accepted_by}) — release the final "
+                  if by_buyer else
+                  f"{req.accepted_by or 'An operator'} reports the buyer accepted the goods — release the final ")
+                 +
                  f"tranche {amount:,.2f} {hold.currency} of escrow {escrow_id}."
                  + (f" Note: {req.notes[:200]}" if req.notes else "")),
         financial_impact_usd=amount,
-        risk_flags=["money_movement", "buyer_acceptance_relayed_by_operator"],
+        risk_flags=["money_movement", "buyer_acceptance_detected" if by_buyer else "buyer_acceptance_relayed_by_operator"],
         autonomy_level=spec.level,
         expires_at=spec.expires_at_iso(),
         default_on_timeout=spec.default_on_timeout,

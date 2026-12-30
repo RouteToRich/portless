@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -93,6 +93,33 @@ def _policy_view() -> dict[str, Any]:
         "money_auto_approve_below_usd": money_auto_approve_below_usd(),
         "actions": list(effective_policy().values()),
     }
+
+
+class TrustAnswer(BaseModel):
+    answer: Literal["yes", "no", "take_back"]
+
+
+@router.get("/trust")
+async def api_trust(_user: AuthUser = Depends(require_portless)) -> list[dict[str, Any]]:
+    """Steps PortLess could do by itself, how many unchanged approvals each has, and what was answered."""
+    from shared.orchestration import trust
+    return await trust.overview()
+
+
+@router.post("/trust/{action}")
+async def api_trust_answer(action: str, req: TrustAnswer, user: AuthUser = Depends(require_portless)) -> list[dict[str, Any]]:
+    from shared.orchestration import trust
+    by = user.email or user.user_id
+    if action not in trust.ELIGIBLE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="this step always asks a person")
+    try:
+        if req.answer == "take_back":
+            await trust.take_back(action, f"{by} wants to be asked again", by=by)
+        else:
+            await trust.answer(action, req.answer == "yes", by)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return await trust.overview()
 
 
 @router.get("/scorecard")

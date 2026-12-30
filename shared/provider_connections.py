@@ -123,6 +123,11 @@ async def _mail_out() -> str:
     return "The mail server accepted the sign-in; no e-mail was sent"
 
 
+async def _whatsapp() -> str:
+    from shared.connectors import whatsapp
+    return await whatsapp.check()
+
+
 _APP_PASSWORD = "Google account > Security > App passwords"
 
 PROVIDERS: tuple[Provider, ...] = (
@@ -164,6 +169,16 @@ PROVIDERS: tuple[Provider, ...] = (
         "payoneer", "Payoneer (paying suppliers)", "Supplier payments go out and are confirmed by themselves.",
         (("PAYONEER_CLIENT_ID", "Payoneer API account"), ("PAYONEER_CLIENT_SECRET", "Payoneer API account")), _payoneer,
         webhook="/escrow-guard/webhooks/payout", webhook_secret="PAYONEER_WEBHOOK_SECRET", calls=("payoneer",)),
+    Provider(
+        "whatsapp", "WhatsApp (messages)", "Buyers and suppliers who agreed get a message with their private page when there is news.",
+        (("WHATSAPP_ACCESS_TOKEN", "Meta Business, System users: a permanent token"),
+         ("WHATSAPP_PHONE_NUMBER_ID", "developers.facebook.com, your app > WhatsApp > API Setup"),
+         ("WHATSAPP_APP_SECRET", "your app > Settings > Basic")), _whatsapp,
+        webhook="/whatsapp/webhook", webhook_secret="WHATSAPP_VERIFY_TOKEN",
+        webhook_note="Your app > WhatsApp > Configuration: enter this address and, as verify token, any long random text "
+                     "you also put in WHATSAPP_VERIFY_TOKEN; then subscribe to \"messages\". Meta must approve the "
+                     "message template order_update first (text in docs/operations/OPERATOR_GUIDE.md).",
+        calls=("whatsapp",)),
 )
 _BY_ID = {p.id: p for p in PROVIDERS}
 _CALLERS = {name for p in PROVIDERS for name in p.calls}

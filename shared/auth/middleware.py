@@ -73,6 +73,7 @@ _PROVIDER_WEBHOOK_PATH_SUFFIXES = (
     "/email-processor/inbound/sendgrid",
     "/email-processor/inbound/mailgun",
     "/hitl-approval/webhooks/telegram",
+    "/whatsapp/webhook",
 )
 
 
@@ -80,7 +81,11 @@ _PROVIDER_WEBHOOK_PATH_SUFFIXES = (
 # escrow provider downloads a tranche's proof sheet. The route itself refuses
 # any call whose ``exp`` / ``sig`` query parameters do not verify
 # (shared/orchestration/escrow_proof.py), signed in or not.
-_SIGNED_LINK_PATH_MARKERS = ("/escrow-guard/proof/",)
+# Meta proves the WhatsApp webhook address with a GET that carries our verify token.
+_SIGNED_LINK_PATH_MARKERS = ("/escrow-guard/proof/", "/whatsapp/webhook")
+# A buyer's or supplier's private page (services/portal): the signed link is the key, and the
+# route checks it before it shows or does anything.
+_PRIVATE_PAGE_PREFIX = "/p/"
 # The unsubscribe link in outreach e-mails (shared/orchestration/unsubscribe.py): a GET shows
 # a confirm page, the POST from it records the opt-out; the route verifies ``sig`` itself.
 _SIGNED_FORM_PATHS = ("/trade-min/unsubscribe",)
@@ -114,7 +119,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         if request.method == "GET" and any(m in request.url.path for m in _SIGNED_LINK_PATH_MARKERS):
             return _limited(request) or await call_next(request)
-        if request.method in ("GET", "POST") and request.url.path.rstrip("/").endswith(_SIGNED_FORM_PATHS):
+        if request.method in ("GET", "POST") and (request.url.path.rstrip("/").endswith(_SIGNED_FORM_PATHS)
+                                                  or request.url.path.startswith(_PRIVATE_PAGE_PREFIX)):
             return _limited(request) or await call_next(request)
 
         # The scheduled jobs: our GitHub workflows prove themselves with GitHub's signed token.

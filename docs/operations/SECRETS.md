@@ -29,6 +29,8 @@ For the engineer who deploys PortLess and the founder who owns the provider acco
 | `FIELD_ENCRYPTION_KEY` | engineer | only with a re-encryption run | keep the old key readable until every bank record is re-encrypted with the new one |
 | `ESCROW_PROOF_LINK_SECRET`, `UNSUBSCRIBE_LINK_SECRET` | engineer | yearly | rotating invalidates links already sent: unsubscribe links in sent e-mails stop working — announce a grace period or keep the old secret as fallback |
 | `HITL_NOTIFY_WEBHOOK_SECRET`, `HITL_TELEGRAM_BOT_TOKEN` | engineer | yearly | set and redeploy |
+| `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | founder | yearly / staff change | new system-user token at Meta, set, redeploy, revoke the old |
+| `PARTY_PAGE_SECRET` (optional) | engineer | on a suspected leak | every private page link already sent stops working; the next e-mail carries a new one. Without it the key is the `secret` row of Mongo `party_pages`: delete that row for the same effect |
 | NATS `.creds` | engineer | yearly | issue new creds in Synadia, deploy, revoke |
 | `MONGO_URI` password | engineer | every 90 days | add a second DB user, switch, delete the first |
 

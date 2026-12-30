@@ -444,11 +444,12 @@ async def _address_now_known(deal_id: str) -> bool:
     return (await supplier_address.current(deal_id))[1]
 
 
-async def _gate_confirmation(rec: Commitment, inbound_id: str, body: str) -> None:
+async def _gate_confirmation(rec: Commitment, inbound_id: str, body: str, *, level: str | None = None,
+                             again: str = "") -> Any:
     from shared.orchestration.continuations import _create_gate
     cur = rec.current
     assert cur is not None
-    await _create_gate(
+    return await _create_gate(
         rec.deal_id, ACTION,
         summary=(f"{cur.company_name or cur.supplier_id} confirms {rec.quantity_mt:g} MT at "
                  f"USD {cur.price_usd_per_mt:,.2f}/MT FOB — approve to send the buyer the Proforma Invoice "
@@ -456,8 +457,8 @@ async def _gate_confirmation(rec: Commitment, inbound_id: str, body: str) -> Non
         financial_impact_usd=round(cur.price_usd_per_mt * rec.quantity_mt, 2),
         callback_payload={"deal_id": rec.deal_id, "supplier_id": cur.supplier_id,
                           "price": cur.price_usd_per_mt, "attempt": len(rec.attempts), "inbound_id": inbound_id},
-        idempotency_key=f"supplier-confirm-{rec.deal_id}-{len(rec.attempts)}",
-        risk_flags=["supplier_confirmation"],
+        idempotency_key=f"supplier-confirm-{rec.deal_id}-{len(rec.attempts)}{again}",
+        risk_flags=["supplier_confirmation"], autonomy_level=level,
     )
 
 

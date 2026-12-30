@@ -10,6 +10,7 @@ settings with proposed defaults — they need the lawyer / CA's confirmation (to
 | Trade documents in Google Drive | as the deal | the document itself | Drive folder per deal; SHA-256 on the record |
 | Personal contact data of counterparties never contacted | 730 days after last seen | DPDP Act 2023 — keep only what is needed | `PERSONAL_DATA_RETENTION_DAYS`; `POST /trade-min/personal-data/retention` |
 | Personal data on request | erased at once, except what signed deals' statutory records need | DPDP right to erasure vs statutory retention | `POST /trade-min/{buyers|suppliers}/{id}/erase` reports what is held and until when |
+| WhatsApp number and files sent on a private page | with the deal; the number is removed on STOP or an erase request | consent, statutory records | Mongo `party_pages` |
 | Prospects (no contract) | closed after 60 days untouched; records kept | trading history | `PROSPECT_RETENTION_DAYS` |
 | Scan data, price book, caches | rebuilt by the next scans | no legal need | TTLs per cache |
 

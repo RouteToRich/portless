@@ -294,6 +294,10 @@ async def _create_approval(req: CreateApprovalRequest) -> ApprovalResponse:
         expires_at = None
         if not limits.inside:
             risk_flags.append(deal_limits.OUTSIDE)
+    elif autonomy_level in ("L2", "L3"):
+        from shared.orchestration import trust
+        if await trust.must_ask(req.action, risk_flags):
+            autonomy_level, expires_at = "L0", None
     if four_eyes_required(req.action, req.financial_impact_usd):
         required_approvals = 2
         if "four_eyes_required" not in risk_flags:
@@ -555,6 +559,8 @@ async def resolve_approval(
             "resolved_by": req.resolved_by,
         })
 
+    from shared.orchestration import trust
+    spawn(trust.after_decision(updated))
     logger.info(
         "HitlApproval: approval %s resolved %s by %s",
         approval_id, req.decision, req.resolved_by,

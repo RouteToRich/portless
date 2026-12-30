@@ -328,6 +328,11 @@ async def _cb_send_deal_notification(deal_id: str, payload: dict[str, Any]) -> d
 
     email_id: str = payload["email_id"]
     result = await send_approved_email(email_id, payload.get("modified_body"))
+    from services.portal import whatsapp  # type: ignore[import]
+    if whatsapp.enabled():
+        from agents.negotiation_agent.email_history import get_email_repository  # type: ignore[import]
+        mail = await get_email_repository().get(email_id)
+        await whatsapp.tell(deal_id, str(payload.get("party")), str(payload.get("kind")), getattr(mail, "to_address", None))
     return {"email_id": email_id, "kind": payload.get("kind"), "status": _email_status(result, "sent")}
 
 
@@ -528,6 +533,11 @@ async def _execute_callback(
             action, deal_id, approval_id, exc,
         )
         await _callback_state(approval_id, "FAILED", str(exc)[:500])
+        try:
+            from shared.orchestration import trust
+            await trust.take_back(action, "one failed when it was carried out")
+        except Exception as err:  # noqa: BLE001
+            logger.warning("HITL: trust in %s not taken back: %s", action, err)
         try:
             from shared.bus import get_publisher
             from shared.domain.events import DomainEvent, EventTopic

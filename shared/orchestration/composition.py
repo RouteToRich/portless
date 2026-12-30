@@ -775,7 +775,8 @@ async def send_leg_request(deal_id: str, leg_id: str) -> bool:
         return False
     if not leg.email:
         return await _not_sent("no e-mail address")
-    body = leg_request_body(leg, product=_product_label(deal))
+    from services.portal import links, whatsapp  # type: ignore[import]
+    body = await links.add_to_body(leg_request_body(leg, product=_product_label(deal)), deal_id, "supplier", leg.email)
     subject = f"{leg_token(deal_id, leg_id)} Firm order — {_product_label(deal)} {leg.quantity_mt:g} MT"
     from agents.negotiation_agent.email_safety import prospect_leak_findings  # type: ignore[import]
     leaks = prospect_leak_findings(body, leg.email, "supplier", deal)
@@ -802,6 +803,7 @@ async def send_leg_request(deal_id: str, leg_id: str) -> bool:
     await supplier_legs.set_leg(deal_id, leg_id, {
         "status": "requested", "requested_at": _now(), "request_delivered": outcome != "logged",
         "note": None if outcome != "logged" else "request not sent: no trade mailbox"})
+    await whatsapp.tell(deal_id, "supplier", "leg_order_request", leg.email)
     return outcome != "logged"
 
 
@@ -865,7 +867,8 @@ async def _operator(deal: Any, summary: str, flags: list[str], inbound_id: str, 
         logger.warning("Composition: operator gate for %s not created: %s", deal.deal_id, exc)
 
 
-async def _gate_leg_confirmation(deal: Any, leg: Any, inbound_id: str, body: str) -> str | None:
+async def _gate_leg_confirmation(deal: Any, leg: Any, inbound_id: str, body: str, *,
+                                 level: str | None = None) -> str | None:
     from services.hitl_approval.schemas import CreateApprovalRequest  # type: ignore[import]
     from services.hitl_approval.service import create_approval, list_approvals  # type: ignore[import]
     from shared.orchestration.autonomy_policy import resolve_gate
@@ -877,7 +880,8 @@ async def _gate_leg_confirmation(deal: Any, leg: Any, inbound_id: str, body: str
         deal_id=deal.deal_id, action="CONFIRM_SUPPLIER_ORDER",
         summary=(f"Leg {leg.leg_id}: {leg.company_name} confirms {leg.quantity_mt:g} MT at "
                  f"{leg.price_usd_per_mt:,.2f} {leg.incoterm}. Reply: {(body or '')[:200]}"),
-        risk_flags=["composition_leg"], autonomy_level=spec.level, expires_at=spec.expires_at_iso(),
+        risk_flags=["composition_leg"], autonomy_level=level or spec.level,
+        expires_at=None if level else spec.expires_at_iso(),
         default_on_timeout=spec.default_on_timeout, financial_impact_usd=round(leg.quantity_mt * leg.price_usd_per_mt, 2),
         callback_payload={"deal_id": deal.deal_id, "leg_id": leg.leg_id, "supplier_id": leg.supplier_id,
                           "price": leg.price_usd_per_mt, "inbound_id": inbound_id},

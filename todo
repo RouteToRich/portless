@@ -19,7 +19,7 @@ accountant · (Biz) founder / business · (QA) quality.
 <!-- todo-metrics:start -->
 ## To-do at a glance (2026-12-30)
 
-**328 open · 373 done** (53 % done).
+**329 open · 374 done** (53 % done).
 
 | Section | Open | Done |
 |---|---:|---:|
@@ -27,13 +27,13 @@ accountant · (Biz) founder / business · (QA) quality.
 | Go-live blockers | 11 | 0 |
 | Owner's track (accounts, keys) | 32 | 0 |
 | P0 — before the first real trade | 69 | 34 |
-| P1 — before more than a few deals a month | 141 | 306 |
+| P1 — before more than a few deals a month | 142 | 307 |
 | P2 — improvements | 21 | 23 |
 | Apify actors (outside this repo) | 30 | 10 |
 | Decisions needed | 23 | 0 |
-| **Total** | **328** | **373** |
+| **Total** | **329** | **374** |
 
-Open items by owner: Eng 40 · Apify 30 · Ops 27 · Legal 27 · Biz 45 · QA 32 (untagged items are not counted; an item can name more than one owner).
+Open items by owner: Eng 40 · Apify 30 · Ops 27 · Legal 27 · Biz 46 · QA 32 (untagged items are not counted; an item can name more than one owner).
 Recount: `python -X utf8 scripts/todo_metrics.py` (the test suite fails when this block is out of date).
 <!-- todo-metrics:end -->
 
@@ -584,6 +584,8 @@ Things only the founder can do: open the accounts, accept the terms, pass the pr
 - [x] **(Biz/Eng)** **Repeat orders and annual contracts**: a "reorder" button, reminders before the buyer's next usual order date, framework contracts with monthly lifts. — done 2026-11-18: `shared/orchestration/reorders.py` — `POST /deals/{id}/reorder` (a PAID deal → new prospect: same buyer + supplier, product, market, quantity, last agreed price as target; MATCHING so screening, compliance and the RFQ run); `GET /deals/reorders/due` + digest: buyers whose usual gap (median between their orders, else `REORDER_DEFAULT_DAYS` 90) puts the next order within `REORDER_REMIND_DAYS` (7); console Reorder button on PAID deals and a 'Reorders due' card on Prospects. Framework contracts with monthly lifts: still open.
 - [x] **(Eng)** **Trade with fewer clicks** — done 2026-12-30: approve from Telegram (`telegram_approvals.py`), limits per deal (`deal_limits.py`), standing orders (`standing_orders.py`), Connections on System Health (`provider_connections.py`), with their screens and tests.
 - [ ] **(Biz)** **Switch on Telegram approvals and connect the providers** — bot token and chat id on the server, then Connect and Link my Telegram; keys for Tazapay, QIMA and Maersk, then Check sign-in for each on System Health. None of these has run against the live service yet.
+- [x] **(Eng)** **Private pages, WhatsApp and automation that grows** — done 2026-12-30: buyer and supplier pages (`services/portal`), WhatsApp news for parties who agreed (`shared/connectors/whatsapp.py`), and "do this by itself from now on?" after enough unchanged approvals (`trust.py`), with their cards and tests.
+- [ ] **(Biz)** **WhatsApp Business account** — verify the business at Meta, a phone number, the `order_update` template approved, four keys on the server, webhook subscribed (steps in `docs/operations/OPERATOR_GUIDE.md`). Not yet run against the live service.
 - [x] **(Eng)** **Already-traded buyers and suppliers first**: a company PortLess has completed a deal with (PAID, no dispute or refund) is tried before a new one of the same product. Mark it on the directory record ("traded": deals completed, last deal, HS codes, dispute / refund count) and show it on Buyers & Suppliers and the radar. Use it in four places: (1) the scan adds traded companies for the HS code to the opportunity's buyers / suppliers even when the web search did not find them; (2) the outreach funnel contacts traded buyers first and the RFQ shortlist (`RFQ_MAX_SUPPLIERS`) always includes traded suppliers; (3) pair scoring and the match board rank a traded pair higher (today `outcomes.py` only adjusts the chance of closing); (4) before a negotiation opens with a new company, check whether a traded one can take the order (product, quantity, market, still passes validation) and ask it first. Never overrides a failed validation, a compliance hold or the margin floor; a past dispute or refund lowers the priority instead of raising it. — part done 2026-11-18: traded buyers are contacted first in the funnel and traded suppliers of the product always get the RFQ, first. Open: adding traded companies to a scan's opportunity, ranking a traded pair higher on the match board, asking a traded one before a new negotiation.
 - [x] **(Eng)** **Buyer scoring for outreach**: focus the funnel on buyers most likely to close (reply rate, import history, fit score) — less outreach cost per deal. — done 2026-11-18: the funnel writes first to buyers PortLess already traded with, then verified ones, by their reply rate with PortLess, fit score and directory score (`outreach.rank_candidates`).
 - [x] **(Eng)** Funnel analytics: scans → prospects → interested → matched → PI → paid, with time and cost per step. — done 2026-11-18: `GET /deals/funnel?days=` (opportunities → prospects → interested → matched → PI → paid: counts, conversion, median days, scan cost, e-mails, biggest drop); card on Money & Margin.

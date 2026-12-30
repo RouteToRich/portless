@@ -348,6 +348,14 @@ def _resolve_level_with_source(action: str, deal: Any | None) -> tuple[str, str]
     return level, source
 
 
+def level_for_exact_answer(action: str, deal: Any | None = None) -> str | None:
+    """Level for an answer the counterparty gave on its private page: it pressed a button under the
+    exact price and quantity, so there is no e-mail to interpret, which is what the built-in L0 of
+    these steps is for. ``"L2"`` then; a level somebody set for the action always stands (None)."""
+    _, source = _resolve_level_with_source(action, deal)
+    return None if source in ("override", "env") else "L2"
+
+
 def timeout_seconds(action: str) -> int:
     cls = _BY_ACTION.get(action)
     return (
