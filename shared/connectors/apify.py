@@ -1506,6 +1506,10 @@ class ApifyCounterpartyCheckConnector(ApifyActorConnector):
             "includeNoMatch": True,
             "screenParents": True,
             "checkVat": True,
+            # Without "tradeRisk": for every Indian company it reads the Japanese refusals, APEDA and MPEDA page by
+            # page, minutes per run, so the sanctions answer never came in time. PortLess has all three from its
+            # own actors (import-refusals-ai, india-exporter-registries-ai).
+            "extraChecks": ["registers", "domain", "media"],
             "minNameScore": int(request.get("min_name_score", 85)),
         }
         rows = await self.run(actor_input, max_items=len(parties))

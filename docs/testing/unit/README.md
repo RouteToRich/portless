@@ -39,7 +39,7 @@ Business-level scenarios (what the platform does, end to end) are in
 | `shared/cache` | [shared__cache.feature](shared__cache.feature) | `test_shared_cache.py`, `test_trade_data_and_infra.py` | 28 | 28 |
 | `shared/catalogue` | [shared__catalogue.feature](shared__catalogue.feature) | `test_batch_b.py`, `test_coverage_money_costs.py`, `test_final_gaps.py`, `test_product_spec_batch.py`, `test_routes_and_clients.py` | 14 | 15 |
 | `shared/company_profile` | [shared__company_profile.feature](shared__company_profile.feature) | `test_company_profile.py`, `test_prospect_desk.py`, `test_true_claims.py` | 8 | 8 |
-| `shared/connectors/apify` | [shared__connectors__apify.feature](shared__connectors__apify.feature) | `test_apify_connector.py`, `test_apify_usage.py`, `test_batch_b.py`, `test_buyer_seller_search.py`, `test_company_cleanup.py`, `test_deal_costs.py`, `test_final_gaps.py`, `test_opportunity_profit.py`, `test_prospect_parties.py`, `test_radar_handoff.py`, `test_search_terms.py`, `test_trade_directory.py`, `test_trade_ops_batch.py` | 90 | 145 |
+| `shared/connectors/apify` | [shared__connectors__apify.feature](shared__connectors__apify.feature) | `test_apify_connector.py`, `test_apify_usage.py`, `test_batch_b.py`, `test_buyer_seller_search.py`, `test_company_cleanup.py`, `test_deal_costs.py`, `test_final_gaps.py`, `test_opportunity_profit.py`, `test_profit_inputs.py`, `test_prospect_parties.py`, `test_radar_handoff.py`, `test_search_terms.py`, `test_trade_directory.py`, `test_trade_ops_batch.py` | 91 | 146 |
 | `shared/connectors/apify_more` | [shared__connectors__apify_more.feature](shared__connectors__apify_more.feature) | `test_profit_inputs.py`, `test_radar_sources_batch.py`, `test_trade_ops_batch.py` | 10 | 10 |
 | `shared/connectors/apify_usage` | [shared__connectors__apify_usage.feature](shared__connectors__apify_usage.feature) | `test_apify_usage.py`, `test_cost_meter.py`, `test_coverage_batch_modules_2.py` | 8 | 8 |
 | `shared/connectors/demand_signals` | [shared__connectors__demand_signals.feature](shared__connectors__demand_signals.feature) | `test_trade_data_and_infra.py` | 10 | 14 |
@@ -168,4 +168,4 @@ Business-level scenarios (what the platform does, end to end) are in
 | `shared/telegram` | [shared__telegram.feature](shared__telegram.feature) | `test_batch_c.py`, `test_trade_min_pipeline.py` | 4 | 4 |
 | `shared/view_cache` | [shared__view_cache.feature](shared__view_cache.feature) | `test_supplier_performance.py` | 2 | 2 |
 | `shared/webhooks` | [shared__webhooks.feature](shared__webhooks.feature) | `test_failure_monitor.py` | 1 | 1 |
-| **Total** | | | **3900** | **4808** |
+| **Total** | | | **3901** | **4809** |

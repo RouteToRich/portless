@@ -171,7 +171,7 @@ async def supplier_inputs(opp: EnrichedOpportunity) -> dict[str, Any]:
         return {"price": round(float(mandi["fob_estimate_usd_per_mt"]), 2), "basis": "mandi", "note": note,
                 "low": mandi.get("fob_low_usd_per_mt"), "high": mandi.get("fob_high_usd_per_mt"), "mandi": mandi}
     rescored = _median([s.fob_estimate_usd_per_mt for s in usable if s.fob_estimate_usd_per_mt])
-    if rescored:
+    if rescored and not (exported and rescored < exported * LISTING_MIN_OF_EXPORT_PRICE):
         return {"price": rescored, "basis": "price_book", "note": "price-book estimate from the pre-deal rescore"}
     if exported:
         # Every grade averaged together: assume ±15 % until a supplier quotes.

@@ -17,7 +17,7 @@ from services.trade_min import profit_inputs as pi
 from services.trade_min import repository as repo_mod
 from services.trade_min import router as trade_router
 from services.trade_min import service as svc
-from services.trade_min.schemas import EnrichedOpportunity, ScanRequest, TariffData
+from services.trade_min.schemas import EnrichedOpportunity, ScanRequest, SellerCandidate, TariffData
 from shared import pricebook
 from shared.connectors import apify as ap
 from shared.connectors import apify_more as more
@@ -308,6 +308,10 @@ async def test_a_listing_far_below_the_export_price_is_another_grade():
     opp = _opp(hs_code="030617", india_world_fob_usd_per_mt=6910.0)
     got = await pf.supplier_inputs(opp)
     assert got["basis"] == "india_export_average" and got["price"] == 6910.0 and "export grade" in got["note"]
+    # Nor through the price-book estimate a rescore leaves on the suppliers, which the same listings feed.
+    opp.seller_candidates = [make(SellerCandidate, fob_estimate_usd_per_mt=4566.0, flags=[], price_floor_usd_per_mt=None)]
+    assert (await pf.supplier_inputs(opp))["basis"] == "india_export_average"
+    opp.seller_candidates = []
     opp.india_world_fob_usd_per_mt = 4500.0
     assert (await pf.supplier_inputs(opp))["basis"] == "supplier_listings"
 
@@ -503,3 +507,12 @@ async def test_an_unreachable_store_keeps_the_facts_in_memory(monkeypatch):
     await pi._put("asked:listings:090422", {})
     await pi.load()
     assert "asked:listings:090422" in pi._facts
+
+
+async def test_the_sanctions_check_leaves_out_the_slow_register_reading(monkeypatch):
+    """With it a run with Indian suppliers took over four minutes and was cut off: nobody was ever verified."""
+    conn = ap.ApifyCounterpartyCheckConnector()
+    run = AsyncMock(return_value=[{"name": "A", "country": "IN", "verdict": "clear"}])
+    monkeypatch.setattr(type(conn), "run", run)
+    assert (await conn.quote({"counterparties": [{"name": "A", "country": "IN"}]}))["results"][0]["verdict"] == "clear"
+    assert run.await_args.args[0]["extraChecks"] == ["registers", "domain", "media"]
