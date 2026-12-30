@@ -516,3 +516,32 @@ async def test_the_sanctions_check_leaves_out_the_slow_register_reading(monkeypa
     monkeypatch.setattr(type(conn), "run", run)
     assert (await conn.quote({"counterparties": [{"name": "A", "country": "IN"}]}))["results"][0]["verdict"] == "clear"
     assert run.await_args.args[0]["extraChecks"] == ["registers", "domain", "media"]
+
+
+async def test_progress_is_seen_from_every_instance_and_a_cut_off_run_says_so(monkeypatch):
+    from mongomock_motor import AsyncMongoMockClient
+    col = AsyncMongoMockClient()["t"]["profit_inputs"]
+    monkeypatch.setattr(pi, "_collection", lambda: col)
+    assert await pi.current() == {"running": False}
+    monkeypatch.setattr(pi, "refresh", AsyncMock(return_value={"opportunities": 3, "changed": 2, "steps": {}}))
+    pi.start()
+    await pi._task
+    pi.reset_for_tests()  # another instance answers the next request
+    seen = await pi.current()
+    assert seen["running"] is False and seen["changed"] == 2 and "key" not in seen
+    old = (datetime.now(UTC) - timedelta(minutes=pi.STALLED_MINUTES + 1)).isoformat()
+    steps = {"listings": {"status": "ok", "detail": "x"}, "us_duty": {"status": "running", "detail": ""}}
+    await col.replace_one({"key": "state"}, {"key": "state", "at": old, "running": True, "steps": steps})
+    cut = await pi.current()
+    assert cut["running"] is False and "stopped before the end" in cut["error"] and list(cut["steps"]) == ["listings"]
+    await col.update_one({"key": "state"}, {"$set": {"at": datetime.now(UTC).isoformat()}})
+    assert (await pi.current())["running"]
+    await pi.load()
+    assert "state" not in pi._facts
+
+
+async def test_an_unreadable_state_store_answers_from_memory(monkeypatch):
+    monkeypatch.setattr(pi, "_collection", lambda: MagicMock(
+        find_one=AsyncMock(side_effect=RuntimeError("down")), replace_one=AsyncMock(side_effect=RuntimeError("down"))))
+    await pi._save_state()
+    assert await pi.current() == {"running": False}

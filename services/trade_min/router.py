@@ -1023,7 +1023,7 @@ async def opportunities_found_by() -> dict:
 @router.get("/profit-inputs", response_model=dict)
 async def profit_inputs_state() -> dict:
     """The running or last refresh of the real prices behind the profit: each source with what it gave."""
-    return profit_inputs.state()
+    return await profit_inputs.current()
 
 
 @router.post("/profit-inputs/refresh", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
@@ -1033,7 +1033,8 @@ async def refresh_profit_inputs(opportunity_id: str | None = None, force: bool =
     a few minutes: poll ``GET /trade-min/profit-inputs``. Sources read recently are skipped unless ``force``."""
     if opportunity_id and await service.get_opportunity(opportunity_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Opportunity {opportunity_id!r} not found")
-    return profit_inputs.start(opportunity_id, force=force)
+    running = await profit_inputs.current()
+    return running if running.get("running") else profit_inputs.start(opportunity_id, force=force)
 
 
 @router.post("/opportunities/{opportunity_id}/rescore", response_model=EnrichedOpportunity)

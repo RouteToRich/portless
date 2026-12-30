@@ -45,6 +45,8 @@ REFRESH_DAYS = {"india_exports": 25, "listings": 7, "incentives": 7, "us_duty": 
 _USE_DAYS = {"listings": 45, "us_duty": 45, "freight_index": 30}
 """A fact older than this is no longer used in the profit."""
 MIN_LISTINGS = 3
+STALLED_MINUTES = 12
+"""Longer than the slowest single actor run (10 minutes)."""
 FEU_PAYLOAD_MT = 26.5
 EXTRA_DUTY = "india_extra_duty"
 
@@ -97,7 +99,7 @@ async def load() -> None:
     if col is None:
         return
     try:
-        for d in [d async for d in col.find({}, {"_id": 0})]:
+        for d in [d async for d in col.find({"key": {"$ne": "state"}}, {"_id": 0})]:
             _facts[d["key"]] = d
     except Exception as exc:  # noqa: BLE001
         logger.warning("ProfitInputs: stored facts not read: %s", exc)
@@ -459,6 +461,7 @@ async def refresh(opportunity_id: str | None = None, *, force: bool = False) -> 
         except Exception as exc:  # noqa: BLE001 - reported to the page, the other steps go on
             logger.warning("ProfitInputs: %s failed: %s", step, exc)
             steps[step] = {"status": "failed", "detail": str(exc)[:200] or type(exc).__name__}
+        await _save_state()
 
     if opps:
         await asyncio.gather(*(one(s) for s in STEPS))
@@ -472,6 +475,38 @@ def state() -> dict[str, Any]:
     return dict(_state)
 
 
+async def current() -> dict[str, Any]:
+    """The state for the page, whichever instance runs the job: this process's own, else the one in Mongo. A
+    job without a sign of life for ``STALLED_MINUTES`` was cut off by its host: it is reported as stopped."""
+    col = _collection()
+    if _state.get("running") or col is None:
+        return state()
+    try:
+        doc = await col.find_one({"key": "state"}, {"_id": 0})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ProfitInputs: stored state not read: %s", exc)
+        return state()
+    if not doc:
+        return state()
+    out = {k: v for k, v in doc.items() if k not in ("key", "at")}
+    if out.get("running") and _age_days(doc) * 1440.0 > STALLED_MINUTES:
+        steps = {k: v for k, v in (out.get("steps") or {}).items() if v["status"] != "running"}
+        out.update(running=False, finished_at=doc["at"], steps=steps,
+                   error="the server was stopped before the end; press Refresh prices to read the rest")
+    return out
+
+
+async def _save_state() -> None:
+    col = _collection()
+    if col is None:
+        return
+    try:
+        await col.replace_one({"key": "state"}, {**_state, "key": "state",
+                                                 "at": datetime.now(timezone.utc).isoformat()}, upsert=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ProfitInputs: state not stored: %s", exc)
+
+
 def start(opportunity_id: str | None = None, *, force: bool = False, by: str = "operator") -> dict[str, Any]:
     """Start a refresh in the background; while one runs, its state comes back instead."""
     global _task
@@ -481,6 +516,7 @@ def start(opportunity_id: str | None = None, *, force: bool = False, by: str = "
     _state.update(running=True, started_at=datetime.now(timezone.utc).isoformat(), by=by, steps={}, error=None)
 
     async def job() -> None:
+        await _save_state()
         try:
             _state.update(await refresh(opportunity_id, force=force))
         except Exception as exc:  # noqa: BLE001
@@ -488,6 +524,7 @@ def start(opportunity_id: str | None = None, *, force: bool = False, by: str = "
             _state["error"] = str(exc)[:200]
         finally:
             _state.update(running=False, finished_at=datetime.now(timezone.utc).isoformat())
+            await _save_state()
 
     _task = asyncio.create_task(job())
     return state()
