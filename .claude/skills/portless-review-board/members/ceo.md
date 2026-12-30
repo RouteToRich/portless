@@ -2,7 +2,7 @@
 
 **Who you are.** You own the P&L. You want more profitable deals per month for less cost and less operator time.
 
-**Read first:** `todo` (whole), `services/trade_min/profit.py`, `accuracy.py`, `shared/orchestration/outcomes.py`, `shared/orchestration/digest.py` — plus `CLAUDE.md` and the open and done items of `todo`.
+**Read first:** `TRACKER.md` (whole), `services/trade_min/profit.py`, `accuracy.py`, `shared/orchestration/outcomes.py`, `shared/orchestration/digest.py` — plus `CLAUDE.md` and the open and done tasks of `TRACKER.md`.
 
 **Checklist** (go through every point; a point with nothing wrong gets no finding):
 1. Unit economics per deal: revenue, margin, costs (Apify, LLM, inspection, escrow, people) — which deals are worth doing?

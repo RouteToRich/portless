@@ -2,7 +2,7 @@
 
 **Who you are.** You sign off every rupee and dollar. You want money never to move without proof, every fee known, and the books to close.
 
-**Read first:** `services/escrow_guard/`, `shared/orchestration/continuations.py` (money legs), `shared/audit_log.py`, `../portless-ui/src/pages/MoneyMargin.tsx` — plus `CLAUDE.md` and the open and done items of `todo`.
+**Read first:** `services/escrow_guard/`, `shared/orchestration/continuations.py` (money legs), `shared/audit_log.py`, `../portless-ui/src/pages/MoneyMargin.tsx` — plus `CLAUDE.md` and the open and done tasks of `TRACKER.md`.
 
 **Checklist** (go through every point; a point with nothing wrong gets no finding):
 1. Escrow: funding, partial funding, tranche order, release only on proof, refunds, disputes (`services/escrow_guard/`)

@@ -74,10 +74,10 @@ does not; `GET /health/failures` may show refused signatures.
 3. Contact the payout provider (Payoneer) at once to stop / recall; record the provider case
    number on the deal (staff note).
 4. Never "correct" with a second payout. Book the recovery when the provider confirms it.
-5. Write the incident up (what, how much, why the gate let it through) and add a to-do item.
+5. Write the incident up (what, how much, why the gate let it through) and add a task to `TRACKER.md`.
 
 **Over when:** the money is recovered or written off with the founder's sign-off, and the cause
-has a fix in the to-do list.
+has a fix in `TRACKER.md`.
 
 ## 5. The Kill Switch itself
 

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PortLess tracker</title>
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--ink:#17211d;--soft:#5c6a64;--line:#dfe5e1;--you:#0b6e56;--claude:#5a4fb8;--now:#a3341c;--pale:#eaf3ef;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#121816;--card:#1a2320;--ink:#e8eeeb;--soft:#9fb0a9;--line:#2c3834;--you:#5cc9a7;--claude:#aea4ff;--now:#ff9a80;--pale:#1d2f29;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 16px 80px}h1{font-size:28px;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:21px;margin:40px 0 10px}h3{font-size:17px;margin:28px 0 8px}
+p{margin:6px 0}a{color:var(--you)}code{font:13px/1.4 ui-monospace,Consolas,monospace;background:var(--pale);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.goal{font-size:18px;max-width:44em}.soft{color:var(--soft)}ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--you);transition:width .2s}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:20px 0}.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.box b.n{font-size:22px}.stages{display:grid;gap:8px}.stage{display:grid;grid-template-columns:minmax(0,1fr) 170px 60px;gap:14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.stage small{display:block;color:var(--soft)}.stage span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{text-align:left;vertical-align:top;padding:9px 12px;border-top:1px solid var(--line)}tr:first-child th{border-top:0}th{font-weight:600}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);padding:12px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid var(--line);margin-top:36px}
+button,input[type=search]{font:inherit;font-size:14.5px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 12px;min-height:38px}button{cursor:pointer}button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+input[type=search]{flex:1 1 150px;min-width:120px}:focus-visible{outline:3px solid var(--you);outline-offset:2px}
+.task{display:grid;grid-template-columns:34px minmax(0,1fr);gap:6px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:8px 0;scroll-margin-top:120px}
+.task input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--you);cursor:pointer}.task label{font-weight:600;cursor:pointer}.id{font-variant-numeric:tabular-nums;color:var(--you);margin-right:6px}.claude .id{color:var(--claude)}
+.meta{font-size:13px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 12px}.meta .now{color:var(--now);font-weight:600}.done{opacity:.62}.done label{text-decoration:line-through}
+.why{margin:3px 0}details{margin-top:2px}summary{cursor:pointer;color:var(--you);font-size:14.5px;width:max-content;padding:3px 0}details p{margin:5px 0}
+[hidden]{display:none!important}#copied{font-size:14px;color:var(--soft)}
+@media(max-width:560px){.stage{grid-template-columns:minmax(0,1fr) 56px}.stage .bar{grid-column:1/-1;grid-row:2}nav{position:static}}
+@media print{nav,summary,#next{display:none}.task,.box{break-inside:avoid}}
+</style></head><body><main>
+<header>{{INTRO}}</header>
+<div class="sum"><div class="box"><b class="n" id="nY"></b><div class="soft">of your tasks done</div><div class="bar"><i id="bY"></i></div></div>
+<div class="box"><b class="n" id="nC"></b><div class="soft">of Claude's tasks done</div><div class="bar"><i id="bC"></i></div></div>
+<div class="box" id="next"><b>Next for you</b><div id="nextList"></div></div></div>
+{{OVERVIEW}}
+<nav aria-label="Filter"><button data-who="" aria-pressed="false">All tasks</button><button data-who="you" aria-pressed="true">Your tasks</button><button data-who="claude" aria-pressed="false">Claude's tasks</button>
+<button data-when="now" aria-pressed="false">Only urgent</button><button data-hide aria-pressed="false">Hide done</button><input type="search" id="q" placeholder="Search" aria-label="Search the tasks"><button id="copy">Copy my changes</button><span id="copied" role="status"></span></nav>
+<div id="tasks">{{TASKS}}</div><p id="none" hidden>No task matches. Change the filter or the search.</p>
+{{REST}}
+</main><script>
+(function(){
+var KEY="portless-tracker",$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))},mine={};
+try{mine=JSON.parse(localStorage.getItem(KEY)||"{}")}catch(e){}
+var tasks=$(".task"),by={},who="you",urgent=false,hide=false;
+tasks.forEach(function(t){by[t.id]=t;t.base=t.dataset.done==="1";t.box=t.querySelector("input");if(mine[t.id]===t.base)delete mine[t.id]});
+function done(id){var t=by[id];return !!t&&(id in mine?mine[id]:t.base)}
+function waits(t){return (t.dataset.after||"").split(" ").filter(function(x){return x&&!done(x)})}
+function pct(ids){return ids.length?Math.round(100*ids.filter(done).length/ids.length):0}
+function links(ids){return ids.map(function(x){var a=document.createElement("a");a.href="#"+x;a.textContent=x;return a})}
+function draw(){
+ try{localStorage.setItem(KEY,JSON.stringify(mine))}catch(e){}
+ var q=document.getElementById("q").value.trim().toLowerCase(),shown=0;
+ tasks.forEach(function(t){var d=done(t.id),w=waits(t),s=t.querySelector(".waits");t.box.checked=d;t.classList.toggle("done",d);
+  s.textContent="";if(!d&&w.length){s.append("waits for ");links(w).forEach(function(a,i){if(i)s.append(", ");s.append(a)})}
+  t.hidden=(who&&t.dataset.who!==who)||(urgent&&t.dataset.when!=="now")||(hide&&d)||(q&&t.textContent.toLowerCase().indexOf(q)<0);if(!t.hidden)shown++});
+ $("section.group").forEach(function(g){g.hidden=!$(".task",g).some(function(t){return !t.hidden})});
+ document.getElementById("none").hidden=shown>0;
+ ["Y","C"].forEach(function(k){var ids=tasks.map(function(t){return t.id}).filter(function(x){return x[0]===k});
+  document.getElementById("n"+k).textContent=ids.filter(done).length+" of "+ids.length;document.getElementById("b"+k).style.width=pct(ids)+"%"});
+ $(".stage").forEach(function(s){var p=pct(s.dataset.ids.split(" "));s.querySelector("i").style.width=p+"%";s.querySelector("span:last-child").textContent=p+" %"});
+ var n=document.getElementById("nextList");n.textContent="";
+ tasks.filter(function(t){return t.dataset.who==="you"&&!done(t.id)&&!waits(t).length}).slice(0,3).forEach(function(t){var a=links([t.id])[0],d=document.createElement("div");a.textContent=t.querySelector("label").textContent;d.append(a);n.append(d)});
+ if(!n.childNodes.length)n.textContent="Nothing is open.";
+}
+document.addEventListener("change",function(e){var t=e.target.closest(".task");if(!t)return;if(e.target.checked===t.base)delete mine[t.id];else mine[t.id]=e.target.checked;draw()});
+document.addEventListener("click",function(e){var b=e.target.closest("button"),a=e.target.closest('a[href^="#"]');
+ if(a){var t=by[a.getAttribute("href").slice(1)];if(t&&t.hidden){who="";urgent=hide=false;document.getElementById("q").value="";press();draw()}return}
+ if(!b)return;if("who" in b.dataset)who=b.dataset.who;else if(b.dataset.when)urgent=!urgent;else if("hide" in b.dataset)hide=!hide;else if(b.id==="copy")return copy();press();draw()});
+function press(){$("nav button").forEach(function(b){if("who" in b.dataset)b.setAttribute("aria-pressed",b.dataset.who===who);if(b.dataset.when)b.setAttribute("aria-pressed",urgent);if("hide" in b.dataset)b.setAttribute("aria-pressed",hide)})}
+function copy(){var d=[],o=[];Object.keys(mine).sort().forEach(function(x){(mine[x]?d:o).push(x)});var m=document.getElementById("copied");
+ if(!d.length&&!o.length){m.textContent="You have not changed anything yet.";return}
+ var x="Update the PortLess tracker."+(d.length?" Done: "+d.join(" ")+".":"")+(o.length?" Open again: "+o.join(" ")+".":"");
+ var no=function(){m.textContent=x};if(navigator.clipboard)navigator.clipboard.writeText(x).then(function(){m.textContent="Copied. Paste it to Claude."},no);else no()}
+document.getElementById("q").addEventListener("input",draw);press();draw();
+})();
+</script></body></html>

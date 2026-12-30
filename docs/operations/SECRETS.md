@@ -6,7 +6,7 @@ For the engineer who deploys PortLess and the founder who owns the provider acco
 
 - **Production:** the hosting platform's secret store / environment (never a `.env` file in the
   image, never in git — the pre-commit hook refuses `.env`, `*.creds` and the LLM tracking file).
-  Move to a dedicated secrets manager (cloud KMS-backed) before real money; to-do section 7.
+  Move to a dedicated secrets manager (cloud KMS-backed) before real money; see `TRACKER.md`.
 - **Local development:** `.env` (git-ignored), Mongo + LLM gateway login only; provider keys
   stay placeholders so live calls fail visibly.
 - Check what an environment sets without printing values:
@@ -39,4 +39,4 @@ For the engineer who deploys PortLess and the founder who owns the provider acco
 1. Pause money (Kill Switch) if a money key is involved.
 2. Revoke the key at the provider first, then set the new one.
 3. Read the audit log and the provider's own activity log for the exposure window.
-4. Record the incident and add the cause to the to-do list.
+4. Record the incident and add the cause to `TRACKER.md`.

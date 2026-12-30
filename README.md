@@ -32,7 +32,7 @@ stub connectors and in-memory stores. Live operation needs credentials (escrow p
 payout rail, inspectors, forwarder, e-mail, Apify), the external Apify actor
 `india-supplier-finder-ai`, and an Apify plan that can run public Actors for carrier
 tracking (`multi-carrier-tracking-ai`) — see
-[PRODUCTION_TRACKER.md](PRODUCTION_TRACKER.md).
+[TRACKER.md](TRACKER.md).
 
 ---
 
@@ -44,7 +44,7 @@ tracking (`multi-carrier-tracking-ai`) — see
 | [RouteToRich/portless-ui](https://github.com/RouteToRich/portless-ui) | **Separate repo** — React + Vite operator console (Opportunity Radar, Deal Board/Detail, Approvals Inbox, Money & Margin, Exceptions, Autonomy Settings, Catalogue, System Health). Check it out next to this repo as `../portless-ui`; it talks to this backend. |
 | [`workflow.md`](workflow.md) | **The end-to-end workflow as built** — every stage, event, gate, API call and the money chain. Start here to understand the system. |
 | [`CLAUDE.md`](CLAUDE.md) | Engineering reference: commands, architecture, every module and env var, cross-module flows. |
-| [`PRODUCTION_TRACKER.md`](PRODUCTION_TRACKER.md) | What is done, what is open before real money, company setup, deployment, marketing. |
+| [`TRACKER.md`](TRACKER.md) | **The one task list** — what the owner and Claude still have to do before trades run almost by themselves. [`TRACKER.html`](TRACKER.html) is the same list as a page with tick boxes. |
 | [`needed/`](needed/) | Specifications and analysis: master spec, Apify actor contracts, automation gap analysis, and `portless_complete_automation_flow.excalidraw` (the flow diagram). |
 | `workflow-implementation.md`, `technical_doc.md`, `layman_workflow.md` | Implementation/reference guide (third-party API registry, build order), zero-cost setup, plain-English guide. |
 

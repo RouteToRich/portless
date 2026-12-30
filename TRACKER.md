@@ -1,0 +1,446 @@
+# PortLess tracker
+
+**Goal: a trade that runs almost by itself, from finding the opportunity to the money in the bank. People only decide on payments, legal questions and new partners.**
+
+This is the only task list. `TRACKER.html` shows the same tasks as a page with filters and tick boxes. How to keep both up to date is at the end.
+
+## Where we stand
+
+Last checked: 2026-12-31
+
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,529 automatic tests pass.
+- **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
+- **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
+- **Some safety jobs only look healthy.** The uptime, nightly and after-deploy checks on GitHub have no keys, so they check nothing.
+- **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
+
+<!-- counts:start -->
+**0 of 109 tasks done.** Still open:
+
+| When | You | Claude |
+|---|---:|---:|
+| Now | 8 | 5 |
+| Before the first real trade | 47 | 16 |
+| After the first trades | 14 | 11 |
+| Later | 3 | 5 |
+<!-- counts:end -->
+
+## The road to a trade that runs itself
+
+| Stage | What it means | Your tasks | Claude's tasks |
+|---|---|---|---|
+| 1. Working mail and alerts | PortLess can write, read replies and warn you | Y01 to Y08 | C01 to C04, C37 |
+| 2. A company that may export | Registered, with a bank, licences and an adviser | Y09 to Y37 | C05 |
+| 3. Connected partners | Escrow, inspection, shipping and customs answer for real | Y38 to Y51 | C06 to C13 |
+| 4. Real products and rules | Your products, prices and limits instead of samples | Y52 to Y59 | C14 to C16 |
+| 5. First real trade | One small order, a person watching each step | Y60 to Y64 | C17 to C21 |
+| 6. Hands off, step by step | Switch on one automatic step after another | Y65 to Y72 | C22 to C36 |
+
+## How automatic is each step
+
+| Step of a trade | Built | What still stops it | What stays with a person |
+|---|---|---|---|
+| Find products and markets that pay | Yes, runs on the live app | Your real products (Y52); a reliable timer (Y03, C02) | Nothing |
+| Check buyers and suppliers | Yes | Company registry access (Y43) | A possible sanctions match |
+| Write to buyers, ask suppliers for prices | Yes | Mailbox (Y01), own domain (Y29) | Nothing |
+| Negotiate and agree a price | Yes | Mailbox (Y01) | The final yes, until you allow more |
+| Invoice and contract | Yes | Company details (Y32), contract texts (Y35) | A compliance question |
+| Buyer pays into escrow | Built, tried on a simulator | Tazapay account (Y38) | Nothing |
+| Order from the supplier | Yes | Decision on rupee payment (Y12) | The first orders, until you set limits (Y65) |
+| Inspect the goods | Built, tried on a simulator | QIMA account (Y39) | A failed inspection |
+| Ship | Built, tried on a simulator | Maersk account or forwarder (Y40, Y41) | The booking, until you set limits (Y65) |
+| Customs | Partly: your agent files, PortLess compares | Customs agent (Y42) | Approving the agent's checklist |
+| Pay the supplier | Built, tried on a simulator | Payment route (Y12, Y44) | Every payment, until you set a payment limit (Y65) |
+| Repeat orders | Yes | A first finished trade (Y63) | Nothing, inside your limits |
+
+# Your tasks
+
+## 1. Do these first
+
+- [ ] **Y01 · Make the PortLess mailbox work** `now` `setting`
+  - Why: without it no buyer or supplier can be written to and no reply is read. Nothing else matters until this works.
+  - Do: in the Google account, switch on 2-step verification and create an app password. In Vercel set `IMAP_USER`, `IMAP_PASSWORD`, `GMAIL_SENDER_ADDRESS` and `GMAIL_APP_PASSWORD` (no spaces), then redeploy.
+  - Done when: System Health shows "inbound mail" as running and a test e-mail arrives.
+- [ ] **Y02 · Close the code and change old keys** `now` `account`
+  - Why: both GitHub repositories are public, so anyone can read how you trade.
+  - Do: first check your Vercel plan: its free plan is not meant for business use and may refuse private repositories of a GitHub organisation. Then set portless and portless-ui to private on GitHub. Change the MongoDB password and the other service keys, set the new ones in Vercel, redeploy.
+  - Done when: both repositories say "Private", the live app still deploys, and the old keys no longer work.
+- [ ] **Y03 · Set up a reliable 10-minute timer** `now` `account`
+  - Why: GitHub starts our timers hours late or not at all, so replies and deadlines can wait overnight.
+  - Do: create a random text of 32 characters or more, set it in Vercel as `SCHEDULER_SECRET`, redeploy. At a cron service such as cron-job.org, call `POST https://portless-five.vercel.app/scheduled/watchers` every 10 minutes with the header `Authorization: Bearer <that text>`.
+  - Done when: System Health shows every watcher running after a night with the console closed.
+- [ ] **Y04 · Create the Telegram bot** `now` `account`
+  - Why: approvals, warnings and the daily list reach your phone.
+  - Do: create a bot with @BotFather. Set `HITL_TELEGRAM_BOT_TOKEN` and `HITL_TELEGRAM_CHAT_ID` in Vercel, redeploy. In the console open System Health, press Connect, then Link my Telegram.
+  - Done when: the Test button sends you a message and one approval works from the phone.
+- [ ] **Y05 · Give the GitHub checks their keys** `now` `setting`
+  - Why: the uptime, nightly and after-deploy checks are switched on but have no keys. Two of them show green while checking nothing.
+  - Do: on GitHub, in the repository's Settings, Secrets, Actions, add `PORTLESS_BACKEND_URL`, `HITL_TELEGRAM_BOT_TOKEN`, `HITL_TELEGRAM_CHAT_ID`, `MONGO_URI`, `LLM_GATEWAY_URL`, `LLM_GATEWAY_EMAIL`, `LLM_GATEWAY_PASSWORD` and `LLM_GATEWAY_ACCOUNT_ID`.
+  - Done when: the nightly job sends its summary to Telegram.
+  - After: Y02, Y04
+- [ ] **Y06 · Set the public address and signing keys** `now` `setting`
+  - Why: links in e-mails (private pages, request page, unsubscribe, proof for the escrow firm) need them. Bank details are stored encrypted only with the last key.
+  - Do: in Vercel set `PORTLESS_PUBLIC_BASE_URL` to the backend address. Set `ESCROW_PROOF_LINK_SECRET` to a random text. Set `FIELD_ENCRYPTION_KEY` to what this prints, and keep a safe copy: `python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`.
+  - Done when: the readiness list on System Health shows no warning for these.
+- [ ] **Y07 · Check who may sign in** `now` `setting`
+  - Why: only your people may reach the console, and tokens from other apps must be refused.
+  - Do: in Vercel check `AUTH_GATEWAY_URL`, `AUTH_PORTLESS_EMAILS` (staff list), `FRONTEND_URL` and `PORTLESS_ACCOUNT_ID` (ask the RouteToRich sign-in administrator for the id).
+  - Done when: a staff member can sign in and any other account is refused.
+- [ ] **Y08 · Check whether the RoDTEP export refund goes on** `now` `check`
+  - Why: the notified rates run out on 2026-12-31. If they were extended, the refund adds to your margin; if not, it must not be counted.
+  - Do: ask your accountant or read the DGFT notice. Then press "Refresh prices" on the radar and confirm the rates you may claim.
+  - Done when: the radar shows confirmed rates, or none.
+
+## 2. Decisions only you can take
+
+- [ ] **Y09 · Legal form and state of the company** `first trade` `decision`
+  - Why: every registration, account and contract is made in this name.
+  - Do: talk to a chartered accountant. Recommended: private limited (needs two people). If you are alone: a One Person Company. A sole proprietorship is quicker but escrow firms and foreign buyers trust it less.
+- [ ] **Y10 · Which products first** `first trade` `decision`
+  - Why: it decides which export board you join and which licences you need.
+  - Do: choose one or two product lines, for example basmati (APEDA) or spices (Spices Board).
+- [ ] **Y11 · Which countries first** `first trade` `decision`
+  - Why: fewer countries mean fewer rules and safer payments.
+  - Do: pick three to five with low payment risk and low duty for your product. The country profiles in the console help. Look again twice a year.
+- [ ] **Y12 · How suppliers are paid, and in which currency** `first trade` `decision`
+  - Why: today PortLess would pay Indian suppliers in dollars through Payoneer. Buying from an Indian supplier is normally a rupee purchase with GST, so this may not be allowed.
+  - Do: ask your accountant and lawyer. Decide the payment route (Indian bank transfer or payment gateway) and whether the purchase order is written in rupees.
+- [ ] **Y13 · Who approves money, and your limits** `first trade` `decision`
+  - Why: these limits are what lets PortLess act alone safely.
+  - Do: name who approves payments, who handles compliance and who stands in. Choose the amount above which two people must approve (suggested 25,000 USD) and the most you will risk per buyer, country and in total. Set `FOUR_EYES_THRESHOLD_USD`, `AUTH_MONEY_APPROVER_EMAILS`, `AUTH_COMPLIANCE_OFFICER_EMAILS` and `EXPOSURE_MAX_*_USD` in Vercel. Leave `AUTONOMY_MONEY_CEILING` at L1.
+- [ ] **Y14 · Who brings goods to the port** `first trade` `decision`
+  - Why: if you buy at the mill, you need a truck, real truck rates and an e-way bill.
+  - Do: recommended at the start: buy only "FOB", so the supplier delivers to the port.
+- [ ] **Y15 · Rules for unusual cases** `first trade` `decision`
+  - Why: PortLess needs your rule before it can handle these alone.
+  - Do: decide: a buyer pays too much into escrow (suggested: refund the rest); an inspection during production fails; a second inspection fails; part of the goods is bad; the buyer clears the goods late; space on the ship is booked before or after loading.
+- [ ] **Y16 · Careful or wide start** `first trade` `decision`
+  - Why: these switches are built but wait for your choice.
+  - Do: suggested: write only to checked buyers (`OUTREACH_VERIFIED_ONLY`), ask all suppliers, close untouched prospects after 60 days (`PROSPECT_CLEANUP_ENABLED`), aim for a 12 % margin and never below 8 %, first orders up to 150,000 USD.
+- [ ] **Y17 · Other ways to pay and other currencies** `grow` `decision`
+  - Why: many larger buyers pay only by letter of credit, or want prices in their own currency.
+  - Do: decide after the first trades whether to accept a bank-confirmed letter of credit, and which currencies.
+- [ ] **Y18 · Pay for proof that a buyer imports the product** `grow` `decision`
+  - Why: today a checked buyer is a real company with a working mailbox, not a proven importer.
+  - Do: compare paid import records (Volza, ImportGenius), a bigger Apify plan, or our own reader for public US records.
+- [ ] **Y19 · Rules when several suppliers fill one order** `grow` `decision`
+  - Why: the feature is ready and switched off.
+  - Do: with your lawyer: how long a firm offer binds, what the buyer is told, one or several Shipping Bills. Suggested: at most two suppliers, same grade.
+
+## 3. Company, licences and bank
+
+- [ ] **Y20 · Hire a chartered accountant** `first trade` `paper`
+  - Why: this person does most of this section for you.
+  - Do: ask for company formation, GST, IEC, export refunds, books and tax. Add a company secretary for the yearly filings.
+- [ ] **Y21 · Register the company** `first trade` `paper`
+  - Why: escrow firms, banks and inspectors only accept a registered business.
+  - Do: digital signatures for every director, name check, then the MCA form SPICe+. You receive the certificate, PAN and TAN. After that: auditor within 30 days, start-of-business declaration within 180 days. With partners, also sign a founders' agreement.
+  - After: Y09, Y20
+- [ ] **Y22 · Registered office** `first trade` `paper`
+  - Why: the address is on every document, and a GST officer may visit.
+  - Do: rental agreement or proof of ownership, owner's consent, a recent bill, a name board. Ask whether the state needs a shop licence and professional tax.
+- [ ] **Y23 · GST number and the yearly LUT** `first trade` `paper`
+  - Why: with the LUT you export without paying GST first. It must be renewed every April.
+  - After: Y21, Y22
+- [ ] **Y24 · IEC, the export licence number** `first trade` `paper`
+  - Why: no export without it. It must be confirmed every year between April and June.
+  - Do: apply on dgft.gov.in with the company PAN.
+  - After: Y21
+- [ ] **Y25 · Company bank account for foreign money** `first trade` `account`
+  - Why: export money must arrive at a bank licensed for foreign exchange.
+  - Do: open a current account and a dollar (EEFC) account at such a bank. Ask for the AD code, SWIFT details, export credit and a way to fix the exchange rate.
+  - After: Y21, Y23, Y24
+- [ ] **Y26 · Customs registration at the ports** `first trade` `paper`
+  - Why: without the bank's AD code at the port, no Shipping Bill can be filed.
+  - Do: register on icegate.gov.in and have the AD code recorded at each port you use.
+  - After: Y24, Y25
+- [ ] **Y27 · Export board and product licences** `first trade` `paper`
+  - Why: spices need the Spices Board, basmati and farm products need APEDA. Food needs an FSSAI licence, and plants a quarantine registration.
+  - Do: join the board for your products (Y10). Ask the accountant which FSSAI licence a trading exporter needs. Udyam (MSME) registration is free, do it at the same time.
+  - After: Y10, Y24
+- [ ] **Y28 · Legal opinion on the money route** `first trade` `check`
+  - Why: export money through Tazapay or Escrow.com must follow the foreign-exchange rules, and the bank must issue its proof for each shipment.
+  - Do: ask the bank and a lawyer about receipts and refunds. Ask the accountant about the 0.1 % GST rate for exporters, tax deducted on supplier payments, and invoice numbering.
+- [ ] **Y29 · Own domain and business e-mail** `first trade` `account`
+  - Why: first e-mails from a private Gmail land in spam and look unserious.
+  - Do: buy the domain, open mailboxes for trade, accounts and inspections, set SPF, DKIM and DMARC. Then set `PORTLESS_EMAIL_DOMAIN` and move the mail settings of Y01 to the new address.
+- [ ] **Y30 · Website** `first trade` `account`
+  - Why: escrow firms, banks and buyers look at it before they answer.
+  - Do: who you are, products, how an order works, address, registration numbers, privacy policy, terms. Link the PortLess request page on it.
+  - After: Y29
+- [ ] **Y31 · Business phone and WhatsApp number** `first trade` `account`
+  - Why: many suppliers answer only there. Use a number that is not yet in WhatsApp if PortLess will send from it (Y49).
+- [ ] **Y32 · Enter the company details in PortLess** `first trade` `setting`
+  - Why: until then invoices, contracts and customs papers are marked DRAFT.
+  - Do: in Vercel fill the `PORTLESS_*` settings listed in `.env.example`: legal name, address, IEC, GSTIN, PAN, LUT, AD code, who signs, website, phone, contract law. Then record IEC and LUT with their expiry dates in the console.
+  - Done when: a test invoice shows no DRAFT banner.
+  - After: Y21, Y23, Y24, Y25
+- [ ] **Y33 · Customs agent under contract** `first trade` `account`
+  - Why: the agent files the Shipping Bill. PortLess already sends the papers and gives the agent a page of its own.
+  - Do: choose a licensed agent at your port. Give Claude the firm, e-mail, licence and expiry date, or enter them yourself once C37 is done.
+- [ ] **Y34 · Insurance** `first trade` `account`
+  - Why: goods can be lost at sea, and a buyer can fail to pay.
+  - Do: open marine cargo policy with an insurer or broker (`PORTLESS_MARINE_POLICY`), and ECGC cover against unpaid exports. Give Claude the real premium rates.
+- [ ] **Y35 · Lawyer reads the contracts and rules** `first trade` `check`
+  - Why: these texts bind you.
+  - Do: sales contract, supplier terms, yearly agreement, privacy policy, customer checks (KYC and anti-money-laundering), blocked-country lists, how long records are kept, and which countries allow a first e-mail to a company you do not know. Ask that the inspection result is final for the payment stages. Ask the bank whether our sanctions check is enough for it.
+- [ ] **Y36 · Calendar of yearly duties** `first trade` `paper`
+  - Why: a missed renewal stops exports.
+  - Do: with the accountant, one calendar with an owner per date: GST returns, LUT, IEC, board membership, company filings, tax, insurance, digital signatures.
+- [ ] **Y37 · Accounting software** `first trade` `account`
+  - Why: PortLess can export its books to Tally or Zoho.
+  - Do: open it with your accountant and agree the account names.
+
+## 4. Accounts with partners
+
+After each one: put the keys in Vercel, redeploy, and press "Check sign-in" on System Health. Then tell Claude, who runs the trial.
+
+- [ ] **Y38 · Tazapay (escrow)** `first trade` `account`
+  - Why: it holds the buyer's money until each step is proven. This is the heart of a safe trade.
+  - Do: open a business account. Start with the test keys: `TAZAPAY_API_KEY`, `TAZAPAY_API_SECRET`, `TAZAPAY_WEBHOOK_SECRET`, `TAZAPAY_ENV=sandbox`. Ask Tazapay: can one escrow pay out in four stages, who starts each payout, what the events are called, fees, and which proof they accept. Until Escrow.com is open, set `ESCROW_PROVIDERS_ENABLED=tazapay`.
+  - After: Y21, Y30
+- [ ] **Y39 · QIMA (inspection)** `first trade` `account`
+  - Why: an independent inspector is what releases most of the money.
+  - Do: open a client account with API access. Set `QIMA_API_ACCESS_TOKEN`, `QIMA_ACCOUNT` and `QIMA_PASSWORD`. Ask for the product numbers, the right sampling level for your goods, and the number for an inspection before customs (`QIMA_SERVICE_TYPE_PEO`).
+  - After: Y21
+- [ ] **Y40 · Maersk (shipping)** `first trade` `account`
+  - Why: PortLess books, tracks and reads the bill of lading there.
+  - Do: customer account plus an app on developer.maersk.com. Set the `MAERSK_*` keys, contract number and service code. Ask for the sign-in fields, the message format and how shipping instructions are sent.
+  - After: Y21
+- [ ] **Y41 · One freight forwarder** `first trade` `account`
+  - Why: for other shipping lines and to compare prices. Forwarders can answer by e-mail or on their own page; no API is needed.
+  - Do: choose one or two forwarders and ask for rates on your first routes. Give Claude their names, e-mails and routes, or enter them yourself once C37 is done. The sea-freight estimates are too low today. A Cogoport or Freightos key is optional.
+- [ ] **Y42 · Customs filing: agent or direct** `first trade` `decision`
+  - Why: direct filing (ICEGATE) needs special access.
+  - Do: suggested: the agent files, and you leave `ICEGATE_API_KEY` empty.
+  - After: Y33
+- [ ] **Y43 · API Setu (company registry checks)** `first trade` `account`
+  - Why: it answers whether a supplier's GST number is real. Until then every supplier shows "unchecked".
+  - Do: subscribe to the GSTN taxpayer service on apisetu.gov.in, set `API_SETU_KEY`, and send Claude the exact web address from its page (not the key).
+- [ ] **Y44 · Supplier payment account** `first trade` `account`
+  - Why: the last step of every trade.
+  - Do: open what you decided in Y12. Until it is connected, pay from the bank and use "Record payment" in the console.
+  - After: Y12, Y25
+- [ ] **Y45 · Google Drive for documents** `first trade` `account`
+  - Why: a safe, readable place for invoices and certificates. Until then they are kept in the database.
+  - Do: create an OAuth client in Google Cloud, run `python scripts/google_drive_authorize.py` once, set the three `GOOGLE_DRIVE_*` keys.
+- [ ] **Y46 · Database backup and model budget** `first trade` `setting`
+  - Why: the database holds every deal and payment.
+  - Do: in MongoDB Atlas switch on continuous backup. Set a monthly budget and warning for the shared model gateway.
+- [ ] **Y47 · Free data keys** `first trade` `account`
+  - Why: better prices on the radar before anyone has quoted.
+  - Do: `DATA_GOV_IN_API_KEY` (Indian market prices, the most useful), `COMTRADE_SUBSCRIPTION_KEY`, `CENSUS_API_KEY`, `MACMAP_API_KEY`, `TAVILY_API_KEY`. `.env.example` says where to get each.
+- [ ] **Y48 · Apify budget** `grow` `setting`
+  - Why: one full scan uses up the 40 runs a day, so company checks wait until tomorrow. A full day has cost well under one US dollar.
+  - Do: raise `APIFY_MAX_RUNS_PER_DAY` and keep a daily money limit in `APIFY_MAX_USD_PER_DAY`.
+- [ ] **Y49 · WhatsApp Business** `grow` `account`
+  - Why: buyers and suppliers get news where they read it.
+  - Do: follow the four steps in `docs/operations/OPERATOR_GUIDE.md` (verify the business at Meta, number, message template per language, keys).
+  - After: Y21, Y31
+- [ ] **Y50 · Escrow.com and more inspectors** `later` `account`
+  - Why: more choice for the buyer.
+  - Do: only when a buyer asks: `ESCROW_COM_*` keys, or the booking addresses of SGS and Bureau Veritas.
+- [ ] **Y51 · Government and trade portals** `grow` `account`
+  - Why: free enquiries from buyers.
+  - Do: register on trade.gov.in and indianbusinessportal.in, list your products and give the trade mailbox. IndiaMART, TradeIndia and Alibaba are optional.
+  - After: Y24, Y29
+
+## 5. Your products and prices
+
+- [ ] **Y52 · Enter your real products** `first trade` `data`
+  - Why: scans, e-mails and the request page all use this list. It is empty on the live app, so the scanner works with samples.
+  - Do: on the Catalogue page add product, HS code, countries, usual quantity, container size, packing, quality and QIMA product number.
+  - After: Y10, Y11
+- [ ] **Y53 · Confirm that each product may be exported** `first trade` `check`
+  - Why: rules change often. Every code shows "unconfirmed" today.
+  - Do: check each HS code against the DGFT list with your customs agent and confirm it on the radar. Name one person who looks at new notices every week.
+- [ ] **Y54 · What each country asks for** `first trade` `data`
+  - Why: goods without the right paper are stopped at the port.
+  - Do: check what PortLess has collected per product and country (health certificate, pesticide limits, halal, food registration) with your agent and buyer.
+- [ ] **Y55 · Confirm the export refunds you may claim** `first trade` `check`
+  - Why: refunds count as income only after you confirm them.
+  - Do: go through the proposed RoDTEP and drawback rates with your accountant.
+- [ ] **Y56 · Clean the company list** `first trade` `data`
+  - Why: wrong or double companies cost time and look bad.
+  - Do: on Buyers & Suppliers press "Clean directory" once, merge the duplicates it shows, and check companies before use. Close one of any two prospects for the same product and country.
+- [ ] **Y57 · Give PortLess first real prices** `grow` `data`
+  - Why: the first estimates are better with a few true prices.
+  - Do: enter a few supplier quotes and buyer prices you already know.
+- [ ] **Y58 · A native speaker reads each language** `first trade` `check`
+  - Why: Claude wrote the Arabic, Hindi and Tamil pages.
+  - Do: one person per language opens the request page and one buyer page and notes what sounds wrong.
+- [ ] **Y59 · Show that you exist** `grow` `account`
+  - Why: buyers look you up before the first reply.
+  - Do: LinkedIn page, Google Business Profile, a one-page company profile, letterhead and stamp, a D-U-N-S number (free).
+
+## 6. The first real trade
+
+- [ ] **Y60 · People and practice** `first trade` `check`
+  - Why: the first problem should not be the first practice.
+  - Do: everyone who approves plays through one test deal, reads `docs/operations/OPERATOR_GUIDE.md` and tries the Kill Switch once. Repeat the Kill Switch test every month.
+  - After: Y13
+- [ ] **Y61 · Your check before each order** `first trade` `check`
+  - Why: five minutes that protect the whole amount.
+  - Do: before you approve a purchase order: both sides checked, export allowed, address complete, inspection agreed, money in escrow, margin above your floor.
+- [ ] **Y62 · Switch to production** `first trade` `setting`
+  - Why: PortLess then refuses to start with a missing safety setting.
+  - Do: when the readiness list on System Health shows no red line, set `ENV_PROFILE=production` and the providers to their live keys.
+  - After: Y32, Y38, Y39, Y40, Y44, C06
+- [ ] **Y63 · One small real order** `first trade` `check`
+  - Why: only a real trade shows what is still missing.
+  - Do: a small lot, a buyer and a supplier you know, every step approved by hand. Write down each time you had to step in.
+  - Done when: the supplier is paid and your profit is in the bank.
+  - After: Y53, Y61, Y62
+- [ ] **Y64 · Go through the notes with Claude** `first trade` `check`
+  - Why: each note becomes a fix or an automatic step.
+  - After: Y63
+
+## 7. Let PortLess do more
+
+Do these one by one, each after a few trades without a surprise.
+
+- [ ] **Y65 · Set limits on a deal** `grow` `setting`
+  - Why: inside your limits PortLess goes ahead; outside it asks.
+  - Do: on the deal page, "Deal limits": lowest margin, highest cost, and later the highest single payment.
+  - After: Y64
+- [ ] **Y66 · Say yes when PortLess asks to do a step alone** `grow` `decision`
+  - Why: after 20 unchanged approvals on 3 deals it offers this, on Telegram and on Autonomy Settings. It never offers payments or legal questions.
+- [ ] **Y67 · Read a sample of its e-mails every week** `grow` `check`
+  - Why: you see early when wording or prices drift.
+- [ ] **Y68 · Let good opportunities start by themselves** `grow` `setting`
+  - Why: today a person presses "Start prospect".
+  - Do: set `AUTO_DEAL_FROM_OPPORTUNITY_ENABLED=true` with a high minimum score.
+  - After: Y48, Y64
+- [ ] **Y69 · Standing orders and yearly agreements** `grow` `setting`
+  - Why: repeat trades with known partners need the least work.
+  - Do: on a finished deal choose "Standing order" or "Yearly agreement".
+  - After: Y35, Y63
+- [ ] **Y70 · Several suppliers for one order** `grow` `setting`
+  - Why: larger orders than one mill can fill.
+  - Do: switch it on at a prospect.
+  - After: Y19, Y64
+- [ ] **Y71 · Use good results to win buyers** `later` `account`
+  - Do: short case studies with written consent, trade fairs, quality certificates, trademark, start-up and state support, liability insurance, courier account for samples.
+- [ ] **Y72 · New income ideas** `later` `decision`
+  - Do: consider paid-later finance with a partner, insurance commission, a discount for paying suppliers early, combining small orders, referral fees.
+
+# Claude's tasks
+
+## A. Can start now
+
+- [ ] **C01 · Make the GitHub checks honest** `now` `build`
+  - Why: a check without keys must turn red, not green. The sign-in token they expect also expires within the hour.
+  - Do: fail when a key is missing; sign in the way the scheduled scans do, without a stored token.
+  - Done when: a broken app turns the check red and sends a Telegram message.
+- [ ] **C02 · Let the timer of Y03 start the scans too** `now` `build`
+  - Why: the scans have a GitHub timer that has not fired yet; the one run so far was started by hand. Private repositories also have limited free GitHub minutes.
+  - Do: accept the timer's key for scans, then run the GitHub timers less often.
+- [ ] **C03 · Decide how events survive a crash on Vercel** `now` `check`
+  - Why: the old plan (NATS) needs a server that runs all the time; Vercel does not have one. A recovery job already picks up most half-done work.
+  - Do: test a crash at each step. Then either drop NATS from the readiness list or propose a small server. The live approval updates get the same test.
+- [ ] **C04 · Replay all 15 full test trades with the model** `now` `test`
+  - Why: only two of them ran after the latest large changes. Include the two where a supplier is replaced.
+- [ ] **C37 · A screen for customs agents and forwarders** `now` `build`
+  - Why: their pages work, but the console has no place to add these companies. Without one, nobody gets a link.
+  - Do: add, change and remove both on one page, with licence dates and routes.
+
+## B. After your part
+
+- [ ] **C05 · Purchase order and payment in rupees** `first trade` `build`
+  - Why: follows your decision on supplier payment. Includes the exchange-rate rule on the documents.
+  - After: Y12
+- [ ] **C06 · Trial with Tazapay's test system** `first trade` `test`
+  - Why: our simulator follows their public papers; only their system shows the truth.
+  - Do: open, pay, pay too little, prove each stage, pay out, refund, expire, signed messages.
+  - After: Y38
+- [ ] **C07 · Trial with QIMA** `first trade` `test`
+  - Do: book, inspect, read the report, cancel.
+  - After: Y39
+- [ ] **C08 · Trial with Maersk** `first trade` `test`
+  - Do: check sign-in, booking fields, messages, tracking and shipping instructions. Send the instructions automatically if Maersk allows it.
+  - After: Y40
+- [ ] **C09 · Connect the GST check for real** `first trade` `build`
+  - Why: the address in the code is a guess.
+  - After: Y43
+- [ ] **C10 · Connect the supplier payment route** `first trade` `build`
+  - After: Y12, Y44
+- [ ] **C11 · Try mail, Telegram, Drive and sign-in live** `first trade` `test`
+  - Do: send, reply, attachment, Arabic text, unsubscribe; approve from the phone; store a document; refuse a wrong account.
+  - After: Y01, Y04
+- [ ] **C12 · Check the new price sources on live data** `first trade` `test`
+  - Do: Indian market prices, trade statistics and freight quotes, once the keys are set. Replace the freight, truck and insurance estimates with your real rates.
+  - After: Y41, Y47
+- [ ] **C13 · Trial of WhatsApp and Escrow.com** `grow` `test`
+  - After: Y49, Y50
+- [ ] **C14 · Set your rules in the code** `first trade` `build`
+  - Why: overpaid escrow, failed inspection during production, partly bad goods, and booking before loading follow your decision.
+  - After: Y15
+- [ ] **C15 · Track the last paper certificates** `first trade` `build`
+  - Do: insurance and fumigation certificates, e-way bill, and who hands over the original bill of lading and when.
+- [ ] **C16 · India's official warning lists** `first trade` `build`
+  - Why: the DGFT denied list is loaded by hand today. Read it and the other Indian lists automatically.
+
+## C. Safety before real money
+
+- [ ] **C17 · Finish the automatic test cases** `first trade` `test`
+  - Why: 216 of 1,076 test runs still had a step nobody had automated (last full count 2026-11-20). Money, crash and two-people-at-once cases first.
+- [ ] **C18 · Run the browser tests on every change** `first trade` `test`
+  - Why: 79 run today, but only when started by hand. Add the missing forms and the new pages (private pages, Today, requests, agreements).
+- [ ] **C19 · Security test** `first trade` `test`
+  - Do: sign-in bypass, one company reading another's deal, forged messages, tricks hidden in e-mails and files, limits against floods.
+- [ ] **C20 · Tests on a real database, under load and during failures** `first trade` `test`
+  - Do: many deals at once, two people on one approval, a provider that is down or answers twice, long waits, restore from backup.
+- [ ] **C21 · Fixed samples of every document and e-mail** `first trade` `test`
+  - Why: any change to an invoice or contract is then seen before it goes out. Includes how e-mails look in Gmail and Outlook.
+
+## D. Make it more automatic and more profitable
+
+- [ ] **C22 · Turn the notes of the first trade into automatic steps** `grow` `build`
+  - After: Y64
+- [ ] **C23 · Several products in one order** `grow` `build`
+  - Why: buyers often order a list, such as two rice grades and three pack sizes. Price, papers, inspection and containers per line.
+- [ ] **C24 · Better view of orders with several suppliers** `grow` `build`
+  - Do: status per supplier on the deal board and in the evidence file; cheapest container choice per supplier; sell one supplier's extra stock to a second buyer.
+- [ ] **C25 · Container tracking for every shipping line** `grow` `build`
+  - Why: only Maersk is tracked automatically. Our Apify tracker can now use free carrier keys, but the app still treats it as refused.
+  - Do: pass the free keys for Hapag-Lloyd and CMA CGM, try real containers, switch it on and note which lines still need another way.
+- [ ] **C26 · Phone and keyboard check of the whole console** `grow` `build`
+  - Why: the new pages work on the phone; the older ones were made for a desktop.
+- [ ] **C27 · Check the improved buyer search on live results** `grow` `test`
+  - Why: contact persons, product range, legal-notice page, local-language search and the country filter are built in our reader and in the app. Nobody has checked yet how good the results are.
+  - Do: one scan for two products in three countries, then read 20 companies by hand and repair what is wrong or missing.
+- [ ] **C28 · Use the last risk facts per company** `grow` `build`
+  - Why: company age, bad press and foreign registers are already used in the check. Refused shipments and export-board registration are read by our reader, but the app does not use them.
+- [ ] **C29 · Fresher market numbers** `grow` `build`
+  - Do: use the lower duty India pays under trade agreements for every market, add Dubai customs data, and ITC Trade Map if its terms allow it.
+- [ ] **C30 · Repair or retire weak data readers** `later` `build`
+  - Do: importer lists, business directories, local business, food tenders, mandi traders, competitor customers, US importers, customs agents, sample couriers.
+- [ ] **C31 · Combine shipments** `later` `build`
+  - Do: orders with the same route and week in one booking; shared containers only after legal advice.
+- [ ] **C32 · Prices in the buyer's currency** `later` `build`
+  - After: Y17
+- [ ] **C33 · Example trades with real numbers** `grow` `test`
+  - Why: five worked trades, used for training, tests and the pilot.
+- [ ] **C34 · Keep the code healthy** `later` `test`
+  - Do: test coverage back to 95 %, type checks on the money parts, tests that the tests catch mistakes, a test system next to the live one, a short report per release, a test for every bug fixed.
+- [ ] **C35 · One view of errors** `grow` `build`
+  - Why: warnings reach Telegram, but there is no picture of error rates per partner.
+- [ ] **C36 · Better knowledge search** `later` `build`
+  - Do: let the shared knowledge service find relations between companies and products with the model instead of fixed patterns.
+
+# Already built
+
+- **Finding trades:** scans, a radar ranked by expected profit with real prices, company checks, buyer and supplier list, prospect desk.
+- **Selling and buying:** first e-mails, price requests, negotiation with a price floor, matching, several suppliers per order, reorders, standing orders, yearly agreements.
+- **Papers:** invoice, purchase order and 13 trade documents on one design, compared with each other and with the files partners send.
+- **Money:** staged escrow, two-person approval, payout limits, books in Tally and Zoho layout, daily comparison with the providers.
+- **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
+- **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
+- **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,529 automatic tests.
+
+# How to keep this up to date
+
+- **You:** open `TRACKER.html` in a browser and tick what is done. The ticks stay in that browser. Press "Copy my changes" and paste them to Claude, who updates both files.
+- **Claude:** `python -X utf8 scripts/tracker.py done Y01 C03` marks tasks and rebuilds the page, `open Y01` takes a mark back, `build` rebuilds after an edit. A test fails when the page and this file differ.
+- **Old lists:** `todo`, `todo1.txt`, `needed/todo` and `PRODUCTION_TRACKER.md` were merged here on 2026-12-31. Their full wording is in the git history: `git show a6a7d75:todo`. Detailed instructions for the four data readers that are still missing are in `docs/integrations/APIFY_ACTORS_TO_BUILD.md`.

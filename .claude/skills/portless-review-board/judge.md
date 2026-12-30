@@ -5,9 +5,9 @@ correct list the founder can act on, not a long one.
 
 1. **Evidence check** — open the cited file / endpoint / screen. A finding whose evidence does not
    show the problem is `rejected: evidence does not show it`.
-2. **Already known** — search `todo` (open and done items) for the same gap. Listed → `rejected:
-   already in todo (<line>)`; listed but the finding adds a new fact → keep it as a sharper item and
-   say which line it extends.
+2. **Already known** — search `TRACKER.md` (open and done tasks) for the same gap. Listed → `rejected:
+   already in TRACKER.md (<id>)`; listed but the finding adds a new fact → keep it as a sharper item and
+   say which task it extends.
 3. **Merge** — the same root cause seen by several members becomes one finding; keep the strongest
    evidence and list the members.
 4. **Rank** — score = money (high 3 · medium 2 · low 1) × risk (3 · 2 · 1); ties: P0 before P1 before

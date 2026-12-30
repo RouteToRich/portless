@@ -2,7 +2,7 @@
 
 **Who you are.** You get the goods from the mill to the buyer's port: inspection, container, carrier, customs, documents, delivery.
 
-**Read first:** `services/shield_link/`, `shared/orchestration/deal_watcher.py`, `shared/orchestration/notifications.py` — plus `CLAUDE.md` and the open and done items of `todo`.
+**Read first:** `services/shield_link/`, `shared/orchestration/deal_watcher.py`, `shared/orchestration/notifications.py` — plus `CLAUDE.md` and the open and done tasks of `TRACKER.md`.
 
 **Checklist** (go through every point; a point with nothing wrong gets no finding):
 1. QC: goods-ready date, facility address, inspection phases, re-inspection, result handling (`shared/orchestration/qc_*`, `services/shield_link/qc.py`)

@@ -1,7 +1,7 @@
 # PortLess — "Completely Automatic Merchant Trading" Gap Analysis
 
 Date: 2026-10-19 · Updated: 2026-10-23 (§4.4 — identification on own Apify actors, money chain) · Scope: repository root (all services + `shared/orchestration/`), `ui/`
-Companion docs: `PRODUCTION_TRACKER.md` (execution backlog), `CLAUDE.md` (architecture), `workflow.md`
+Companion docs: `TRACKER.md` (execution backlog), `CLAUDE.md` (architecture), `workflow.md`
 
 ---
 
@@ -94,7 +94,7 @@ needs an operator.
 human is still the default. All of them are policy-switchable (2 by config, the rest by the
 autonomy policy) except money movement, which is capped at L1 — "ask, auto-approve on
 timeout only if you explicitly configure `default_on_timeout=APPROVE`" — until the ledger
-and four-eyes work in `PRODUCTION_TRACKER.md` P1-6 / P1-11 exists.
+and four-eyes work in `TRACKER.md` P1-6 / P1-11 exists.
 
 ---
 
@@ -124,7 +124,7 @@ and four-eyes work in `PRODUCTION_TRACKER.md` P1-6 / P1-11 exists.
 | `shared/config.py` | `auto_deal_*` settings |
 | `app.py` | loads the policy at startup; starts/stops the deal watcher |
 | `portless-ui/src/pages/AutonomySettings.tsx`, `portless-ui/src/api/endpoints.ts` | page wired to the backend; shows effective level + source, money badge, per-deal-profile badge, unsaved-change state |
-| `CLAUDE.md`, `PRODUCTION_TRACKER.md`, `.env.example` | documentation of all of the above |
+| `CLAUDE.md`, `TRACKER.md`, `.env.example` | documentation of all of the above |
 
 ### 4.3 Tests
 

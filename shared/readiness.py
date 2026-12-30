@@ -1,4 +1,4 @@
-"""Production readiness gate (PRODUCTION_TRACKER P1-1).
+"""Production readiness gate (``GET /health/readiness``).
 
 The pipeline degrades gracefully everywhere — stub connectors, log-only
 e-mail, in-memory stores, an in-process bus — which is exactly right for

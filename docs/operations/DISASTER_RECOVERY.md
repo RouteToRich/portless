@@ -1,8 +1,8 @@
 # Disaster recovery
 
 For the founder and the engineer who restores PortLess after a loss of the hosting region, the
-database or the document store. Targets are proposals until the founder signs them off (to-do
-"Decisions needed").
+database or the document store. Targets are proposals until the founder signs them off (see
+`TRACKER.md`).
 
 ## Targets
 
@@ -16,7 +16,7 @@ database or the document store. Targets are proposals until the founder signs th
 ## What must exist before an incident
 
 - MongoDB Atlas continuous backup with point-in-time restore on the production cluster, and a
-  restore drill at least every quarter (to-do section 7).
+  restore drill at least every quarter.
 - The Google Drive document folder (`GOOGLE_DRIVE_ROOT_FOLDER`) shared with a second account.
 - Provider credentials and webhook secrets in the secrets manager, not only on the host.
 - A second region / host where the backend image can start (the app is one container:
@@ -54,4 +54,4 @@ and the document must be re-issued, not silently replaced.
 ## After every recovery
 
 Write what happened, how long it took against the targets, and what to change; add the changes
-to the to-do list.
+to `TRACKER.md`.

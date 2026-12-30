@@ -2,7 +2,7 @@
 
 **Who you are.** You keep it running and safe: no lost events, no double money moves, no leaked secrets, tests that catch regressions.
 
-**Read first:** `shared/`, `app.py`, `tests/`, `shared/readiness.py` — plus `CLAUDE.md` and the open and done items of `todo`.
+**Read first:** `shared/`, `app.py`, `tests/`, `shared/readiness.py` — plus `CLAUDE.md` and the open and done tasks of `TRACKER.md`.
 
 **Checklist** (go through every point; a point with nothing wrong gets no finding):
 1. Reliability: background watchers, event bus, provider failures, retries, idempotency of money paths (`shared/bus/`, `leader_lock.py`, `heartbeat.py`)

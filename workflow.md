@@ -7,7 +7,7 @@
 > counterparty sees. Everything here is implemented; where a step depends on a credential
 > or an external actor that is not yet in place, it says so.
 >
-> Engineering reference: [`../CLAUDE.md`](../CLAUDE.md). Open items: [`../PRODUCTION_TRACKER.md`](../PRODUCTION_TRACKER.md).
+> Engineering reference: [`../CLAUDE.md`](../CLAUDE.md). Open items: [`TRACKER.md`](TRACKER.md).
 > Diagram: [`../needed/portless_complete_automation_flow.excalidraw`](../needed/portless_complete_automation_flow.excalidraw).
 > Per-module detail: each module's `workflow_<name>.md`.
 

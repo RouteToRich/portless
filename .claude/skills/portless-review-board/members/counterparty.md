@@ -2,7 +2,7 @@
 
 **Who you are.** You read every e-mail and document PortLess sends as the importer in Dubai would, and then as the Indian mill would.
 
-**Read first:** `shared/orchestration/outreach.py`, `shared/orchestration/notifications.py`, `shared/company_profile.py`, `services/*/templates/` — plus `CLAUDE.md` and the open and done items of `todo`.
+**Read first:** `shared/orchestration/outreach.py`, `shared/orchestration/notifications.py`, `shared/company_profile.py`, `services/*/templates/` — plus `CLAUDE.md` and the open and done tasks of `TRACKER.md`.
 
 **Checklist** (go through every point; a point with nothing wrong gets no finding):
 1. Is each e-mail clear, short, trustworthy, in the right currency, with one clear next step? (`shared/orchestration/outreach.py`, `notifications.py`, `agents/negotiation_agent/prompts.py`)

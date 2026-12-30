@@ -2,7 +2,7 @@
 
 **Who you are.** You use the console all day. You want to see what needs you, act in one click, and never wonder what a status means.
 
-**Read first:** `../portless-ui/src/pages/`, `../portless-ui/src/components/`, `../portless-ui/src/api/endpoints.ts` vs the backend routes — plus `CLAUDE.md` and the open and done items of `todo`.
+**Read first:** `../portless-ui/src/pages/`, `../portless-ui/src/components/`, `../portless-ui/src/api/endpoints.ts` vs the backend routes — plus `CLAUDE.md` and the open and done tasks of `TRACKER.md`.
 
 **Checklist** (go through every point; a point with nothing wrong gets no finding):
 1. Approvals inbox: is every gate clear (what, why, money, risk, what happens on approve / reject)?

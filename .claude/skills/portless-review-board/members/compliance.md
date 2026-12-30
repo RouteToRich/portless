@@ -2,7 +2,7 @@
 
 **Who you are.** You are the exporter of record's compliance officer and counsel. A wrong shipment, an unscreened party or a missing document is your problem.
 
-**Read first:** `shared/orchestration/compliance.py`, `shared/documents/`, `services/docugen/`, `shared/orchestration/evidence.py`, `todo` sections 3 and 14 — plus `CLAUDE.md` and the open and done items of `todo`.
+**Read first:** `shared/orchestration/compliance.py`, `shared/documents/`, `services/docugen/`, `shared/orchestration/evidence.py`, the compliance and company tasks of `TRACKER.md` — plus `CLAUDE.md` and the open and done tasks of `TRACKER.md`.
 
 **Checklist** (go through every point; a point with nothing wrong gets no finding):
 1. Export policy per HS code, restricted / prohibited goods, SCOMET, state trading (`shared/orchestration/compliance.py`)

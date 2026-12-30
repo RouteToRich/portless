@@ -7,7 +7,7 @@ Questions a real export trade raises, from finding the product to the last payou
 - **Status:** ✅ covered · 🟡 partly covered · ❌ gap · ➖ not applicable / decided out of scope
 - **Where:** the module, endpoint, gate or test that answers it (for example `supplier_commitment.py`, `CONFIRM_PI_ACCEPTANCE`, `tests/test_packing.py`), or the to-do item a gap goes to.
 
-Write the answer on the line under the question, for example `↳ ✅ shared/orchestration/packing.py · tests/test_packing.py`. Gaps go into `todo` with their ID.
+Write the answer on the line under the question, for example `↳ ✅ shared/orchestration/packing.py · tests/test_packing.py`. Gaps go into `TRACKER.md` with their ID.
 
 **Two parts.**
 

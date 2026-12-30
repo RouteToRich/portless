@@ -1,4 +1,4 @@
-"""The review-board skill: briefs exist and accepted findings land in `todo` once
+"""The review-board skill: briefs exist and accepted findings land in TRACKER.md once
 (.claude/skills/portless-review-board)."""
 from __future__ import annotations
 
@@ -11,20 +11,30 @@ _spec = importlib.util.spec_from_file_location("append_findings", SKILL / "scrip
 af = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(af)
 
-TODO = """# PortLess
+TRACKER = """# PortLess tracker
 
-## P0 — must be done
-- [ ] **(Eng)** **Escrow watcher alert** — something.
+**Goal: trades that run themselves.**
 
----
+## Where we stand
 
-## P1 — needed before more deals
-- [x] **(Eng)** **Funnel analytics** — done.
+<!-- counts:start -->
+<!-- counts:end -->
 
----
+# Your tasks
 
-## P2 — improvements
-- [ ] **(Eng)** Something small.
+## 1. First
+
+- [ ] **Y01 · Escrow watcher alert** `now` `setting`
+
+# Claude's tasks
+
+## A. First
+
+- [x] **C07 · Funnel analytics** `grow` `build`
+
+# Already built
+
+- Things.
 """
 
 
@@ -43,34 +53,45 @@ def _judged():
         {"id": "B-01", "status": "accepted", "title": "Supplier payout fee not reconciled", "priority": "P0", "owner": "Eng",
          "fix": "Compare the Payoneer fee with the assumed %", "why_money": "a hidden fee eats the margin",
          "evidence": "services/escrow_guard/service.py:700"},
-        {"id": "B-02", "status": "accepted", "title": "Funnel analytics", "priority": "P1"},          # already done in todo
+        {"id": "B-02", "status": "accepted", "title": "Funnel analytics", "priority": "P1"},          # already done
         {"id": "B-03", "status": "rejected", "title": "Nice colours", "reason": "no money"},
         {"id": "B-04", "status": "accepted", "title": "Buyer reply rate per corridor on the radar", "priority": "P2",
          "owner": "Biz"},
-        {"id": "B-05", "status": "accepted", "title": "Escrow watcher alert", "priority": "P1"},      # open in todo
+        {"id": "B-05", "status": "accepted", "title": "Escrow watcher alert", "priority": "P1"},      # already open
     ]}
 
 
-def test_accepted_findings_go_to_their_section_once():
-    new, added, skipped = af.append(TODO, _judged())
+def test_accepted_findings_become_tasks_once():
+    new, added, skipped = af.append(TRACKER, _judged())
     assert added == ["B-01", "B-04"] and skipped == ["B-02", "B-05"]
-    p0 = new.index("## P0"); p1 = new.index("## P1"); p2 = new.index("## P2")
-    b01 = new.index("**Supplier payout fee not reconciled**")
-    b04 = new.index("**Buyer reply rate per corridor on the radar**")
-    assert p0 < b01 < p1 and p2 < b04
-    assert "- [ ] **(Eng) P0** **Supplier payout fee not reconciled** — Compare the Payoneer fee with the assumed %. " \
-           "Why: a hidden fee eats the margin. Evidence: services/escrow_guard/service.py:700. (review-board B-01 2026-11-19)" in new
-    assert "### 22.2 Review-board findings (2026-11-19) — P0" in new
-    assert new.index("### 22.2 Review-board findings (2026-11-19) — P0") < new.index("---")  # stays inside P0
-    again, added2, skipped2 = af.append(new, _judged())
+    tasks = {t["id"]: t for t in af.tracker.parse(new)}
+    assert set(tasks) == {"Y01", "Y02", "C07", "C08"}
+    eng, biz = tasks["C08"], tasks["Y02"]
+    assert (eng["title"], eng["when"], eng["kind"], eng["group"]) == (
+        "Supplier payout fee not reconciled", "now", "build", "Review-board findings")
+    assert eng["Why"] == "a hidden fee eats the margin."
+    assert eng["Do"] == ("Compare the Payoneer fee with the assumed %. Evidence: services/escrow_guard/service.py:700. "
+                         "(review-board B-01 2026-11-19)")
+    assert (biz["who"], biz["when"], biz["kind"]) == ("you", "grow", "decision")
+    again, added2, _ = af.append(new, _judged())
     assert added2 == [] and again == new
 
 
-def test_the_cli_writes_and_recounts(tmp_path):
-    todo = tmp_path / "todo"
-    todo.write_text(TODO, encoding="utf-8")
+def test_a_second_board_adds_to_the_same_group():
+    first, _, _ = af.append(TRACKER, _judged())
+    second, added, _ = af.append(first, {"date": "2026-12-01", "findings": [
+        {"id": "B-01", "status": "accepted", "title": "Another gap", "priority": "P1", "owner": "QA"}]})
+    assert added == ["B-01"] and second.count(af.GROUP) == first.count(af.GROUP)
+    assert af.tracker.parse(second)[-1]["id"] == "C09"
+
+
+def test_the_cli_writes_both_files(tmp_path, monkeypatch):
+    md, page = tmp_path / "TRACKER.md", tmp_path / "TRACKER.html"
+    md.write_text(TRACKER, encoding="utf-8")
+    monkeypatch.setattr(af.tracker, "MD", md)
+    monkeypatch.setattr(af.tracker, "PAGE", page)
     judged = tmp_path / "judged.json"
     judged.write_text(json.dumps(_judged()), encoding="utf-8")
-    assert af.main([str(judged), "--todo", str(todo)]) == 0
-    text = todo.read_text(encoding="utf-8")
-    assert "(review-board B-01 2026-11-19)" in text  # metrics recount needs the real list's layout
+    assert af.main([str(judged), "--dry-run"]) == 0 and not page.exists()
+    assert af.main([str(judged)]) == 0
+    assert "C08 · Supplier payout fee" in md.read_text(encoding="utf-8") and af.tracker.up_to_date()

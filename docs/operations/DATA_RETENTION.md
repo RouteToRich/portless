@@ -1,7 +1,7 @@
 # Data retention
 
 For the founder and the lawyer / CA confirming PortLess's record keeping. The periods below are
-settings with proposed defaults — they need the lawyer / CA's confirmation (to-do 3.7).
+settings with proposed defaults — they need the lawyer / CA's confirmation (see `TRACKER.md`).
 
 | Data | Kept for | Why | Setting / mechanism |
 |---|---|---|---|
