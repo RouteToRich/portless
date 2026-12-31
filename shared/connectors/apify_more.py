@@ -5,7 +5,7 @@ Each connector maps the rows its actor **really returns** onto a PortLess shape 
 on 2026-12-30). A slot runs only with the token and when it is switched on:
 
 - ``VERIFIED``: published, run live and useful for PortLess, on by default;
-- every other slot is off: not built (competitor clients, US import records), needs a file (APMC traders), or its
+- every other slot is off: needs a file (APMC traders), or its
   rows were not usable for trade when tried (importer lists, local business, B2B directories, food tender awards).
 
 ``APIFY_ACTOR_<KEY>_BUILT`` true / false overrides either way. A slot that is off returns the empty stub
@@ -16,18 +16,26 @@ Normalisers are pure (``row`` dict to PortLess dict).
 """
 from __future__ import annotations
 
+import hashlib
+import logging
 import os
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
-from .apify import ApifyActorConnector, _first, _safe_float, _safe_int, iso2
+import httpx
+
+from .apify import ApifyActorConnector, ApifyError, _first, _safe_float, _safe_int, iso2
+
+logger = logging.getLogger(__name__)
 
 
 VERIFIED: frozenset[str] = frozenset({
     "TRADE_REGULATION_WATCH", "INDIA_TRADE_PORTAL", "DESTINATION_RULE_WATCH", "IMPORT_REFUSALS",
     "INDIA_EXPORTER_REGISTRIES", "INDIA_EXPORTER_REGISTRIES_LIST", "BUY_LEADS", "TRADE_FAIR_EXHIBITORS",
     "INDIA_B2B_SUPPLIERS", "TRADE_ASSOCIATION_MEMBERS", "INDIA_EXPORT_STATS", "COUNTRY_RISK_FEED",
-    "EXPORT_INCENTIVES", "IMPORT_TARIFF_LOOKUP", "FREIGHT_RATE_INDEX",
+    "EXPORT_INCENTIVES", "IMPORT_TARIFF_LOOKUP", "FREIGHT_RATE_INDEX", "IMPORT_RECORDS_ANALYZER",
 })
 """Actor slots whose published actor was run live and mapped; the rest wait for ``APIFY_ACTOR_<KEY>_BUILT``."""
 
@@ -366,7 +374,7 @@ PENDING_CONNECTORS: tuple[type[_PendingActor], ...] = (
     ApifyBuyLeadsConnector, ApifyFoodTendersConnector,
 )
 
-# ── Directory and statistics actors (A.1, A.2, A.5, A.9, A.10, A.11, A.12, A.13, A.14, A.15, A.18) ──
+# ── Directory and statistics actors (A.1, A.2, A.5, A.9, A.10, A.11, A.12, A.13, A.14, A.15) ──
 
 class _CompanyListActor(_PendingActor):
     """An actor whose rows are companies for the directory; ``company()`` maps one row."""
@@ -529,35 +537,90 @@ class ApifyLocalBusinessConnector(_CompanyListActor):
         return c
 
 
-class ApifyCompetitorClientsConnector(_CompanyListActor):
-    name = "apify_competitor_clients"
-    actor_key = "COMPETITOR_CLIENTS"
-    default_slug = "competitor-clients-ai"
+class ApifyImportRecordsConnector(_PendingActor):
+    """``import-records-analyzer-ai``: US customs records staff upload → real importers and whom they buy from.
 
-    def company(self, r: dict[str, Any]) -> dict[str, Any]:
-        c = super().company(r)
-        c.update(name=(r.get("clientName") or c["name"] or "").strip(), country=iso2(r.get("clientCountry")) or c["country"],
-                 source="competitor_client", buys_from=r.get("exporterName"), flags=["buys_from_competitor"])
-        return c
+    quote(request): ``table`` (CSV / TSV text) or ``file`` (xlsx / xls / zip bytes) with ``extension``;
+    ``hs_codes`` / ``products`` keep the bills that match either; ``company`` + ``company_role``
+    (``supplier`` | ``importer``) for a page that lists one company's shipments and names it only in its title.
+    A file is put into PortLess's own Apify store for the run and deleted again. ``problem`` in the answer is
+    the reason, in plain words, why nothing could be read.
+    """
 
+    name = "apify_import_records"
+    actor_key = "IMPORT_RECORDS_ANALYZER"
+    default_slug = "import-records-analyzer-ai"
+    empty_key = "companies"
+    row_cap = 500
+    STORE = "portless-customs-records"
 
-class ApifyUsImportRecordsConnector(_CompanyListActor):
-    name = "apify_us_import_records"
-    actor_key = "US_IMPORT_RECORDS"
-    default_slug = "us-import-records-ai"
+    async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
+        if not self.configured:
+            return self._empty()
+        if not (request.get("table") or request.get("file")):
+            return self._nothing_asked()
+        role = request.get("company_role") if request.get("company") else None
+        actor_input = {"sourceMode": "files", "enableAi": False, "minScore": 0, "excludeForwarders": True,
+                       "historyDatasetName": "", "view": "exporter_clients" if role == "supplier" else "importers",
+                       "products": request.get("products") or [], "hsCodes": request.get("hs_codes") or [],
+                       **({"fileCompany": request["company"], "fileCompanyRole": role} if role else {})}
+        async with self._stored(request.get("file"), request.get("extension") or ".xlsx") as where:
+            rows = await self._rows({**actor_input, **(where or {"pastedTable": request.get("table")})}, self.row_cap) or []
+        out = [c for c in (self.company(r) for r in rows) if c["name"]]
+        result = {"companies": out, "total": len(out), "actor": self.actor_ref,
+                  "period": next(({"from": r.get("periodFrom"), "to": r.get("periodTo")} for r in rows if r.get("periodTo")), None)}
+        if not rows:
+            run = self.last_run or {}
+            if run.get("status") == "BUDGET_REFUSED":
+                result["problem"] = "Today's Apify budget is used up. Try again tomorrow."
+            elif (await self.run_output() or {}).get("ok") is False:
+                result["problem"] = f"The file could not be read: {str(run.get('statusMessage') or 'unknown layout')[:300]}"
+        return result
 
-    def actor_input(self, request: dict[str, Any]) -> dict[str, Any]:
-        return {"sourceMode": "live", "products": request.get("products") or [], "hsCodes": request.get("hs_codes") or [],
-                "originCountries": ["IN"], "months": 12, "excludeForwarders": True}
+    @asynccontextmanager
+    async def _stored(self, content: bytes | None, extension: str) -> AsyncIterator[dict[str, Any] | None]:
+        if not content:
+            yield None
+            return
+        key = f"{hashlib.sha256(content).hexdigest()[:32]}-{extension.lstrip('.')}"
+        mime = {".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".xls": "application/vnd.ms-excel", ".zip": "application/zip"}[extension]
+        auth = {"Authorization": f"Bearer {self._token}"}
+        async with httpx.AsyncClient(timeout=60) as client:
+            made = await client.post(f"{self._base_url}/key-value-stores", params={"name": self.STORE}, headers=auth)
+            store = ((made.json().get("data") or {}).get("id")) if made.status_code in range(200, 300) else None
+            if not store:
+                raise ApifyError(f"Apify store not available: HTTP {made.status_code}")
+            url = f"{self._base_url}/key-value-stores/{store}/records/{key}"
+            put = await client.put(url, content=content, headers={**auth, "Content-Type": mime})
+            if put.status_code not in range(200, 300):
+                raise ApifyError(f"Apify did not take the file: HTTP {put.status_code}")
+            try:
+                yield {"keyValueStoreId": store, "recordKeys": [key]}
+            finally:
+                try:
+                    await client.delete(url, headers=auth)
+                except httpx.HTTPError as exc:
+                    logger.warning("Apify: uploaded customs file %s not deleted: %s", key, exc)
 
-    def company(self, r: dict[str, Any]) -> dict[str, Any]:
-        c = super().company(r)
-        c.update(name=(r.get("consigneeName") or c["name"] or "").strip(), country="US", source="us_customs",
-                 address=r.get("consigneeAddress"), shipments_12m=_safe_int(r.get("shipments12m")),
-                 annual_volume_mt=_safe_float(r.get("totalMt12m")), typical_shipment_mt=_safe_float(r.get("typicalShipmentMt")),
-                 frequency_days=_safe_int(r.get("frequencyDays")), last_import_date=r.get("lastShipmentDate"),
-                 flags=["forwarder"] if r.get("isForwarder") else [])
-        return c
+    @staticmethod
+    def company(r: dict[str, Any]) -> dict[str, Any]:
+        pair = r.get("rowType") == "exporter_client"
+        sellers = ([{"name": r.get("exporterName"), "country": r.get("exporterCountry"), "shipments": r.get("shipments")},
+                    *(r.get("clientOtherSuppliers") or [])] if pair else r.get("topShippers") or [])
+        freq = _safe_float(r.get("frequencyDays"))
+        forwarder = r.get("clientIsForwarder") if pair else r.get("isForwarder")
+        return {"name": str(_first(r.get("clientName") if pair else r.get("consigneeName")) or "").strip(), "role": "buyer",
+                "country": iso2(r.get("clientCountry") if pair else r.get("consigneeCountry")) or "US",
+                "address": r.get("clientAddress") if pair else r.get("consigneeAddress"),
+                "website": r.get("website"), "source": "customs_records",
+                "shipments_12m": _safe_int(r.get("shipments") if pair else r.get("shipments12m")),
+                "annual_volume_mt": _safe_float(r.get("totalMt") if pair else r.get("totalMt12m")),
+                "typical_shipment_mt": _safe_float(r.get("typicalShipmentMt")),
+                "frequency_days": round(freq) if freq else None, "last_import_date": r.get("lastShipmentDate"),
+                "current_suppliers": [{"name": s["name"], "country": s.get("country"), "shipments": _safe_int(s.get("shipments"))}
+                                      for s in sellers if isinstance(s, dict) and s.get("name")][:10],
+                "flags": ["forwarder"] if forwarder else []}
 
 
 class ApifyIndiaExportStatsConnector(_PendingActor):
@@ -592,9 +655,9 @@ class ApifyIndiaExportStatsConnector(_PendingActor):
 DIRECTORY_CONNECTORS: tuple[type[_CompanyListActor], ...] = (
     ApifyTradeFairConnector, ApifyExporterRegistriesConnector, ApifyIndiaB2BConnector, ApifyApmcTradersConnector,
     ApifyAssociationMembersConnector, ApifyImporterListsConnector, ApifyBusinessDirectoryConnector,
-    ApifyLocalBusinessConnector, ApifyCompetitorClientsConnector, ApifyUsImportRecordsConnector,
+    ApifyLocalBusinessConnector,
 )
-PENDING_CONNECTORS = PENDING_CONNECTORS + DIRECTORY_CONNECTORS + (ApifyIndiaExportStatsConnector,)
+PENDING_CONNECTORS = PENDING_CONNECTORS + DIRECTORY_CONNECTORS + (ApifyImportRecordsConnector, ApifyIndiaExportStatsConnector)
 
 
 class ApifyCountryRiskConnector(_PendingActor):

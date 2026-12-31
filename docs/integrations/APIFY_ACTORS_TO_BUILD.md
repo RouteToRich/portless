@@ -1,6 +1,6 @@
 # Apify actors still to build
 
-Instructions only; whether to build one is decided in [TRACKER.md](../../TRACKER.md) (C28 to C30). Every other actor of the old list (A.1 to A.40) exists in the `apify-actors` workspace; its specification is in the git history (`git show a6a7d75:todo`, section "Apify actors"). Numbers such as 17.1 are sections of that old list.
+Instructions only; whether to build one is decided in [TRACKER.md](../../TRACKER.md) (C28 to C30). US import records (A.2) and competitor clients (A.18) are covered by the customs records upload (`import-records-analyzer-ai`). Every other actor of the old list (A.1 to A.40) exists in the `apify-actors` workspace; its specification is in the git history (`git show a6a7d75:todo`, section "Apify actors"). Numbers such as 17.1 are sections of that old list.
 
 **Contract every PortLess actor keeps** (so the connector, the cost guards and the tests need nothing special per actor):
 - **Plan.** Runs on the `rich_minds` plan: no third-party Store actors and no Apify model proxy (both refused today). Plain HTTP + parsing (Crawlee Cheerio; Playwright only where the page needs JavaScript). Deterministic rules decide every field; `enableAi` stays an optional extra that defaults to false.
@@ -11,22 +11,6 @@ Instructions only; whether to build one is decided in [TRACKER.md](../../TRACKER
 - **Pricing.** Pay-per-event per row (`/actor-pricing`); the first run of a mode is measured with PortLess's scan cost meter (16.3) before it is turned on for every scan. PortLess's daily budgets (`APIFY_MAX_RUNS_PER_DAY`, `APIFY_MAX_USD_PER_DAY`) and result cache (`APIFY_CACHE_HOURS_<KEY>`) apply.
 - **Done when** (every actor): unit tests on saved pages for each source, input schema ⇄ RunConfig ⇄ dataset schema in sync, README listing every input and row field below, a live smoke run on the platform, and 5–10 real rows saved for PortLess as `tests/fixtures/apify/<slug>.json` (the normaliser tests run on them).
 - **PortLess side** (each its own item): actor key + `default_slug` + `quote()` + normaliser in `shared/connectors/apify.py`, a row in `GET /trade-min/sources`, a readiness warning while not configured, and tests on the recorded rows.
-
-## A.2 US import records (new, only if decision 12 picks our own actor) — who in the US actually imports the product, from public bill-of-lading data.
-
-- **Why**: a buyer that has imported the product in the last 12 months is far more likely to close. It also gives real lot sizes and frequency for the volume band (15.4).
-- **Source**: public US Customs manifest data (CBP AMS releases as republished on public sites). Decision 12 chooses between this actor and a paid data provider (ImportGenius / Panjiva / ImportYeti-style). Check each site's terms first.
-- **Input**: `products[]` (keywords), `hsCodes[]`, `originCountries[]` (default IN), `months` (default 12), `excludeForwarders` (default true), `maxConsignees`.
-- **Row**: `consigneeName`, `consigneeAddress`, `consigneeCountry` (US), `website` (when published), `shipments12m`, `totalMt12m`, `typicalShipmentMt`, `frequencyDays`, `lastShipmentDate`, `origins[]` (ISO-2 with share), `topShippers[]` (names), `products[]` (bill-of-lading descriptions), `isForwarder` (bool).
-- **Rules**: NVOCC / forwarder consignees are flagged and dropped by default. Weights are converted to MT. Shipper names are kept as published; they are the competing origin's exporters.
-- **Done when**: a known US importer of basmati appears with its last shipment date.
-- **PortLess side**: 15.4 volume band, 21.3 directory buyers (source `us_customs`), the radar's buyer quality.
-
-## A.18 `competitor-clients-ai` (new) — whom the competing exporters sell to.
-
-- **Input**: `exporters[]` (sites of the main exporters from the radar's `competitors` origin) or `country` + `products[]` to find them.
-- **Row**: `exporterName`, `exporterCountry`, `clientName`, `clientCountry`, `evidenceUrl`, `evidenceText`.
-- **PortLess side**: 21.3 buyer candidates with `buys_from_competitor` (the introduction can lead with India's price advantage).
 
 ## A.24 `counterparty-check-ai` — India's own lists (change) — closes the `DgftConnector.book` known gap.
 

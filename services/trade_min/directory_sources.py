@@ -1,17 +1,15 @@
-"""More buyers and suppliers from list actors — the PortLess side of A.2, A.5, A.9, A.10, A.11, A.12, A.13,
-A.14, A.15 and A.18 (todo 21.3 / 15.4).
+"""More buyers and suppliers from list actors — the PortLess side of A.5, A.9, A.10, A.11, A.12, A.13,
+A.14 and A.15 (todo 21.3 / 15.4).
 
 ``run(connector, hs_code, market)`` calls one list actor (those switched on in
 ``apify_more.VERIFIED``) and ``ingest`` puts its companies into the directory with the source as the
 actor names it (``trade_fair:<fair>``, ``registry:<board>``, ``b2b:<site>``, ``apmc``,
-``association:<name>``, ``article``, ``directory:<name>``, ``places``, ``competitor_client``,
-``us_customs``), unverified until the normal check runs:
+``association:<name>``, ``article``, ``directory:<name>``, ``places``), unverified until the normal check runs:
 
 - **suppliers** keep their registration number (A.9 — the registry check verifies it), GSTIN, listed
   price (A.10: into the price book as ``supplier_listed``, half the weight of a quote), MOQ;
-- **buyers** keep association membership, ``buys_from_competitor`` (A.18), and — from US import records
-  (A.2) — ``annual_volume_mt`` / ``shipments_12m`` / ``last_import_date`` (``volume_source=us_customs``),
-  which drive volume fit, reorder timing and the yearly potential; a forwarder consignee is skipped;
+- **buyers** keep association membership, and any import figures the source gives; a forwarder is skipped
+  (real import records come from staff uploads: ``customs_records``);
 - names extracted from "top importers" articles (A.13) with no website or e-mail are looked up with the
   contact finder (at most ``DIRECTORY_SOURCES_CONTACT_LOOKUPS`` per run, 10).
 
@@ -29,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 LIST_CONNECTORS = ("apify_trade_fairs", "apify_exporter_registries", "apify_india_b2b", "apify_apmc_traders",
                    "apify_association_members", "apify_importer_lists", "apify_business_directories",
-                   "apify_local_business", "apify_competitor_clients", "apify_us_import_records")
+                   "apify_local_business")
 SUPPLIER_CONNECTORS = ("apify_exporter_registries", "apify_india_b2b", "apify_apmc_traders")
 _last: dict[str, datetime] = {}
 
@@ -56,7 +54,7 @@ def record_for(c: dict[str, Any], hs_code: str, market: str | None, now: datetim
         estimated_fob_price_usd=c.get("price_usd_per_mt") if role == "supplier" else None,
         annual_volume_mt=c.get("annual_volume_mt"), shipments_12m=c.get("shipments_12m"),
         last_import_date=c.get("last_import_date"), typical_shipment_mt=c.get("typical_shipment_mt"),
-        frequency_days=c.get("frequency_days"),
+        frequency_days=c.get("frequency_days"), current_suppliers=c.get("current_suppliers") or [],
         volume_source=c.get("source") if volume else None,
         flags=list(dict.fromkeys([*(c.get("flags") or []),
                                   *([f"registration:{c['registration_number']}"] if c.get("registration_number") else [])])),

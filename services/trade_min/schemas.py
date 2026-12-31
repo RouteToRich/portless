@@ -451,6 +451,9 @@ class CounterpartyRecord(BaseModel):
     typical_shipment_mt: float | None = None
     frequency_days: int | None = None
     """Buyers: median days between its imports (import records)."""
+    current_suppliers: list[dict[str, Any]] = Field(default_factory=list)
+    """Buyers: the exporters it buys from now, from uploaded customs records
+    (``{"name", "country", "shipments"}``) — for staff, never written to the buyer."""
     stated_quantity_source: str | None = None
     stated_at: str | None = None
     product_range: dict[str, Any] | None = None

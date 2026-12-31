@@ -215,11 +215,6 @@ def test_list_actor_normalisers():
     assert am.ApifyImporterListsConnector().company({"companyName": "I", "mentions": 3})["mentions"] == 3
     assert am.ApifyBusinessDirectoryConnector().company({"companyName": "D", "directory": "europages"})["source"] == "directory:europages"
     assert am.ApifyLocalBusinessConnector().company({"name": "L", "rating": "4.5"})["rating"] == 4.5
-    cc = am.ApifyCompetitorClientsConnector().company({"clientName": "C", "clientCountry": "DEU", "exporterName": "VN Co"})
-    assert cc["country"] == "DE" and cc["buys_from"] == "VN Co"
-    us = am.ApifyUsImportRecordsConnector().company({"consigneeName": "US Imp", "totalMt12m": "300", "shipments12m": 12,
-                                                    "frequencyDays": 30, "isForwarder": True})
-    assert us["annual_volume_mt"] == 300.0 and us["flags"] == ["forwarder"]
     row = am.ApifyIndiaExportStatsConnector.row({"hsCode": "0904.11", "country": "ARE", "period": "2026-09",
                                                  "valueUsd": 10000, "quantityMt": 2})
     assert row["unit_value_usd_per_mt"] == 5000.0 and row["country"] == "AE"

@@ -8,7 +8,7 @@ This is the only task list. `TRACKER.html` shows the same tasks as a page with f
 
 Last checked: 2026-12-31
 
-- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,644 automatic tests pass.
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,673 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
 - **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
 - **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
@@ -121,8 +121,8 @@ Last checked: 2026-12-31
   - Why: many larger buyers pay only by letter of credit, or want prices in their own currency.
   - Do: decide after the first trades whether to accept a bank-confirmed letter of credit, and which currencies.
 - [ ] **Y18 · Pay for proof that a buyer imports the product** `grow` `decision`
-  - Why: today a checked buyer is a real company with a working mailbox, not a proven importer.
-  - Do: compare paid import records (Volza, ImportGenius), a bigger Apify plan, or our own reader for public US records.
+  - Why: a proven importer closes more often. The upload is built: Buyers & Suppliers, tab Buyers, "Import customs records".
+  - Do: try it with one export or a table from a free company page. If it brings good buyers, choose a paid data service or a bigger Apify plan, which would remove the upload by hand.
 - [ ] **Y19 · Rules when several suppliers fill one order** `grow` `decision`
   - Why: the feature is ready and switched off.
   - Do: with your lawyer: how long a firm offer binds, what the buyer is told, one or several Shipping Bills. Suggested: at most two suppliers, same grade.
@@ -417,7 +417,7 @@ Do these one by one, each after a few trades without a surprise.
 - [ ] **C29 · Fresher market numbers** `grow` `build`
   - Do: use the lower duty India pays under trade agreements for every market, add Dubai customs data, and ITC Trade Map if its terms allow it.
 - [ ] **C30 · Repair or retire weak data readers** `later` `build`
-  - Do: importer lists, business directories, local business, food tenders, mandi traders, competitor customers, US importers, customs agents, sample couriers.
+  - Do: importer lists, business directories, local business, food tenders, mandi traders, customs agents, sample couriers.
 - [ ] **C31 · Combine shipments** `later` `build`
   - Do: orders with the same route and week in one booking; shared containers only after legal advice.
 - [ ] **C32 · Prices in the buyer's currency** `later` `build`
@@ -440,7 +440,7 @@ Do these one by one, each after a few trades without a surprise.
 - **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
-- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,644 automatic tests.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,673 automatic tests.
 
 # Apify actors in PortLess
 
@@ -448,11 +448,10 @@ Every Apify actor the app knows, what it is for, and whether it runs. All belong
 
 | Group | Actors |
 |---|---:|
-| Switched on | 18 |
+| Switched on | 19 |
 | Connected, but refused by the Apify plan | 1 |
 | Connected, switched off | 5 |
-| Connected, actor not built yet | 2 |
-| **Total** | **26** |
+| **Total** | **25** |
 
 "Switched on" means the app starts it by itself when `APIFY_TOKEN` is set, inside the daily limits (`APIFY_MAX_RUNS_PER_DAY`, `APIFY_MAX_USD_PER_DAY`).
 
@@ -478,6 +477,7 @@ Every Apify actor the app knows, what it is for, and whether it runs. All belong
 | `destination-rule-watch-ai` | Food and import rules of the buyer's country | Legal checks | `DESTINATION_RULE_WATCH` |
 | `import-refusals-ai` | Shipments refused at the border, by product and exporter | Legal and quality checks | `IMPORT_REFUSALS` |
 | `trade-regulation-watch-ai` | New notices of DGFT and Indian customs | Legal checks | `TRADE_REGULATION_WATCH` |
+| `import-records-analyzer-ai` | Real US importers from an uploaded customs file: yearly tonnes, last arrival, and the exporters they buy from now. Starts only when you upload a file (Buyers & Suppliers, "Import customs records") | Find buyers | `IMPORT_RECORDS_ANALYZER` |
 
 ## Connected, but refused by the Apify plan
 
@@ -497,19 +497,10 @@ The actor exists, but its live rows have not been checked in PortLess yet. `APIF
 | `food-tenders-ai` | Public food tenders | `FOOD_TENDERS` |
 | `apmc-traders-ai` | Traders at Indian wholesale markets (mandis) | `APMC_TRADERS` |
 
-## Connected, actor not built yet
-
-What they must do is in `docs/integrations/APIFY_ACTORS_TO_BUILD.md`.
-
-| Actor | What it would bring | Code name |
-|---|---|---|
-| `us-import-records-ai` | Who in the US really imports the product | `US_IMPORT_RECORDS` |
-| `competitor-clients-ai` | Whom the competing exporters sell to | `COMPETITOR_CLIENTS` |
-
-Three older actors (US importers, Alibaba buying requests, Indian supplier finder) were replaced by `company-contact-finder-ai`; their code was removed on 2026-12-31.
+Three older actors (US importers, Alibaba buying requests, Indian supplier finder) were replaced by `company-contact-finder-ai`; their code was removed on 2026-12-31. The two planned actors for US import records and competitor customers are not needed any more: `import-records-analyzer-ai` does both.
 
 # How to keep this up to date
 
 - **You:** open `TRACKER.html` in a browser and tick what is done. The ticks stay in that browser. Press "Copy my changes" and paste them to Claude, who updates both files.
 - **Claude:** `python -X utf8 scripts/tracker.py done Y01 C03` marks tasks and rebuilds the page, `open Y01` takes a mark back, `build` rebuilds after an edit. A test fails when the page and this file differ.
-- **Old lists:** `todo`, `todo1.txt`, `needed/todo` and `PRODUCTION_TRACKER.md` were merged here on 2026-12-31. Their full wording is in the git history: `git show a6a7d75:todo`. Detailed instructions for the four data readers that are still missing are in `docs/integrations/APIFY_ACTORS_TO_BUILD.md`.
+- **Old lists:** `todo`, `todo1.txt`, `needed/todo` and `PRODUCTION_TRACKER.md` were merged here on 2026-12-31. Their full wording is in the git history: `git show a6a7d75:todo`. Detailed instructions for the data readers that are still missing are in `docs/integrations/APIFY_ACTORS_TO_BUILD.md`.

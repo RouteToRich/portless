@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import re
 import statistics
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from .schemas import CounterpartyRecord
@@ -198,6 +198,13 @@ def relationship_of(r: CounterpartyRecord, index: dict[str, dict[str, Any]],
     return rel
 
 
+def _imported_lately(last: str | None, days: int = 365) -> bool:
+    try:
+        return bool(last) and 0 <= (datetime.now(timezone.utc).date() - date.fromisoformat(str(last)[:10])).days <= days
+    except ValueError:
+        return False
+
+
 def score_of(r: CounterpartyRecord, rel: dict[str, Any], track: dict[str, Any] | None) -> tuple[float, list[str]]:
     basis: list[str] = []
     if r.do_not_contact:
@@ -239,6 +246,9 @@ def score_of(r: CounterpartyRecord, rel: dict[str, Any], track: dict[str, Any] |
     if perf.get("requoted_up"):
         pts -= 5
         basis.append("raised its price after quoting (−5)")
+    if r.role == "buyer" and _imported_lately(r.last_import_date):
+        pts += 15
+        basis.append(f"really imports the product: last arrival {str(r.last_import_date)[:10]} (+15)")
     if r.fit_score is not None:
         pts += min(10.0, r.fit_score / 10.0)
         basis.append(f"fit {r.fit_score} (+{min(10.0, r.fit_score / 10.0):.0f})")

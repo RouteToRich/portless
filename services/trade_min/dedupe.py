@@ -129,7 +129,9 @@ async def merge(role: str, keep_id: str, merge_ids: list[str], by: str) -> Count
         for f in ("sources", "hs_codes", "markets", "opportunity_ids", "flags"):
             data[f] = _join(data.get(f) or [], getattr(o, f) or [])
         for f in ("email", "phone", "website", "address", "contact_url", "gstin", "iec", "country",
-                  "vat_number", "lei", "legal_name", "cin", "udyam", "incorporation_year"):
+                  "vat_number", "lei", "legal_name", "cin", "udyam", "incorporation_year", "annual_volume_mt",
+                  "shipments_12m", "volume_source", "last_import_date", "typical_shipment_mt", "frequency_days",
+                  "current_suppliers"):
             if not data.get(f) and getattr(o, f, None):
                 data[f] = getattr(o, f)
         data["notes"] = [*(data.get("notes") or []), *[n.model_dump() for n in o.notes]]

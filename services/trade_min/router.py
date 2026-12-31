@@ -823,6 +823,38 @@ async def list_buyers(
     return _book(await relationships.annotate(rows), stage=stage, contactable=contactable, sort=sort, order=order)
 
 
+@router.post("/buyers/customs-records", response_model=dict)
+async def import_customs_records(request: Request, hs_code: str = Query(pattern=r"^\d{4,8}$"),
+                                 filename: str = Query(default="", max_length=200),
+                                 product: str | None = Query(default=None, max_length=100),
+                                 company: str | None = Query(default=None, max_length=200),
+                                 company_role: str | None = Query(default=None, pattern="^(supplier|importer)$"),
+                                 user=Depends(_staff())) -> dict:
+    """US customs records (body = the CSV / Excel / zip file, or a pasted table) → the real importers of the
+    product in the buyer directory, with their volumes and the exporters they buy from now (one Apify run)."""
+    from services.trade_min import customs_records
+    from shared.connectors.apify import ApifyError
+    try:
+        return await customs_records.import_file(await request.body(), filename, hs_code, product=product,
+                                                 company=company, company_role=company_role)
+    except customs_records.UploadRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ApifyError as exc:
+        logging.getLogger(__name__).warning("Customs records: %s", exc)
+        raise HTTPException(status_code=502, detail="The customs records reader failed. Try again in a few minutes.") from exc
+
+
+class CustomsContactsRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=50)
+
+
+@router.post("/buyers/customs-records/contacts", response_model=dict)
+async def customs_records_contacts(body: CustomsContactsRequest, user=Depends(_staff())) -> dict:
+    """Look up website, e-mail and phone of uploaded importers that have none (one paid run)."""
+    from services.trade_min import customs_records
+    return await customs_records.find_contacts(body.ids)
+
+
 @router.post("/suppliers/import", response_model=dict)
 async def import_suppliers(request: Request, dry_run: bool = Query(default=True), check: bool = Query(default=True),
                            user=Depends(_staff())) -> dict:
