@@ -83,7 +83,7 @@ class Attempt(BaseModel):
     price_usd_per_mt: float
     requested_at: datetime
     outcome: str = "requested"
-    """requested | confirmed | declined | no_reply | replaced"""
+    """requested | confirmed | declined | no_reply | replaced | failed_inspection"""
     outcome_at: datetime | None = None
     note: str | None = None
 
@@ -118,6 +118,17 @@ class Commitment(Remembering):
     facility_address_status: str | None = None
     """None | awaiting (the inspection waits for the facility address) | received"""
     facility_address_asked_at: datetime | None = None
+    rework_status: str | None = None
+    """None | awaiting | booked | decide | passed: the goods failed the inspection during production (rework.py)"""
+    rework_tpo: str | None = None
+    """The inspection they failed last."""
+    rework_date: str | None = None
+    """The day the supplier said the corrected goods can be checked."""
+    rework_at: datetime | None = None
+
+    round: int = 0
+    """How often another supplier took over after failed inspections (escrow_guard/failed_goods.py)."""
+    replaced_for: str | None = None
 
     @property
     def current(self) -> Attempt | None:
@@ -154,6 +165,12 @@ async def get(deal_id: str) -> Commitment | None:
         except Exception as exc:  # noqa: BLE001
             logger.warning("SupplierCommitment: read failed for %s: %s", deal_id, exc)
     return _memory.get(deal_id)
+
+
+async def round_key(deal_id: str) -> str:
+    """Part of every key that belongs to one supplier's order: a new supplier starts afresh."""
+    rec = await get(deal_id)
+    return f"-r{rec.round}" if rec is not None and rec.round else ""
 
 
 async def _save(c: Commitment) -> None:
@@ -404,7 +421,7 @@ async def handle_supplier_reply(deal_id: str, deal_status: str, body: str, inbou
         logger.warning("SupplierCommitment: deal %s — reply from %s, but %s holds the order request; "
                        "left for an operator", deal_id, from_address, rec.current.supplier_id if rec.current else None)
         return None
-    if deal_status == "NEGOTIATION_AGREED" and rec.status == "requested" and rec.current:
+    if deal_status == ("DISPUTE" if rec.round else "NEGOTIATION_AGREED") and rec.status == "requested" and rec.current:
         cur = rec.current
         verdict, other = await read_order_reply(body, cur.price_usd_per_mt)
         if verdict == "confirmed":
@@ -439,14 +456,15 @@ async def handle_supplier_reply(deal_id: str, deal_status: str, body: str, inbou
             if tpo is not None:
                 return f"Supplier gave its facility address; inspection booked for {getattr(tpo, 'inspection_date', None)}."
         return None
-    if deal_status == "SUPPLIER_DISPATCH_READY" and rec.qc_ready_status == "awaiting":
+    if deal_status == "SUPPLIER_DISPATCH_READY" and "awaiting" in (rec.qc_ready_status, rec.rework_status):
         from shared.orchestration import qc_schedule
         text = _new_text(body)
         ready = qc_schedule.parse_ready_date(text)
         if ready is not None and not _DECLINE.search(text):
             result = await record_qc_readiness(deal_id, ready, by=f"supplier e-mail {inbound_id}")
             if result.get("status") == "booked":
-                return f"Supplier named {ready.isoformat()} as the goods-ready date; inspection booked for {result.get('inspection_date')}."
+                what = "day to check the corrected goods" if result.get("inspection_type") == "DUPRO" else "goods-ready date"
+                return f"Supplier named {ready.isoformat()} as the {what}; inspection booked for {result.get('inspection_date')}."
     return None
 
 
@@ -463,8 +481,9 @@ async def _gate_confirmation(rec: Commitment, inbound_id: str, body: str, *, lev
     return await _create_gate(
         rec.deal_id, ACTION,
         summary=(f"{cur.company_name or cur.supplier_id} confirms {rec.quantity_mt:g} MT at "
-                 f"USD {cur.price_usd_per_mt:,.2f}/MT FOB — approve to send the buyer the Proforma Invoice "
-                 f"at USD {rec.agreed_price:,.2f}/MT. Reply: {_new_text(body)[:160]}"),
+                 f"USD {cur.price_usd_per_mt:,.2f}/MT FOB — approve to "
+                 + ("let them take over the order whose goods failed the inspection" if rec.round else "send the buyer the Proforma Invoice")
+                 + f" at USD {rec.agreed_price:,.2f}/MT. Reply: {_new_text(body)[:160]}"),
         financial_impact_usd=round(cur.price_usd_per_mt * rec.quantity_mt, 2),
         callback_payload={"deal_id": rec.deal_id, "supplier_id": cur.supplier_id,
                           "price": cur.price_usd_per_mt, "attempt": len(rec.attempts), "inbound_id": inbound_id},
@@ -496,6 +515,9 @@ async def record_confirmed(deal_id: str, *, supplier_id: str, price: float) -> A
         from agents.negotiation_agent.service import refresh_cost_sheet  # type: ignore[import]
         session = await refresh_cost_sheet(session)
         await get_repository().save_session(session)
+    if rec.round:  # the buyer has long paid: no new invoice
+        from services.escrow_guard import failed_goods  # type: ignore[import]
+        return await failed_goods.supplier_found(deal_id)
     from shared.orchestration.continuations import pi_after_compliance
     return await pi_after_compliance(deal_id, agreed_price=rec.agreed_price, quantity_mt=rec.quantity_mt,
                                      market=rec.market)
@@ -516,6 +538,44 @@ async def reopen(deal_id: str) -> str:
     return await mark_and_advance(deal_id, rec.current.outcome, rec.current.note)
 
 
+def _unfit(row: dict[str, Any], session: Any, buyer_price: float) -> str | None:
+    if not row["email"]:
+        return "no e-mail address"
+    margin = _net_margin_pct(session, buyer_price, row["price"]) if session is not None else 0.0
+    floor = float(session.policy.margin_floor_pct) if session is not None else 8.0
+    return f"margin {margin:.1f}% below the {floor:g}% floor" if margin < floor else None
+
+
+async def next_supplier(deal: Any) -> dict[str, Any] | None:
+    """Who would take this order over now, without asking anybody yet."""
+    from services.dealmaker.repository import get_repository as orders  # type: ignore[import]
+    session, pi, party = await _session(deal.deal_id), await orders().get_pi_by_deal(deal.deal_id), _supplier_party(deal)
+    if session is None or pi is None or getattr(party, "contact_source", None) == "operator":
+        return None
+    rec = await get(deal.deal_id)
+    tried = {session.seller_id, getattr(party, "party_id", None), *(a.supplier_id for a in (rec.attempts if rec else []))}
+    return next((r for r in await standby_suppliers(deal)
+                 if r["supplier_id"] not in tried and _unfit(r, session, pi.agreed_price) is None), None)
+
+
+async def restart(deal: Any, ref: str, *, agreed_price: float, quantity_mt: float, note: str) -> str:
+    """The goods of the present supplier failed for good: ask the next one for the same order. Safe to repeat."""
+    rec = await get(deal.deal_id)
+    if rec is None or rec.replaced_for != ref:
+        session = await _session(deal.deal_id)
+        old = rec or Commitment(deal_id=deal.deal_id, agreed_price=agreed_price, quantity_mt=quantity_mt)
+        rec = old.model_copy(update={
+            **{k: f.default for k, f in Commitment.model_fields.items() if k.startswith(("po_ack", "qc_ready", "facility", "rework", "confirmed_"))},
+            "agreed_price": agreed_price, "quantity_mt": quantity_mt, "status": "requested", "skipped": [],
+            "round": old.round + 1, "replaced_for": ref,
+            "attempts": old.attempts or [Attempt(supplier_id=session.seller_id, email=session.seller_email, requested_at=_now(),
+                                                 price_usd_per_mt=float(session.supplier_last_quote or 0), outcome="confirmed")]})
+        await _save(rec)
+    if rec.status == "requested" and rec.current.outcome != "requested":
+        return await mark_and_advance(deal.deal_id, "failed_inspection", note[:300])
+    return rec.status
+
+
 async def mark_and_advance(deal_id: str, outcome: str, note: str | None = None) -> str:
     """The current supplier declined / stayed silent → ask the next one.
     Returns "requested" (a standby was asked) or "exhausted"."""
@@ -529,16 +589,12 @@ async def mark_and_advance(deal_id: str, outcome: str, note: str | None = None) 
     deal = await get_deal(deal_id)
     session = await _session(deal_id)
     tried = {a.supplier_id for a in rec.attempts}
-    floor = float(session.policy.margin_floor_pct) if session is not None else 8.0
     for row in await standby_suppliers(deal):
         if row["supplier_id"] in tried or any(s.get("supplier_id") == row["supplier_id"] for s in rec.skipped):
             continue
-        margin = _net_margin_pct(session, rec.agreed_price, row["price"]) if session is not None else 0.0
-        if not row["email"]:
-            rec.skipped.append({**row, "reason": "no e-mail address"})
-            continue
-        if margin < floor:
-            rec.skipped.append({**row, "reason": f"margin {margin:.1f}% below the {floor:g}% floor"})
+        reason = _unfit(row, session, rec.agreed_price)
+        if reason:
+            rec.skipped.append({**row, "reason": reason})
             continue
         updated = await set_supplier_party(deal_id, row["supplier_id"], company_name=row["company_name"],
                                            email=row["email"])
@@ -556,12 +612,15 @@ async def mark_and_advance(deal_id: str, outcome: str, note: str | None = None) 
         await get_repository().save_session(session)
         await _request(rec, updated, supplier_id=row["supplier_id"], company=row["company_name"],
                        email=row["email"], price=row["price"], introduced=False)
-        logger.info("SupplierCommitment: deal %s moved to standby supplier %s (%.1f%% margin)",
-                    deal_id, row["supplier_id"], margin)
+        logger.info("SupplierCommitment: deal %s moved to standby supplier %s", deal_id, row["supplier_id"])
         return "requested"
 
     rec.status = "exhausted"
     await _save(rec)
+    if rec.round:
+        from services.escrow_guard import failed_goods  # type: ignore[import]
+        await failed_goods.nobody_found(deal_id)
+        return "exhausted"
     from shared.orchestration.continuations import _publish_exception
     await _publish_exception(
         deal_id, "SUPPLIER:no_confirmation",
@@ -663,31 +722,37 @@ async def goods_were_not_ready(deal_id: str, tpo_id: str, ready_date: Any = None
     """The inspector came for nothing. With a new date the next visit is booked now (its order is
     returned); without one the supplier is asked, and its answer books it."""
     from services.deals.service import get_deal  # type: ignore[import]
-    from shared.orchestration import notifications, qc_schedule
     rec = await get(deal_id) or Commitment(deal_id=deal_id, agreed_price=0.0, quantity_mt=0.0, status="confirmed")
     if ready_date is not None:
         _set_ready(rec, ready_date, "operator (goods were not ready)")
         await _save(rec)
-        return await _book_again(deal_id, rec)
+    return await next_final_inspection(await get_deal(deal_id), rec, ref=tpo_id, known=ready_date is not None, why="not_ready")
+
+
+async def next_final_inspection(deal: Any, rec: Commitment, *, ref: str, known: bool, why: str) -> Any:
+    """Book the final inspection again, or ask the supplier for the day when none is ``known``.
+    ``why``: not_ready (the inspector came for nothing) | corrected (faults found during production)."""
+    from shared.orchestration import notifications, qc_schedule
+    if known:
+        return await _book_again(deal.deal_id, rec)
     rec.qc_ready_status, rec.qc_ready_date, rec.qc_ready_asked_at = "awaiting", None, _now()
     await _save(rec)
-    deal = await get_deal(deal_id)
-    await notifications.notify_party(deal_id, "supplier", "qc_readiness_request", {
-        "supplier_name": notifications._party_name(deal, "supplier"), "again": True,
+    await notifications.notify_party(deal.deal_id, "supplier", "qc_readiness_request", {
+        "supplier_name": notifications._party_name(deal, "supplier"), "why": why,
         "lead_days": qc_schedule.lead_business_days(), "packed_pct": qc_schedule.min_packed_pct(),
         "earliest": qc_schedule.earliest_inspection_date().isoformat(),
-    }, suffix=tpo_id, deal=deal)
+    }, suffix=ref, deal=deal)
     return None
 
 
 async def _book_again(deal_id: str, rec: Commitment) -> Any:
-    """The next visit after one that found no goods; None while an inspection is still booked."""
+    """The next visit after one that found no goods or was held for a correction; None while one is still booked."""
     from services.shield_link.repository import get_repository  # type: ignore[import]
     from services.shield_link.schemas import QcBookingRequest  # type: ignore[import]
     from services.shield_link.service import book_qc  # type: ignore[import]
     orders = [o for o in await get_repository().list_by_deal(deal_id)
-              if o.order_type == "QC" and (o.inspection_type or "PSI") == "PSI"]
-    wasted = [o for o in orders if (o.provider_payload or {}).get("wasted_visit")]
+              if o.order_type == "QC" and not o.superseded and (o.inspection_type or "PSI") == "PSI"]
+    wasted = [o for o in orders if {"wasted_visit", "held_for_rework"} & set(o.provider_payload or {})]
     if not wasted or any(o.status not in ("CANCELLED", "FAILED") for o in orders):
         return None
     last = max(wasted, key=lambda o: o.created_at)
@@ -699,8 +764,10 @@ async def _book_again(deal_id: str, rec: Commitment) -> Any:
 async def book_qc_when_ready(deal_id: str) -> Any:
     """Book the inspection now if the goods-ready date is known (or not
     required); otherwise ask the supplier for it. Returns the QC order or None."""
-    from shared.orchestration import qc_schedule, supplier_address
+    from shared.orchestration import qc_schedule, rework, supplier_address
     rec = await get(deal_id)
+    if rework.is_open(rec):
+        return None  # the goods are being corrected: rework.passed books it
     if qc_schedule.readiness_required() and not (rec and rec.qc_ready_date):
         await request_qc_readiness(deal_id, rec.quantity_mt if rec else 0.0)
         logger.info("SupplierCommitment: deal %s — inspection waits for the supplier's goods-ready date", deal_id)
@@ -759,13 +826,16 @@ async def record_qc_readiness(deal_id: str, ready_date: Any, *, by: str, produce
     counts as the acknowledgement — a supplier naming a ready date has accepted
     the order)."""
     from services.deals.service import get_deal  # type: ignore[import]
-    from shared.orchestration import qc_schedule
+    from shared.orchestration import qc_schedule, rework
     try:
         deal = await get_deal(deal_id)
     except Exception as exc:
         from services.shield_link.service import DealNotFoundError  # type: ignore[import]
         raise DealNotFoundError(deal_id) from exc
     rec = await get(deal_id) or Commitment(deal_id=deal_id, agreed_price=0.0, quantity_mt=0.0, status="confirmed")
+    if rec.rework_status in ("awaiting", "decide"):  # the day the corrected goods can be checked, not the whole lot
+        day = qc_schedule.to_date(ready_date)
+        return await rework.ready(deal_id, day.isoformat() if day else "", by=by)
     _set_ready(rec, ready_date, by, produced_pct, packed_pct)
     status = str(getattr(deal.status, "value", deal.status))
     if status == "PO_ISSUED" and rec.po_ack != "acknowledged":

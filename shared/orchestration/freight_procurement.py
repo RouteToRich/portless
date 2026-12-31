@@ -250,8 +250,9 @@ async def record_quote(deal: Any, asked: dict[str, Any], q: dict[str, Any]) -> d
 
 
 async def choose(deal_id: str, forwarder_id: str, *, by: str) -> dict[str, Any]:
-    """Staff take one forwarder's quote. It is told by e-mail and enters the booking on its page, so
-    this is offered only when a booking may follow: the goods have passed and nothing holds them."""
+    """Staff take one forwarder's quote. It is told by e-mail and enters the booking on its page, so this
+    is offered only when a booking may follow: the goods have passed and nothing holds them, or their
+    inspection is booked and the ship space is reserved for the days after it (space.py)."""
     from shared.orchestration import compliance, kill_switch
     await kill_switch.assert_running("Choosing a forwarder")
     deal = await _deal(deal_id)
@@ -259,7 +260,9 @@ async def choose(deal_id: str, forwarder_id: str, *, by: str) -> dict[str, Any]:
     quote = next((q for q in rfq.get("quotes") or [] if q["forwarder_id"] == forwarder_id), None)
     if quote is None or not quote.get("total_usd"):
         raise LookupError("this forwarder has given no price for the planned containers")
-    if str(getattr(deal.status, "value", deal.status)) != "QC_PASSED":
+    from services.shield_link import space  # type: ignore[import]
+    early = await space.expected(deal)
+    if str(getattr(deal.status, "value", deal.status)) != "QC_PASSED" and early is None:
         raise ValueError("a forwarder is chosen once the goods have passed the inspection and before freight is booked")
     if quote.get("valid_until") and date.fromisoformat(quote["valid_until"]) < datetime.now(timezone.utc).date():
         raise ValueError(f"the quote was valid until {quote['valid_until']}; ask for a new one")
@@ -277,7 +280,9 @@ async def choose(deal_id: str, forwarder_id: str, *, by: str) -> dict[str, Any]:
                      "total_usd": quote["total_usd"], "by": by, "at": datetime.now(timezone.utc).isoformat()}
     body = links.with_paragraph(
         f"Thank you for your quote of USD {quote['total_usd']:,.0f}. We take it: please book the shipment for order {deal_id} "
-        "and enter the booking on your page below, or reply with the booking number, vessel and dates.\n\n" + company_profile.signature(),
+        + (f"on a ship that leaves on or after {early.isoformat()}. The goods are loaded only after their inspection passes, so please "
+           "tell us until when the booking can be cancelled and what that costs, " if early else "")
+        + "and enter the booking on your page below, or reply with the booking number, vessel and dates.\n\n" + company_profile.signature(),
         await links.paragraph(deal_id, f"{links.FREIGHT}-{forwarder_id}", quote["email"]))
     res = await send_email(SendEmailRequest(
         to_address=quote["email"], subject=f"Please book: freight for {deal_id} [FRT:{deal_id}]", body=body,

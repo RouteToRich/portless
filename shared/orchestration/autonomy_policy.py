@@ -187,6 +187,12 @@ ACTION_CLASSES: tuple[ActionClass, ...] = (
         default="L0", follows_deal_profile=True, default_on_timeout="APPROVE",
     ),
     ActionClass(
+        "RESERVE_SHIP_SPACE", "Ship Space Reservation",
+        "Reserve space on a ship once the inspection date is fixed, so the goods do not wait for one. "
+        "They are loaded only after the inspection passes; a failed one can cost a cancellation fee.",
+        default="L0",
+    ),
+    ActionClass(
         "BOOK_FREIGHT", "Freight Booking",
         "Book the container once QC passes.",
         default="L0", follows_deal_profile=True, default_on_timeout="APPROVE",

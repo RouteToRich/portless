@@ -116,3 +116,44 @@ async def test_view_cache_shares_one_computation():
     out = await asyncio.gather(*(view_cache.get_or_compute("s", slow, ttl=60) for _ in range(5)))
     assert out == ["x"] * 5 and len(calls) == 1
     view_cache.clear()
+
+
+async def test_failed_goods_count_against_the_supplier_that_made_them(monkeypatch):
+    def lost(company, email):
+        return SimpleNamespace(outcome="failed_inspection", company_name=company, email=email)
+
+    def order(result, date, superseded):
+        return SimpleNamespace(**vars(_qc(result, date)), superseded=superseded)
+
+    async def summary(attempt, orders):
+        deal = _deal("D1", "PAID", history=("DISPUTE", "PAID"))
+
+        class DealRepo:
+            async def list_active(self, limit=100):
+                return [deal]
+
+        class SlRepo:
+            async def list_by_deal(self, deal_id):
+                return orders
+
+        async def commitment(deal_id):
+            return SimpleNamespace(qc_ready_date=None, confirmed_price=None, attempts=[attempt] if attempt else [])
+
+        monkeypatch.setattr("services.deals.repository.get_repository", lambda: DealRepo())
+        monkeypatch.setattr("services.shield_link.repository.get_repository", lambda: SlRepo())
+        monkeypatch.setattr("shared.orchestration.supplier_commitment.get", commitment)
+        return await sp.compute()
+
+    orders = [order("FAIL", "2026-10-01", True), order("FAIL", "2026-10-08", True), order("PASS", "2026-10-20", False)]
+    perf = await summary(lost("Old Mills Ltd", "sales@oldmills.in"), orders)
+    new, old = perf["d:shreespices.in"], perf["d:oldmills.in"]
+    assert (new["qc_passed"], new["qc_failed"], new["disputes"], new["completed"]) == (1, 0, 0, 1)
+    assert (old["qc_passed"], old["qc_failed"], old["disputes"], old["cancelled"], old["completed"]) == (0, 2, 1, 1, 0)
+    # nobody took over: the deal still shows the first supplier, counted once
+    perf = await summary(lost("Shree Spices Pvt Ltd", "sales@shreespices.in"), orders[:2])
+    assert perf["d:shreespices.in"]["deals"] == 1 and perf["d:shreespices.in"]["qc_failed"] == 2
+    # an attempt without a name or an address, or none at all, is nobody's record
+    for attempt in (lost("", None), None):
+        perf = await summary(attempt, orders)
+        assert perf["d:shreespices.in"]["qc_failed"] == 0
+        assert "d:oldmills.in" not in perf

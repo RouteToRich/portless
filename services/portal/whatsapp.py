@@ -39,6 +39,8 @@ NEWS = {
     "inspection_window_open": "please check the goods and tell us if they are fine",
     "claim_facts": "please send photos and the quantity of the bad goods",
     "claim_offer": "our offer for the bad goods is waiting for your answer",
+    "failed_goods_choice": "the goods did not pass the inspection: please choose what happens next",
+    "rework": "the inspection needs your attention", "dupro_booked": "the inspection is booked",
     "money_back": "a part of your payment is on its way back to you",
     "payout_sent": "a payment to you is on its way", "deal_completed": "the order is complete",
     "yearly_agreement": "your yearly agreement is ready to read and accept",

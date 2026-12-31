@@ -370,6 +370,11 @@ async def book_qc(req: QcBookingRequest, *, reinspection: bool = False,
         await qc_status.sync(req.deal_id)
 
 
+async def _being_corrected(deal_id: str) -> bool:
+    from shared.orchestration import rework, supplier_commitment
+    return rework.is_open(await supplier_commitment.get(deal_id))
+
+
 async def _book_qc(req: QcBookingRequest, *, reinspection: bool = False,
                    previous: ThirdPartyOrderRecord | None = None) -> ThirdPartyOrderResponse:
     """Book a QC inspection with the configured provider.
@@ -406,6 +411,9 @@ async def _book_qc(req: QcBookingRequest, *, reinspection: bool = False,
     elif phase == "PEO":
         if deal_status not in ("QC_PASSED", "IN_TRANSIT"):
             raise InvalidDealState(req.deal_id, deal_status, "QC_PASSED (goods passed the PSI, before customs)")
+    elif await _being_corrected(req.deal_id):
+        raise InvalidDealState(req.deal_id, "goods that failed the inspection during production",
+                               "the extra inspection during production to pass first")
     elif reinspection:
         if deal_status != "SUPPLIER_DISPATCH_READY":
             raise InvalidDealState(req.deal_id, deal_status, "SUPPLIER_DISPATCH_READY")
@@ -700,10 +708,42 @@ async def _book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
     if deal_status != "QC_PASSED":
         raise InvalidDealState(req.deal_id, deal_status, "QC_PASSED")
 
-    from shared.domain.enums import DealStatus
-    if not can_transition(DealStatus(deal_status), DealStatus.IN_TRANSIT):
-        raise InvalidDealState(req.deal_id, deal_status, "QC_PASSED")
+    if req.space_tpo_id:
+        from . import space
+        updated = await space.take(req)
+    else:
+        updated = await order_ship(req, deal, "FREIGHT")
+    result = updated.provider_payload
+    from . import freight as freight_mod
+    if freight_mod.is_carrier(updated) and not result.get("stub"):
+        await freight_mod.sync_shipment(updated, source="booking")
+        updated = await repo.get(updated.tpo_id) or updated
+    else:
+        from shared.orchestration import freight_status
+        await freight_status.sync(req.deal_id)
 
+    await _transition_deal(req.deal_id, "IN_TRANSIT", f"Freight booked — ref {updated.ext_ref}")
+    await _emit(EventTopic.FREIGHT_BOOKED, req.deal_id, {
+        "tpo_id": updated.tpo_id,
+        "provider": updated.carrier if updated.provider == "manual" else updated.provider,
+        "ext_ref": updated.ext_ref,
+        "vessel": updated.vessel or result.get("vessel"),
+        "voyage": updated.voyage or result.get("voyage"),
+        "etd": updated.etd or result.get("etd"),
+        "eta": updated.eta or result.get("eta"),
+        "booking_status": updated.booking_status,
+        "containers": [c.get("equipment_reference") for c in updated.containers],
+        "stub": result.get("stub", False),
+    })
+
+    logger.info("ShieldLink: freight booked %s for deal %s (ref=%s)", updated.tpo_id, req.deal_id, updated.ext_ref)
+    return ThirdPartyOrderResponse.from_record(updated)
+
+
+async def order_ship(req: FreightBookingRequest, deal: Any, order_type: str) -> ThirdPartyOrderRecord:
+    """Order the containers at the carrier and store the order: the freight booking itself, or (SPACE)
+    a reservation made before the goods are loaded. The deal does not move here."""
+    repo = get_repository()
     provider = (req.provider or settings.default_freight_provider).lower()
     now = datetime.now(timezone.utc)
     tpo_id = _new_tpo_id("FRT")
@@ -716,7 +756,7 @@ async def _book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
     record = ThirdPartyOrderRecord(
         tpo_id=tpo_id,
         deal_id=req.deal_id,
-        order_type="FREIGHT",
+        order_type=order_type,
         provider=provider,
         status="PENDING",
         incoterm=req.incoterm,
@@ -749,6 +789,7 @@ async def _book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
             "quantity_mt": quantity,
             **(await _cargo_measure(req.deal_id, hs_code, quantity)),
             "incoterm": req.incoterm,
+            "expected_departure_date": req.expected_departure_date,
             "note": note,
             "brief": brief,
             "contacts": [{"name": company_profile.legal_name(),
@@ -774,30 +815,7 @@ async def _book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
         "updated_at": datetime.now(timezone.utc),
     })
     await repo.save(updated)
-    from . import freight as freight_mod
-    if freight_mod.is_carrier(updated) and not result.get("stub"):
-        await freight_mod.sync_shipment(updated, source="booking")
-        updated = await repo.get(tpo_id) or updated
-    else:
-        from shared.orchestration import freight_status
-        await freight_status.sync(req.deal_id)
-
-    await _transition_deal(req.deal_id, "IN_TRANSIT", f"Freight booked — ref {result.get('ext_ref')}")
-    await _emit(EventTopic.FREIGHT_BOOKED, req.deal_id, {
-        "tpo_id": tpo_id,
-        "provider": provider,
-        "ext_ref": result.get("ext_ref"),
-        "vessel": result.get("vessel"),
-        "voyage": result.get("voyage"),
-        "etd": updated.etd or result.get("etd"),
-        "eta": updated.eta or result.get("eta"),
-        "booking_status": updated.booking_status,
-        "containers": [c.get("equipment_reference") for c in updated.containers],
-        "stub": result.get("stub", False),
-    })
-
-    logger.info("ShieldLink: freight booked %s for deal %s (ref=%s)", tpo_id, req.deal_id, result.get("ext_ref"))
-    return ThirdPartyOrderResponse.from_record(updated)
+    return updated
 
 
 async def book_freight_by_hand(deal_id: str, req: ManualFreightRequest, *, by: str) -> ThirdPartyOrderResponse:
@@ -852,6 +870,8 @@ async def book_freight_by_hand(deal_id: str, req: ManualFreightRequest, *, by: s
     )
     await repo.save(record)
     await withdraw_pending(deal_id, {"BOOK_FREIGHT"}, f"booked by hand by {by}: {req.carrier} {req.booking_reference}")
+    from . import space
+    await space.release(deal_id, f"the goods travel with {req.carrier}, booking {req.booking_reference}", keep=req.booking_reference)
     from shared.orchestration import freight_status
     await freight_status.sync(deal_id)
     await _transition_deal(deal_id, "IN_TRANSIT", f"Freight booked by hand: {req.carrier} {req.booking_reference}")
@@ -919,7 +939,7 @@ async def handle_freight_milestone(
     repo = get_repository()
 
     tpo = await repo.get_by_ext_ref(ext_ref)
-    if tpo is None:
+    if tpo is None or tpo.order_type == "SPACE":  # reserved only: no goods of ours are on that ship yet
         raise TpoNotFoundError(ext_ref)
 
     connector = get_freight_connector(tpo.provider)

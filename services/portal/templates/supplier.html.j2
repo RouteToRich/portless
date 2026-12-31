@@ -1,6 +1,6 @@
 {% extends "base.html.j2" %}{% import "shared.html.j2" as s %}
 {% macro site_fields(site) %}
-<label>{{ _("Date the goods are fully produced and at least {pct}% packed", pct=site.min_packed_pct) }}<input type="date" name="ready_date" value="{{ site.ready_date }}"></label>
+<label>{{ _("Date the corrected goods can be checked") if site.correct else _("Date the goods are fully produced and at least {pct}% packed", pct=site.min_packed_pct) }}<input type="date" name="ready_date" value="{{ site.ready_date }}"></label>
 {% if site.address_fixed %}<p class="small">{{ _("Inspection address") }}: {{ site.address }}</p>{% else %}
 <label>{{ _("Full address where the goods are inspected (street, town, PIN code)") }}<textarea name="address" maxlength="300">{{ site.address }}</textarea></label>{% endif %}
 {% endmacro %}
@@ -33,7 +33,7 @@
 {% elif v.po.acknowledged %}<p>{{ _("You accepted it.") }}</p>{% endif %}</section>{% endif %}
 
 {% if v.site.open and not (v.po and v.po.open) %}<section class="{{ 'next' if v.po and not (v.site.ready and v.site.complete) }}"><h2>{{ _("Ready date and address") }}</h2>
-<p class="soft">{{ _("The inspector comes to this address once the goods are ready.") }}</p>
+<p class="soft">{{ _("The inspection during production found faults. Please correct the goods. They are then checked once more at your cost, and the final inspection follows after they pass.") if v.site.correct else _("The inspector comes to this address once the goods are ready.") }}</p>
 <form method="post" action="{{ v.path }}/site">{{ site_fields(v.site) }}<button type="submit">{{ _("Save") }}</button></form></section>
 {% elif v.site.booked or v.inspection.rows %}<section><h2>{{ _("Inspection") }}</h2>{{ s.inspections(v.inspection.rows) }}
 <dl>{% if v.site.ready %}<dt>{{ _("Goods ready") }}</dt><dd>{{ v.site.ready }}</dd>{% endif %}{% if v.site.address %}<dt>{{ _("Address") }}</dt><dd><bdi>{{ v.site.address }}</bdi></dd>{% endif %}</dl>

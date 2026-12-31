@@ -72,7 +72,8 @@ class MoneyBack(BaseModel):
     """Part of the buyer's money that goes back while the order goes on (money_back.py)."""
 
     money_back_id: str
-    kind: Literal["short_loaded", "partly_bad"]
+    kind: Literal["short_loaded", "partly_bad", "failed_goods"]
+    """failed_goods: the final inspection failed again and the buyer chooses (failed_goods.py)."""
     status: Literal["NEEDS_FACTS", "ASKED", "OFFERED", "AGREED", "PAYING", "PAID", "REFUSED", "WITHDRAWN"]
     """ASKED: a person has to approve. OFFERED: approved, the buyer has to answer. PAYING: the provider was
     asked and has not answered."""
@@ -98,6 +99,19 @@ class MoneyBack(BaseModel):
     answered_at: datetime | None = None
     answered_by: str | None = None
     paid_at: datetime | None = None
+    # -- failed_goods only
+    inspection: str | None = None
+    """The failed inspection the choice is about."""
+    choice: Literal["lower_price", "other_supplier", "cancel"] | None = None
+    can_replace: bool = False
+    """Another supplier was offered to the buyer."""
+    done_at: datetime | None = None
+    """The choice was carried out (without it the watcher does it again)."""
+
+    @property
+    def why(self) -> str:
+        return {"short_loaded": "less loaded than ordered", "partly_bad": "part of the goods bad"}.get(
+            self.kind, "the goods did not pass the inspection")
 
 
 class EscrowHoldRecord(Remembering):

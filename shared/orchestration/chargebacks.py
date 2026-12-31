@@ -1,7 +1,8 @@
 """Amounts charged back to the supplier: deducted from what PortLess owes it.
 
 ``short_loaded``: less was loaded than its order says. ``partly_bad``: staff decided that the supplier
-pays for a part that arrived bad (both from ``escrow_guard/money_back.py``). A **re-inspection** after the supplier's own failed QC (review board B-17).
+pays for a part that arrived bad (both from ``escrow_guard/money_back.py``). ``failed_goods``: the buyer
+took goods that failed the inspection for a lower price (``escrow_guard/failed_goods.py``). A **re-inspection** after the supplier's own failed QC (review board B-17).
 The first inspection is in the price; a second one, booked because the lot failed, is the
 supplier's cost (``SUPPLIER_REINSPECTION_CHARGE``, default on). The rework notice says so,
 and the amount — the inspection order's own fee, else the cost sheet's estimate for one
@@ -24,7 +25,7 @@ from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("reinspection", "short_loaded", "partly_bad")
+KINDS = ("reinspection", "short_loaded", "partly_bad", "failed_goods")
 _memory: list[dict[str, Any]] = []
 _col: Any = None
 _resolved = False
@@ -80,9 +81,9 @@ async def listed(deal_id: str) -> list[dict[str, Any]]:
     try:
         col = _collection()
         if col is None:
-            return [r for r in _memory if r["deal_id"] == deal_id]
+            return [r for r in _memory if r["deal_id"] == deal_id and not r.get("closed")]
         out = []
-        async for d in col.find({"deal_id": deal_id}):
+        async for d in col.find({"deal_id": deal_id, "closed": None}):
             d.pop("_id", None)
             out.append(d)
         return out
@@ -97,6 +98,16 @@ async def withdraw(deal_id: str, ref: str) -> None:
     col = _collection()
     if col is not None:
         await col.delete_many({"deal_id": deal_id, "ref": ref})
+
+
+async def close(deal_id: str, why: str) -> None:
+    """The order with this supplier ended without a payment: there is nothing left to deduct from."""
+    for r in _memory:
+        if r["deal_id"] == deal_id and not r.get("closed"):
+            r["closed"] = why
+    col = _collection()
+    if col is not None:
+        await col.update_many({"deal_id": deal_id, "closed": None}, {"$set": {"closed": why}})
 
 
 async def by_leg(deal_id: str) -> dict[str, float]:

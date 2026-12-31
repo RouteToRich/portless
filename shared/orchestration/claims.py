@@ -80,7 +80,7 @@ async def claim_options(deal_id: str, *, affected_share: float = 1.0, supplier_a
     if not sale or not purchase:
         return {"deal_id": deal_id, "options": [], "reason": "no PI / PO price yet — nothing to resolve against"}
     failed = sum(1 for o in (getattr(deal, "inspections", None) or [])
-                 if str((o or {}).get("result") if isinstance(o, dict) else getattr(o, "result", "")).upper() == "FAIL")
+                 if (o or {}).get("type", "PSI") == "PSI" and str((o or {}).get("result") if isinstance(o, dict) else getattr(o, "result", "")).upper() == "FAIL")
     left = max(0, int(_f("QC_REINSPECTION_MAX", 1)) - max(0, failed - 1))
     rows = options(sale_value_usd=sale, purchase_value_usd=purchase,
                    margin_floor_pct=getattr(deal, "margin_floor_pct", None) or lc.default_margin_floor_pct(),

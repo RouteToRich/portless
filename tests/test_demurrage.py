@@ -84,6 +84,44 @@ async def test_sweep_warns_once_per_stage(monkeypatch):
     assert "DEMURRAGE SOON: D1" in pages[0] and "DEMURRAGE RUNNING" in pages[1]
 
 
+async def test_not_cleared_a_week_later_a_person_is_asked(monkeypatch):
+    from shared.orchestration import continuations
+    asked = []
+
+    async def problem(deal_id, stage, error, extra=None):
+        asked.append((stage, error, extra["action_required"]))
+    monkeypatch.setattr(continuations, "_publish_exception", problem)
+    pages = []
+
+    async def send(m):
+        pages.append(m)
+
+    async def notify(deal, row):
+        pages.append(row["stage"])
+    deal = SimpleNamespace(deal_id="D1", status="CLEARED", market="AE")
+    for tpo, word in ((_tpo(tracking_events=[{"milestone": "ARRIVED", "at": (NOW - timedelta(days=12)).isoformat()}]), "still at the port"),
+                      (_tpo(delivered_at=NOW - timedelta(days=15)), "has not come back empty")):
+        async def orders(_deal_id, tpo=tpo):
+            return [tpo]
+        monkeypatch.setattr(demurrage, "_freight_orders", orders)
+        assert await demurrage.sweep([deal], NOW, send=send, notify=notify) == 1
+        assert await demurrage.sweep([deal], NOW + timedelta(days=1), send=send, notify=notify) == 0
+        assert word in asked[-1][1] and "the buyer pays them" in asked[-1][1] and "OVERDUE: D1" in pages[-2] and pages[-1] == "overdue"
+        assert (await demurrage.status("D1", "AE", NOW))["attention"][0]["stage"] == "overdue"
+    assert [a[0] for a in asked] == ["DEMURRAGE:overdue", "DETENTION:overdue"]
+    monkeypatch.setenv("DEMURRAGE_ALERT_DAYS_AFTER", "30")
+    assert demurrage.assess(tpo, "AE", NOW)[0]["stage"] == "running"
+
+
+@pytest.mark.parametrize("stage", ["running", "overdue"])
+def test_the_buyer_reads_who_pays(stage):
+    from shared.orchestration.notifications import _TEMPLATES
+    _s, body = _TEMPLATES["free_days_warning"]({
+        "deal_id": "D1", "buyer_name": "Gulf Foods",
+        "clock": {"kind": "demurrage", "stage": stage, "days_used": 12, "free_days": 5, "days_left": -7}})
+    assert "for the buyer's account" in body
+
+
 def test_free_days_template():
     from shared.orchestration.notifications import _TEMPLATES
     subject, body = _TEMPLATES["free_days_warning"]({

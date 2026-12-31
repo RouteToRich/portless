@@ -68,6 +68,12 @@ def compute(hold: Any) -> tuple[EscrowStatus | None, str | None]:
                                                 f"{_money(hold.amount, cur)} — short {_money(hold.shortfall or 0.0, cur)}")
     claim = next((m for m in getattr(hold, "money_back", None) or []
                   if m.kind == "partly_bad" and m.status in ("NEEDS_FACTS", "ASKED", "OFFERED", "AGREED", "PAYING")), None)
+    choice = next((m for m in getattr(hold, "money_back", None) or []
+                   if m.kind == "failed_goods" and m.inspection and m.status in ("ASKED", "OFFERED", "AGREED", "PAYING")), None)
+    if choice is not None:
+        return EscrowStatus.DISPUTED, f"{who} · the goods failed the inspection again, releases are stopped: " + {
+            "ASKED": "your approval of the letter to the buyer is needed", "OFFERED": "waiting for the buyer's choice"}.get(
+                choice.status, f"{_money(choice.amount, cur)} is going back, the goods are shipped as they are")
     if hold.disputed and claim is not None:
         step = {"NEEDS_FACTS": "waiting for the bad quantity and photos", "ASKED": "your approval of the offer is needed",
                 "OFFERED": f"waiting for the buyer's answer to {_money(claim.amount, cur)} back"}.get(

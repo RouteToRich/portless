@@ -235,6 +235,8 @@ def _confirm(ref: str) -> dict[str, Any]:
                               "tareWeight": {"value": 3750 if str(eq.get("ISOEquipmentCode", "")).startswith("4") else 2230,
                                              "unit": "KGM"}})
     departs = datetime.now(UTC) + timedelta(days=6)
+    if wanted := booking.get("expectedDepartureDate"):
+        departs = max(departs, datetime.fromisoformat(wanted).replace(tzinfo=UTC))
     booking.update({
         "bookingStatus": "CONFIRMED",
         "confirmedEquipments": equipment,

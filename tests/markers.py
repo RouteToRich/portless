@@ -34,7 +34,7 @@ MONEY = {
     "test_approval_gate_enforcement.py", "test_platform_controls.py", "test_dealmaker.py",
     "test_batch_c.py", "test_supplier_commitment.py", "test_deal_composition.py",
     "test_deal_limits.py", "test_telegram_approvals.py", "test_private_pages.py", "test_trust.py",
-    "test_yearly_agreements.py", "test_portal_outside.py",
+    "test_yearly_agreements.py", "test_portal_outside.py", "test_failed_goods.py",
 }
 INTEGRATION = {
     "test_health.py", "test_routes_and_clients.py", "test_repositories_contract.py",

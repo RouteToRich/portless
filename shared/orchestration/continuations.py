@@ -254,7 +254,7 @@ async def _create_gate(
 
 
 _COMPLIANCE_HELD_ACTIONS = frozenset({
-    "ISSUE_PO", "BOOK_FREIGHT", "FILE_CUSTOMS", "RELEASE_ESCROW_TRANCHE",
+    "ISSUE_PO", "RESERVE_SHIP_SPACE", "BOOK_FREIGHT", "FILE_CUSTOMS", "RELEASE_ESCROW_TRANCHE",
     "RELEASE_SUPPLIER_PAYOUT", "CONFIRM_BUYER_ACCEPTANCE",
 })
 
@@ -1707,7 +1707,7 @@ async def on_escrow_funded(event: DomainEvent) -> None:
             raise RuntimeError(
                 f"no supplier price available for deal {deal_id} — PO gate needs one"
             )
-        from shared.orchestration import supplier_legs
+        from shared.orchestration import supplier_commitment, supplier_legs
         legs_note = ""
         if supplier_legs.is_multi(deal):
             legs = supplier_legs.active_legs(deal)
@@ -1728,7 +1728,7 @@ async def on_escrow_funded(event: DomainEvent) -> None:
                 "delivery_deadline": (date.today() + timedelta(days=21)).isoformat(),
                 "payment_terms": payment_terms_for(),
             },
-            idempotency_key=f"auto-po-gate-{deal_id}",
+            idempotency_key=f"auto-po-gate-{deal_id}{await supplier_commitment.round_key(deal_id)}",
             deal=deal,
         )
         logger.info("Continuation: ISSUE_PO gate created for deal %s (event %s)",
@@ -1753,12 +1753,13 @@ async def book_qc_for_deal(deal_id: str, deal=None):
     from shared.orchestration import inspection_plan, supplier_commitment
     commitment = await supplier_commitment.get(deal_id)
     ready = commitment.qc_ready_date if commitment else None
+    again = await supplier_commitment.round_key(deal_id)
     plan = await inspection_plan.plan_for(deal_id)
     if "DUPRO" in plan:
         if inspection_plan.dupro_date(ready) is not None:
             await _best_effort("PO_ACK→DUPRO", deal_id, book_qc(QcBookingRequest(
                 deal_id=deal_id, quantity_mt=quantity_mt, hs_code=getattr(deal, "hs_code", None),
-                goods_ready_date=ready, inspection_type="DUPRO", idempotency_key=f"auto-qc-dupro-{deal_id}",
+                goods_ready_date=ready, inspection_type="DUPRO", idempotency_key=f"auto-qc-dupro-{deal_id}{again}",
             )))
         else:
             logger.info("Continuation: deal %s — production ends too soon for a DUPRO (ready %s); PSI only",
@@ -1768,7 +1769,7 @@ async def book_qc_for_deal(deal_id: str, deal=None):
         quantity_mt=quantity_mt,
         hs_code=getattr(deal, "hs_code", None),
         goods_ready_date=commitment.qc_ready_date if commitment else None,
-        idempotency_key=f"auto-qc-{deal_id}",
+        idempotency_key=f"auto-qc-{deal_id}{again}",
     ))
     logger.info("Continuation: QC booked %s (provider=%s) for deal %s", tpo.tpo_id, tpo.provider, deal_id)
     return tpo
@@ -1840,7 +1841,11 @@ async def on_qc_booked(event: DomainEvent) -> None:
     deal_id = event.deal_id
     if not deal_id:
         return
-    await _best_effort("QC_BOOKED→INSPECTION_ORDER", deal_id, _issue_document(deal_id, "INSPECTION_ORDER"))
+    from shared.orchestration import supplier_commitment
+    await _best_effort("QC_BOOKED→INSPECTION_ORDER", deal_id, _issue_document(
+        deal_id, "INSPECTION_ORDER", suffix=(await supplier_commitment.round_key(deal_id)).lstrip("-")))
+    from services.shield_link import space  # type: ignore[import]
+    await _best_effort("QC_BOOKED→SHIP_SPACE", deal_id, space.ask(deal_id))
     try:
         from services.deals.service import get_deal  # type: ignore[import]
         deal = await get_deal(deal_id)
@@ -1936,7 +1941,11 @@ async def on_qc_passed(event: DomainEvent) -> None:
         return
     payload = await _qc_facts(deal_id, event.payload or {}, "PASS")
     from shared.orchestration import notifications
-    await _best_effort("QC_PASSED→NOTIFY_BUYER", deal_id, notifications.notify_qc_result(deal, payload, passed=True))
+    taken = await _taken_as_inspected(deal_id)
+    if taken:
+        payload = {**payload, "ext_ref": taken}
+    else:
+        await _best_effort("QC_PASSED→NOTIFY_BUYER", deal_id, notifications.notify_qc_result(deal, payload, passed=True))
     await _best_effort("QC_PASSED→DOCS", deal_id, _generate_documents(deal_id))
     await _best_effort("QC_PASSED→CHA_PACK", deal_id, _cha_pack(deal_id))
     from shared.orchestration import compliance
@@ -1955,9 +1964,23 @@ async def on_qc_passed(event: DomainEvent) -> None:
                     container_surveys=payload.get("container_surveys") or [],
                     source="qc_webhook",
                 )))
+        elif taken and (await compliance.get_record(deal_id)).loading is None:
+            await _publish_exception(
+                deal_id, "FAILED_GOODS:loading", "The buyer takes the goods as inspected, but nobody is booked to watch them being "
+                "loaded. Ask the inspector to supervise the loading, then enter container and seal on the deal page",
+                {"category": "CONNECTOR_ERROR", "action_required": "book_the_loading_supervision_and_record_container_and_seal"})
         await _after_loading_check(deal, stage="QC_PASSED")
         return
     await _qc_tranche_and_freight(deal, payload)
+
+
+async def _taken_as_inspected(deal_id: str) -> str | None:
+    from services.escrow_guard import failed_goods  # type: ignore[import]
+    try:
+        return await failed_goods.taken_as_inspected(deal_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Continuation: the buyer's choice of %s not read: %s", deal_id, exc)
+        return None
 
 
 async def _qc_proof(deal_id: str) -> dict[str, Any]:
@@ -1965,13 +1988,14 @@ async def _qc_proof(deal_id: str) -> dict[str, Any]:
     try:
         from services.shield_link.repository import get_repository as _sl_repo  # type: ignore[import]
         orders = [o for o in await _sl_repo().list_by_deal(deal_id)
-                  if o.order_type == "QC" and o.qc_result == "PASS"]
+                  if o.order_type == "QC" and o.qc_result == "PASS" and not o.superseded]
         if orders:
             o = max(orders, key=lambda x: x.updated_at)
             return {"crf_hash": o.crf_hash, "report_url": o.qc_report_url, "ext_ref": o.ext_ref}
     except Exception as exc:  # noqa: BLE001
         logger.warning("Continuation: QC proof lookup failed for %s: %s", deal_id, exc)
-    return {}
+    taken = await _taken_as_inspected(deal_id)
+    return {"ext_ref": taken} if taken else {}
 
 
 async def _after_loading_check(deal, *, stage: str) -> None:
@@ -2003,6 +2027,30 @@ async def _after_loading_check(deal, *, stage: str) -> None:
     await _qc_tranche_and_freight(deal, await _qc_proof(deal_id), loading=rec.loading)
 
 
+async def freight_offer(deal) -> dict[str, Any]:
+    """The route and the cheapest freight quote that meets the date, as a freight approval carries them."""
+    deal_id = deal.deal_id
+    destination_port = await _pi_destination_port(deal_id)
+    origin_port = await _supplier_port(deal_id)
+    quotes: dict[str, Any] = {}
+    try:  # several freight sources quoted; the cheapest that meets the date is proposed
+        from services.shield_link import freight_compare  # type: ignore[import]
+        quotes = await freight_compare.compare(origin=origin_port, destination=destination_port,
+                                               market=getattr(deal, "market", None),
+                                               hs_code=getattr(deal, "hs_code", None),
+                                               quantity_mt=getattr(deal, "quantity_mt", None))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Continuation: freight quotes unavailable for %s: %s", deal_id, exc)
+    chosen = quotes.get("chosen")
+    from shared.orchestration import freight_procurement
+    emailed = await freight_procurement.for_gate(deal_id, quotes.get("chosen_rate_usd"))
+    return {"origin_port": origin_port,
+            **({"provider": chosen, "freight_quotes": quotes.get("quotes"),
+                "freight_cost_usd": quotes.get("chosen_rate_usd")} if chosen else {}),
+            **({"destination_port": destination_port} if destination_port else {}),
+            **emailed}
+
+
 async def _qc_tranche_and_freight(deal, payload: dict[str, Any], loading=None) -> None:
     deal_id = deal.deal_id
     await _best_effort(
@@ -2017,36 +2065,39 @@ async def _qc_tranche_and_freight(deal, payload: dict[str, Any], loading=None) -
     try:
         seal_text = (f" — container {', '.join(loading.container_numbers)} sealed "
                      f"{', '.join(loading.seal_numbers)}") if loading else ""
-        destination_port = await _pi_destination_port(deal_id)
-        origin_port = await _supplier_port(deal_id)
-        quotes: dict[str, Any] = {}
-        try:  # several freight sources quoted; the cheapest that meets the date is proposed
-            from services.shield_link import freight_compare  # type: ignore[import]
-            quotes = await freight_compare.compare(origin=origin_port, destination=destination_port,
-                                                   market=getattr(deal, "market", None),
-                                                   hs_code=getattr(deal, "hs_code", None),
-                                                   quantity_mt=getattr(deal, "quantity_mt", None))
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Continuation: freight quotes unavailable for %s: %s", deal_id, exc)
-        chosen = quotes.get("chosen")
-        from shared.orchestration import freight_procurement
-        emailed = await freight_procurement.for_gate(deal_id, quotes.get("chosen_rate_usd"))
+        boxes = {"container_numbers": loading.container_numbers, "seal_numbers": loading.seal_numbers} if loading else {}
+        from services.shield_link import space  # type: ignore[import]
+        held = await space.for_loaded_goods(deal)
+        if held is not None:
+            # A person approved this ship when the space was reserved; only the goods were missing.
+            from shared.orchestration.autonomy_policy import level_for_exact_answer
+            await _create_gate(
+                deal_id, "BOOK_FREIGHT",
+                summary=(f"QC passed{seal_text} — ship in the reserved space: {held.carrier or held.provider}, booking {held.ext_ref}"
+                         + (f", leaves {held.etd}" if held.etd else "")),
+                financial_impact_usd=None,
+                callback_payload={"deal_id": deal_id, "incoterm": held.incoterm or "FOB", "space_tpo_id": held.tpo_id,
+                                  "idempotency_key": f"auto-freight-{deal_id}", **boxes,
+                                  **({"freight_cost_usd": held.provider_payload.get("total_usd")}
+                                     if held.provider_payload.get("total_usd") else {})},
+                idempotency_key=f"auto-freight-gate-{deal_id}-{held.tpo_id}",
+                autonomy_level=level_for_exact_answer("BOOK_FREIGHT", deal), deal=deal,
+            )
+            return
+        from services.shield_link.repository import get_repository as _sl_repo  # type: ignore[import]
+        done = await _sl_repo().get_by_idempotency_key(f"auto-freight-{deal_id}")
+        if done is not None and done.order_type == "FREIGHT" and done.status in ("BOOKED", "IN_PROGRESS", "COMPLETED"):
+            return  # the other announcement of the same pass has shipped them
+        offer = await freight_offer(deal)
+        chosen = offer.get("provider")
         await _create_gate(
             deal_id, "BOOK_FREIGHT",
             summary=f"QC passed — book freight for deal {deal_id}{seal_text}"
-                    + (f" — cheapest quote {chosen} USD {quotes.get('chosen_rate_usd'):,.0f} for the lot" if chosen else ""),
+                    + (f" — cheapest quote {chosen} USD {offer.get('freight_cost_usd'):,.0f} for the lot" if chosen else ""),
             financial_impact_usd=None,
-            callback_payload={"deal_id": deal_id, "incoterm": "FOB",
-                              "origin_port": origin_port,
-                              "idempotency_key": f"auto-freight-{deal_id}",
-                              **({"provider": chosen, "freight_quotes": quotes.get("quotes"),
-                                  "freight_cost_usd": quotes.get("chosen_rate_usd")} if chosen else {}),
-                              **({"destination_port": destination_port} if destination_port else {}),
-                              **({"container_numbers": loading.container_numbers,
-                                  "seal_numbers": loading.seal_numbers} if loading else {}),
-                              **emailed},
+            callback_payload={"deal_id": deal_id, "incoterm": "FOB", "idempotency_key": f"auto-freight-{deal_id}", **boxes, **offer},
             idempotency_key=f"auto-freight-gate-{deal_id}",
-            risk_flags=["email_quote_cheaper"] if emailed.get("email_quote_cheaper") else None,
+            risk_flags=["email_quote_cheaper"] if offer.get("email_quote_cheaper") else None,
             deal=deal,
         )
         logger.info("Continuation: BOOK_FREIGHT gate created for deal %s", deal_id)
@@ -2097,8 +2148,17 @@ async def on_qc_failed(event: DomainEvent) -> None:
     except Exception as exc:
         await _emit_exception(deal_id, "QC_FAILED→DISPUTE", exc)
         return
+    from services.escrow_guard import failed_goods  # type: ignore[import]
     from shared.orchestration import notifications
-    await _best_effort("QC_FAILED→NOTIFY_BUYER", deal_id, notifications.notify_qc_result(deal, payload, passed=False))
+    try:  # the re-inspections are used up: the buyer chooses
+        chooses = await failed_goods.start(deal, payload.get("tpo_id") or "", notifications.for_buyer(deal, payload.get("notes")))
+    except Exception as exc:  # noqa: BLE001 - then a person decides, as before
+        logger.error("Continuation: the buyer's choice for %s could not be prepared: %s", deal_id, exc)
+        chooses = False
+    await _best_effort("QC_FAILED→NOTIFY_BUYER", deal_id,
+                       notifications.notify_qc_result(deal, {**payload, "final": chooses}, passed=False))
+    if chooses:
+        return
     await _publish_exception(
         deal_id, "QC_FAILED",
         f"QC inspection failed: {payload.get('notes') or 'no notes'}",
@@ -2227,9 +2287,16 @@ async def on_qc_phase_result(event: DomainEvent) -> None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Continuation[QC_PHASE]: deal %s unavailable: %s", deal_id, exc)
         return
-    from shared.orchestration import notifications, qc_status
+    from shared.orchestration import notifications, qc_status, rework
     await _best_effort("QC_PHASE→STATUS", deal_id, qc_status.sync(deal_id))
     await _best_effort("QC_PHASE→NOTIFY", deal_id, notifications.notify_inspection_phase(deal, payload))
+    if phase == "DUPRO":  # the supplier corrects and is inspected again; the final one waits
+        try:
+            if await (rework.failed(deal, payload) if result == "FAIL" else rework.passed(deal_id)) or result == "PASS":
+                return
+        except Exception as exc:  # noqa: BLE001
+            await _emit_exception(deal_id, f"DUPRO_{result}→REWORK", exc)
+            return
     if result == "PASS" and phase == "PEO":
         status = deal.status.value if hasattr(deal.status, "value") else str(deal.status)
         if status == "IN_TRANSIT":

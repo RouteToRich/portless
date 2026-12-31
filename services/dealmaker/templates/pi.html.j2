@@ -48,6 +48,7 @@
            ("Insurance", ("Marine cargo insurance for 110% of the invoice value, " ~ icc_clause(incoterm)) if icc_clause(incoterm) else "Buyer's responsibility"),
            ("Documents", "Commercial invoice, packing list, bill of lading, certificate of origin, inspection certificate" ~ (", insurance certificate" if incoterm in ("CIF", "CIP") else "") ~ (("; for " ~ (buyer_country or "your country") ~ ": " ~ (destination_documents | join("; "))) if destination_documents else ""))]) }}
 </div>
+<p class="small">The buyer clears the goods at the destination. Demurrage, detention, storage and other charges caused by late clearance, late collection or late return of the empty container are for the buyer's account.</p>
 
 <div class="notice warn">
   This Proforma Invoice is an offer valid for <strong>{{ validity_days }} days</strong>, until <strong>{{ expires_at | date }}</strong>.

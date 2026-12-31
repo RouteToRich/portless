@@ -69,7 +69,7 @@ async def fact_ahead(deal: Any) -> tuple[S, str, datetime | None] | None:
             return S.PO_ISSUED, f"purchase order {po.po_id} was issued", po.issued_at
     elif status in (S.PO_ISSUED, S.SUPPLIER_DISPATCH_READY):
         done = [o for o in await orders().list_by_deal(deal_id)
-                if o.order_type == "QC" and (o.inspection_type or "PSI") == "PSI"]
+                if o.order_type == "QC" and not o.superseded and (o.inspection_type or "PSI") == "PSI"]
         if status == S.PO_ISSUED:
             booked = [o for o in done if o.status in ("BOOKED", "IN_PROGRESS", "COMPLETED")]
             if booked:

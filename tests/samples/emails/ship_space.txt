@@ -1,0 +1,22 @@
+Subject: Ship space reserved — deal D-1
+
+Dear Cauvery Mills team,
+
+Space on a ship is reserved for your goods.
+
+  Shipping line    : Maersk
+  Booking reference: REF-9
+  Vessel / voyage  : MSC AURORA / FA612W
+  Leaves           : 2027-04-10
+
+Use this booking number to collect the empty containers. Please load them only after the inspector has passed the goods and is there to seal them. If the goods will not be ready for the inspection date, tell us at once: a missed ship costs money.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

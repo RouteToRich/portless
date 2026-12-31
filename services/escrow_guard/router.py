@@ -306,7 +306,9 @@ class ClaimChange(BaseModel):
 
 
 class OfferAnswer(BaseModel):
-    agrees: bool
+    agrees: bool | None = None
+    choice: Literal["lower_price", "other_supplier", "cancel"] | None = Field(
+        None, description="goods that failed the inspection again: what the buyer chose")
     reason: str = Field(min_length=5, max_length=500, description="how the buyer answered")
 
 
@@ -352,9 +354,15 @@ async def api_change_claim(escrow_id: str, money_back_id: str, req: ClaimChange,
 async def api_relay_answer(escrow_id: str, money_back_id: str, req: OfferAnswer,
                            user: AuthUser = Depends(require_portless)) -> EscrowResponse:
     """The buyer answered the approved offer by e-mail or phone."""
-    from . import money_back
+    from . import failed_goods, money_back
+    by = f"relayed by {user.email or user.user_id}"
+    if req.choice:
+        return await _money_back(user, "answer", escrow_id, failed_goods.choose(escrow_id, money_back_id, req.choice, by),
+                                 money_back_id=money_back_id, choice=req.choice, reason=req.reason)
+    if req.agrees is None:
+        raise HTTPException(422, detail="agrees or choice is missing")
     return await _money_back(user, "answer", escrow_id, money_back.answer(
-        escrow_id, money_back_id, agrees=req.agrees, by=f"relayed by {user.email or user.user_id}"),
+        escrow_id, money_back_id, agrees=req.agrees, by=by),
         money_back_id=money_back_id, agrees=req.agrees, reason=req.reason)
 
 

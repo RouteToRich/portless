@@ -2689,7 +2689,7 @@ _These UC numbers belong to that document; they are not the LLM journeys above._
 - **SQ-0697** `DEF-20` (Defect, platform; cases TC-RSK-067, TC-RSK-078; status: Open) — Is this resolved in the application: Background watchers have no lock — two instances send everything twice. No rate limiting on public endpoints.
 - **SQ-0698** `DEF-21` (Missing feature; cases TC-RSK-040, TC-RSK-041, TC-RSK-089 to TC-RSK-095; status: Open) — Is this resolved in the application: Suppliers cannot be added by hand; a hand-made deal gets no RFQ; a staff-entered offer is not verified or scored.
 - **SQ-0699** `DEC-08` (Decision; cases TC-RSK-010; status: Open (recommended: refund gate for the excess)) — Is this resolved in the application: What happens to the excess when the buyer overpays the escrow.
-- **SQ-0700** `DEC-09` (Decision; cases TC-RSK-056; status: Open) — Is this resolved in the application: A failed during-production inspection: stop, rework, or continue to the PSI.
+- **SQ-0700** `DEC-09` (Decision; cases TC-RSK-056; status: Fixed 2027-01-01: rework, one extra inspection paid by the supplier, the PSI is booked only after it passes) — Is this resolved in the application: A failed during-production inspection: stop, rework, or continue to the PSI.
 - **SQ-0701** `DEC-10` (Decision; cases TC-RSK-066; status: Decided 2026-12-31: part of the money back after photos and quantity, a person approves, a refused offer is a full dispute) — Is this resolved in the application: Partial quality claims after delivery (partial refund vs full dispute).
 
 ---

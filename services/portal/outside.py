@@ -195,6 +195,10 @@ async def freight(page: Page, state: dict[str, Any]) -> dict[str, Any]:
     mine = next((q for q in rfq.get("quotes") or [] if q["forwarder_id"] == page.forwarder_id), None)
     booked = next((o for o in reversed(await facts._orders(page.deal_id)) if o.order_type == "FREIGHT"
                    and o.status not in ("FAILED", "CANCELLED")), None)
+    from services.shield_link import space  # type: ignore[import]
+    held = await space.live(page.deal_id) if booked is None else None
+    booked = booked or held
+    early = await space.expected(page.deal)
     got_it = chosen.get("forwarder_id") == page.forwarder_id
     ours = booked is not None and got_it and booked.provider == "manual"
     boxes = rfq.get("boxes") or {"40HC": 1}
@@ -205,13 +209,14 @@ async def freight(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         "can_quote": not chosen and booked is None and v["status"] in fp._STARTED,
         "lost": bool(chosen or booked) and not (got_it and (booked is None or ours)),
         "chosen": got_it, "agreed": money(chosen["total_usd"]) if got_it else None,
-        "can_book": got_it and booked is None and v["status"] == "QC_PASSED",
+        "can_book": got_it and booked is None and (v["status"] == "QC_PASSED" or early is not None),
+        "leaves_from": day(early.isoformat()) if early else None,
         "booking": {"number": booked.ext_ref, "carrier": booked.carrier, "vessel": booked.vessel, "etd": day(booked.etd),
                     "eta": day(booked.eta), "bill_of_lading": booked.transport_document_reference,
                     "last": booked.last_milestone} if ours and booked else None,
         "documents": await facts._documents(page.deal_id, _FORWARDER_DOCS) if got_it else []})
     last = booked.last_milestone if ours and booked else None
-    v["can_tell"] = [] if not v["booking"] else [
+    v["can_tell"] = [] if not v["booking"] or held else [
         (k, label) for k, label in (("DEPARTED", "The ship has left"), ("ARRIVED", "The goods arrived at the port"),
                                     ("DELIVERED", "The goods were delivered"))
         if last not in {"DEPARTED": ("DEPARTED", "ARRIVED", "CLEARED", "DELIVERED"), "ARRIVED": ("ARRIVED", "CLEARED", "DELIVERED"),
@@ -259,7 +264,11 @@ async def save_booking(page: Page, form: Form) -> str:
         bill_of_lading=_text(form, "bill_of_lading", "bill of lading", needed=False),
         cost_usd=page.deal.freight_rfq["chosen"]["total_usd"], evidence=f"entered by {v['company']} on its private page"[:300])
     try:
-        await book_freight_by_hand(page.deal_id, req, by=_by(page))
+        if v["leaves_from"]:
+            from services.shield_link import space  # type: ignore[import]
+            await space.reserve_by_hand(page.deal_id, req, by=_by(page))
+        else:
+            await book_freight_by_hand(page.deal_id, req, by=_by(page))
     except InvalidDealState as exc:
         logger.warning("Portal: booking of %s refused: %s", page.deal_id, exc)
         raise Refused("We cannot take the booking yet: a check on our side is open. We will write to you.") from exc

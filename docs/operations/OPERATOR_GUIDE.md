@@ -76,6 +76,17 @@ verified before its first payout.
   for the quantity and photos, then you approve an offer. If the buyer agrees, that part goes back and the rest is released. If it
   refuses, is silent for 7 days, or sends no photos within 3 days, it becomes a full dispute. The escrow card of the deal shows it: there you can change the
   quantity, the amount and the supplier's share, or write down what was said on the phone.
+- **The inspection during production fails**: the supplier is asked to correct the goods and to name a new date. One more inspection
+  is booked for that date and taken off the supplier's payment. The final inspection is booked only after it passes. If it fails
+  again, a person decides.
+- **The final inspection fails a second time**: you approve what the buyer is offered; the approval names the money that was already
+  paid out. The buyer then chooses on its page: these goods for a lower price, goods from another supplier (only when one can take
+  over), or cancel. No answer in 7 days is a cancel. A cancel asks you to approve the refund. Money that was paid out before stays
+  on the escrow card as "still owed to the buyer" until you record the bank transfer.
+- **The buyer clears late**: the invoice and the contract say that the buyer pays these charges. It is reminded before the free days
+  end. 7 days after they ended, the order is on your daily list: call the buyer.
+- **Ship space**: once the inspection date is fixed you are asked to reserve space. The goods are loaded only after they pass. A
+  failed inspection gives the space back; enter the carrier's fee on the card "Ship space before loading".
 - **Escrow.com cannot return a part**: pay the buyer from the bank, then record the bank reference on the same card.
 
 **Never** release money outside its approval; if something looks wrong, pause with the Kill

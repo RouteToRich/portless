@@ -114,10 +114,12 @@ CTX = {
     "reason": "the quantity changed", "refunded": 25000.0,
     "handover": {"form": "original", "originals": 3, "courier": "DHL", "tracking": "123", "sent_on": "2027-04-12"},
     "money_back": NS(kind="partly_bad", quantity_mt=2.0, ordered_mt=20.0, loaded_mt=20.0, amount=2500.0, supplier_amount=500.0, paid_by="escrow",
-                     ref="RF-1"),
+                     ref="RF-1", can_replace=True, reason="Moisture 16 %, broken grains 9 %", choice="lower_price"),
+    "until": DAY, "still": 17500.0, "released": 7500.0, "produced_pct": 30,
     "clock": {"kind": "demurrage", "stage": "running", "days_used": 6.0, "free_days": 5.0, "days_left": -1.0}}
 TO_SUPPLIER = {"order_confirmed_supplier", "po_issued", "supplier_order_request", "qc_readiness_request", "facility_address_request",
-               "facility_address_reminder", "qc_booked", "po_reminder", "qc_readiness_reminder", "qc_rework_notice", "payout_sent", "goods_delivered", "supplier_deduction"}
+               "facility_address_reminder", "qc_booked", "po_reminder", "qc_readiness_reminder", "qc_rework_notice", "payout_sent", "goods_delivered", "supplier_deduction",
+               "rework", "dupro_booked", "ship_space", "order_ended"}
 
 
 def _mail(name: str, subject: str, body: str) -> None:
@@ -144,6 +146,22 @@ def test_emails_about_a_short_load():
     for kind in ("money_back", "supplier_deduction"):
         _mail(f"{kind}_short_loaded", *notifications._TEMPLATES[kind]({**CTX, "money_back": short}))
     _mail("claim_facts_no_quantity", *notifications._TEMPLATES["claim_facts"]({**CTX, "money_back": NS(quantity_mt=None)}))
+
+
+def test_emails_about_goods_that_failed_again():
+    def item(**kw):
+        return NS(**{"kind": "failed_goods", "money_back_id": "MB-1", "quantity_mt": 20.0, "ordered_mt": 20.0, "loaded_mt": None, "amount": 2000.0,
+                     "supplier_amount": 1500.0, "paid_by": "escrow", "ref": "RF-1", "can_replace": True, "choice": "lower_price",
+                     "reason": "Moisture 16 %, broken grains 9 %", **kw})
+    choice = notifications._TEMPLATES["failed_goods_choice"]
+    _mail("failed_goods_choice_no_lower_price", *choice({**CTX, "money_back": item(amount=0.0, can_replace=False, reason=""), "released": 0.0,
+                                                         "reminder": True}))
+    for kind in ("money_back", "supplier_deduction"):
+        _mail(f"{kind}_failed_goods", *notifications._TEMPLATES[kind]({**CTX, "money_back": item()}))
+    _mail("money_back_cancelled", *notifications._TEMPLATES["money_back"]({**CTX, "money_back": item(choice="cancel", paid_by="bank")}))
+    _mail("qc_failed_final", *notifications._TEMPLATES["qc_failed"]({**CTX, "final": True}))
+    _mail("rework_decide", *notifications._TEMPLATES["rework"]({**CTX, "stage": "decide"}))
+    _mail("ship_space_cancelled", *notifications._TEMPLATES["ship_space"]({**CTX, "cancelled": True}))
 
 
 def test_emails_before_the_order():

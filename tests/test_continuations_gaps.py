@@ -109,7 +109,7 @@ async def test_peo_customs_gate_failure_is_an_exception(monkeypatch):
 
 @pytest.mark.parametrize("phase,action", [("DUPRO", "supplier_rework_before_psi"), ("PEO", "reinspect_before_customs")])
 async def test_a_failed_phase_raises_an_exception_with_the_next_step(monkeypatch, phase, action):
-    published, _emitted, customs = await _phase_setup(monkeypatch, "SUPPLIER_DISPATCH_READY")
+    published, _emitted, customs = await _phase_setup(monkeypatch, "QC_PASSED")  # before it, a DUPRO has rework.py
     await c.on_qc_phase_result(_event(EventTopic.QC_PHASE_RESULT, inspection_type=phase, result="FAIL", notes="moisture 15%"))
     args = published.await_args.args
     assert args[1] == f"{phase}_FAILED" and "moisture 15%" in args[2] and args[3]["action_required"] == action

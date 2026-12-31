@@ -54,7 +54,7 @@ from .schemas import (
 
 logger = logging.getLogger(__name__)
 
-_TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
+_TERMINAL = TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 
 
 def _now() -> datetime:
@@ -468,6 +468,25 @@ async def get_qc_document(tpo_id: str, index: int) -> tuple[bytes, str, str]:
     return data, doc.get("mime") or mime, doc.get("name") or f"{tpo_id}-{index}.pdf"
 
 
+async def cancel_booking(tpo: ThirdPartyOrderRecord, reason: str, *, source: str, mark: dict[str, Any] | None = None) -> bool:
+    """Cancel an open booking here and at the agency. True when the agency confirmed; its refusal is
+    raised after our own record is closed."""
+    done, refused = False, None
+    if tpo.ext_ref:
+        try:
+            done = bool((await get_qc_connector(tpo.provider).cancel(tpo.ext_ref, reason)).get("cancelled"))
+        except ConnectorError as exc:
+            refused = exc
+    await get_repository().save(tpo.model_copy(update={
+        "status": "CANCELLED", "provider_status": CANCELLED, "updated_at": _now(),
+        "provider_payload": {**(tpo.provider_payload or {}), **(mark or {})},
+        "status_history": _history(tpo, CANCELLED, source, notes=reason, cancelled_at_provider=done or None),
+    }))
+    if refused is not None:
+        raise refused
+    return done
+
+
 async def reschedule(tpo_id: str, req: QcRescheduleRequest) -> Any:
     """Cancel the open booking at the provider and book the new date (the
     supplier is late, or the agency moved). The deal does not move."""
@@ -488,6 +507,7 @@ async def reschedule(tpo_id: str, req: QcRescheduleRequest) -> Any:
     return await book_qc(QcBookingRequest(
         deal_id=tpo.deal_id, provider=tpo.provider, goods_ready_date=new_date.isoformat() if new_date else None,
         inspection_date=req.inspection_date, idempotency_key=f"qc-reschedule-{tpo.tpo_id}-{req.inspection_date}",
+        inspection_type=tpo.inspection_type or "PSI", leg_id=tpo.leg_id,
     ), reinspection=True, previous=tpo)
 
 
@@ -510,8 +530,12 @@ async def goods_not_ready(tpo_id: str, req: QcNotReadyRequest) -> dict[str, Any]
         "status": "CANCELLED", "provider_status": CANCELLED, "provider_payload": payload, "updated_at": _now(),
         "status_history": _history(tpo, CANCELLED, "goods_not_ready", notes=req.notes),
     }))
+    from shared.orchestration import qc_status, rework
+    again = await rework.missed(tpo.deal_id, tpo.tpo_id, ready.isoformat() if ready else None) if tpo.inspection_type == "DUPRO" else None
+    if again is not None:
+        return {"status": again["status"], "deal_id": tpo.deal_id, "tpo_id": tpo.tpo_id, "new_tpo_id": again.get("tpo_id"),
+                "inspection_date": again.get("inspection_date")}
     booked = await supplier_commitment.goods_were_not_ready(tpo.deal_id, tpo.tpo_id, ready)
-    from shared.orchestration import qc_status
     await qc_status.sync(tpo.deal_id)
     return {"status": "booked" if booked is not None else "waiting_for_the_date", "deal_id": tpo.deal_id, "tpo_id": tpo.tpo_id,
             "new_tpo_id": getattr(booked, "tpo_id", None), "inspection_date": getattr(booked, "inspection_date", None)}

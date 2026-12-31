@@ -434,7 +434,7 @@ class TestInspectionPhases:
         with (patch("services.shield_link.service.book_qc", new=_book_qc),
               patch.object(inspection_plan, "plan_for", new=AsyncMock(return_value=["DUPRO", "PSI", "PEO"])),
               patch("shared.orchestration.supplier_commitment.get",
-                    new=AsyncMock(return_value=SimpleNamespace(qc_ready_date=ready))),
+                    new=AsyncMock(return_value=SimpleNamespace(qc_ready_date=ready, round=0))),
               patch.object(c, "_negotiation_numbers", new=AsyncMock(return_value=(None, 50.0)))):
             await c.book_qc_for_deal("DEAL-F1", _deal("PO_ISSUED"))
             assert booked == ["DUPRO", "PSI"]

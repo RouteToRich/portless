@@ -215,7 +215,7 @@ def _timeline_from(data: dict[str, Any]) -> list[dict[str, Any]]:
         events.append(_ev(hold.buyer_accepted_at, "money", "Buyer accepted the goods (final tranche released)", ref=hold.escrow_id, source="escrow"))
         events.append(_ev(hold.disputed_at, "money", "Buyer dispute raised", ref=hold.escrow_id, source="escrow"))
         for m in getattr(hold, "money_back", None) or []:
-            why = "less loaded than ordered" if m.kind == "short_loaded" else "part of the goods bad"
+            why = m.why
             events.append(_ev(m.offered_at, "money", f"Offered the buyer {m.amount:,.2f} {hold.currency} back ({why})", ref=m.money_back_id, source="escrow"))
             events.append(_ev(m.paid_at, "money", f"{m.amount:,.2f} {hold.currency} returned to the buyer ({why})", ref=m.ref or m.money_back_id, source="escrow"))
         events.append(_ev(hold.settled_at, "money", "Escrow settled", ref=hold.escrow_id, source="escrow"))

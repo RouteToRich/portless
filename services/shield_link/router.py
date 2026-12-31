@@ -51,6 +51,8 @@ from .schemas import (
     QcWebhookPayload,
     ManualFreightRequest,
     RecordMilestoneRequest,
+    SpaceCancelRequest,
+    SpaceFeeRequest,
     ThirdPartyOrderResponse,
 )
 from .service import (
@@ -342,6 +344,56 @@ async def api_manual_freight(deal_id: str, req: ManualFreightRequest,
     return out
 
 
+@router.get("/deals/{deal_id}/space")
+async def api_ship_space(deal_id: str, _user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """The ship space reserved for goods that are not loaded yet."""
+    from . import space
+    return await space.view(deal_id)
+
+
+@router.post("/deals/{deal_id}/space", status_code=201)
+async def api_reserve_ship_space(deal_id: str, req: ManualFreightRequest,
+                                 user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """Space reserved with a forwarder or on the carrier's website, before the loading."""
+    from . import space
+    try:
+        await space.reserve_by_hand(deal_id, req, by=user.email or user.user_id)
+    except DealNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InvalidDealState as exc:
+        raise HTTPException(422, detail=str(exc))
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "ship_space.reserved_by_hand", deal_id, request=req)
+    return await space.view(deal_id)
+
+
+@router.post("/deals/{deal_id}/space/cancel")
+async def api_cancel_ship_space(deal_id: str, req: SpaceCancelRequest,
+                                user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    from . import space
+    try:
+        out = await space.cancel_by_hand(deal_id, reason=req.reason, fee_usd=req.fee_usd)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "ship_space.cancelled", deal_id, request=req)
+    return out
+
+
+@router.post("/deals/{deal_id}/space/fee")
+async def api_ship_space_fee(deal_id: str, req: SpaceFeeRequest,
+                             user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
+    """What the carrier charged for the space given back: it counts in the deal's costs."""
+    from . import space
+    try:
+        out = await space.record_fee(deal_id, fee_usd=req.fee_usd, evidence=req.evidence)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "ship_space.fee_recorded", deal_id, request=req)
+    return out
+
+
 @router.post("/freight/{ref}/milestone")
 async def api_record_milestone(ref: str, req: RecordMilestoneRequest,
                                user: AuthUser = Depends(require_portless)) -> dict[str, Any]:
@@ -468,6 +520,10 @@ async def api_maersk_webhook(request: Request) -> dict[str, Any]:
     tpo = await _repo().get_by_ext_ref(str(ref)) if ref else None
     if tpo is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=f"no booking {ref}")
+    if tpo.order_type == "SPACE":  # reserved only: ship and dates may change, nothing travels yet
+        from . import space
+        from .service import _fetch_deal
+        return {"status": "ok", "deal_id": tpo.deal_id, "space": await space.check(await _fetch_deal(tpo.deal_id), force=True)}
     return await freight.sync_shipment(tpo, source="webhook")
 
 

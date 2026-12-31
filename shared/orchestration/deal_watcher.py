@@ -209,8 +209,8 @@ async def _sweep_po_issued(deal: Any, now: datetime, counts: dict[str, int]) -> 
     """PO issued: while the inspection waits for the supplier's facility address,
     remind the supplier about the address (not about the PO it already
     acknowledged), then raise; otherwise the PO-acknowledgement reminders."""
-    from shared.orchestration import notifications
-    if await _sweep_facility_address(deal, now, counts):
+    from shared.orchestration import notifications, rework
+    if await rework.sweep(deal, now, counts) or await _sweep_facility_address(deal, now, counts):
         return
     await _sweep_supplier_wait(
         deal, "PO_ISSUED", now, counts, every_var="DEAL_PO_ACK_REMINDER_AFTER_HOURS",
@@ -261,9 +261,12 @@ async def _sweep_dispatch_ready(deal: Any, now: datetime, counts: dict[str, int]
     """Inspection booked: poll an API provider (QIMA) for the order status and
     report (every ``QC_POLL_MINUTES``); remind the supplier only once the
     inspection date plus ``QC_REPORT_GRACE_HOURS`` has passed without a result."""
-    from shared.orchestration import notifications, qc_schedule, qc_status
+    from shared.orchestration import notifications, qc_schedule, qc_status, rework
     order = None
     await qc_status.sync(deal.deal_id)  # time-based: OVERDUE once the report is late
+    if await rework.sweep(deal, now, counts):
+        return
+    await _sweep_ship_space(deal, now, counts)
     try:
         from services.shield_link import qc as shield_qc  # type: ignore[import]
         from services.shield_link.repository import get_repository as sl_repo  # type: ignore[import]
@@ -272,7 +275,7 @@ async def _sweep_dispatch_ready(deal: Any, now: datetime, counts: dict[str, int]
             counts["qc_results"] = counts.get("qc_results", 0) + 1
             return
         orders = [o for o in await sl_repo().list_by_deal(deal.deal_id)
-                  if o.order_type == "QC" and o.status not in ("CANCELLED", "FAILED")]
+                  if o.order_type == "QC" and o.status not in ("CANCELLED", "FAILED") and o.qc_result not in ("PASS", "FAIL")]
         order = max(orders, key=lambda o: o.created_at) if orders else None
     except Exception as exc:  # noqa: BLE001
         logger.warning("DealWatcher: QC poll for %s failed: %s", deal.deal_id, exc)
@@ -293,6 +296,15 @@ async def _sweep_dispatch_ready(deal: Any, now: datetime, counts: dict[str, int]
         deal, "SUPPLIER_DISPATCH_READY", now, counts, every_var="DEAL_QC_READINESS_REMINDER_AFTER_HOURS",
         every_default=72.0, kind="inspection_overdue", notify=notifications.notify_qc_readiness_reminder,
     )
+
+
+async def _sweep_ship_space(deal: Any, now: datetime, counts: dict[str, int]) -> None:
+    try:
+        from services.shield_link import space  # type: ignore[import]
+        if done := await space.check(deal, now):
+            counts[f"ship_space_{done}"] = counts.get(f"ship_space_{done}", 0) + 1
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("DealWatcher: ship space of %s not checked: %s", deal.deal_id, exc)
 
 
 async def _sweep_in_transit(deal: Any, now: datetime, counts: dict[str, int]) -> None:
@@ -562,6 +574,8 @@ async def sweep_stalled_deals(now: datetime | None = None, *, data_jobs: bool = 
             continue
         counts["scanned"] += 1
         try:
+            if status == "QC_PASSED":  # the goods wait for their ship
+                await _sweep_ship_space(deal, now, counts)
             if status == "PI_SENT":
                 await _sweep_pi_sent(deal, now, counts)
             elif status == "ESCROW_PENDING":

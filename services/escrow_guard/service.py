@@ -1604,7 +1604,7 @@ def _excess_or_refuse(hold: EscrowHoldRecord) -> float:
     return round(hold.overpaid, 2)
 
 
-async def request_refund(escrow_id: str, req: RefundRequest) -> dict[str, Any]:
+async def request_refund(escrow_id: str, req: RefundRequest, *, note: str = "") -> dict[str, Any]:
     """Open the REFUND_ESCROW gate for an operator's refund request. Reuses a
     gate that is already waiting. Never auto-approved by a value threshold."""
     hold = await get_repository().get_hold(escrow_id)
@@ -1626,7 +1626,7 @@ async def request_refund(escrow_id: str, req: RefundRequest) -> dict[str, Any]:
         deal_id=hold.deal_id,
         action="REFUND_ESCROW",
         summary=(f"{req.requested_by or 'An operator'} asks to refund {undisbursed:,.2f} {hold.currency} "
-                 f"of escrow {escrow_id} to the buyer. Reason: {req.reason[:300]}"),
+                 f"of escrow {escrow_id} to the buyer. Reason: {req.reason[:300]}" + (f". {note}" if note else "")),
         financial_impact_usd=undisbursed,
         risk_flags=["money_movement", "refund_of_overpayment" if req.excess_only else "refund_requested_by_operator"],
         autonomy_level=spec.level,
@@ -2182,9 +2182,10 @@ async def watch_once() -> dict[str, Any]:
     """One pass: lapsed acceptance windows, what the providers did, the books, the daily comparison."""
     from shared.orchestration import provider_reconciliation
 
-    from . import money_back
+    from . import failed_goods, money_back
     return {
         "claims": await money_back.sweep(),
+        "choices": await failed_goods.sweep(),
         "windows": await check_inspection_windows(),
         "polled": await poll_open_escrows(),
         "unreconciled": await check_reconciliation(),
@@ -2444,6 +2445,9 @@ async def _order_costs(deal_id: str, principal: float) -> tuple[dict[str, float]
             from services.shield_link.service import list_deal_orders  # type: ignore[import]
             for order in (await list_deal_orders(deal_id)).orders:
                 wasted = bool((getattr(order, "provider_payload", None) or {}).get("wasted_visit"))
+                if order.order_type.upper() == "SPACE" and (paid := (order.provider_payload or {}).get("cancel_fee_usd")):
+                    costs["ship_space_cancelled"] = round(costs.get("ship_space_cancelled", 0.0) + float(paid), 2)
+                    basis["ship_space_cancelled"] = "actual"
                 if order.status in ("FAILED", "CANCELLED") and not wasted:
                     continue  # an inspector who came for nothing is still paid
                 if order.order_type.upper() == "QC":

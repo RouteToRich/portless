@@ -100,6 +100,7 @@ os.environ["INDIA_EXPORTS_ENABLED"] = "false"
 os.environ["DIRECTORY_SOURCES_ENABLED"] = "false"
 os.environ["PROFIT_INPUTS_ENABLED"] = "false"  # radar price refresh: tests/test_profit_inputs.py
 os.environ["FREIGHT_PROCUREMENT_ENABLED"] = "false"
+os.environ["FREIGHT_RESERVE_BEFORE_LOADING"] = "false"  # ship space before the loading: tests/test_ship_space.py
 os.environ["COUNTRY_FEEDS_ENABLED"] = "false"
 os.environ["INDIA_LISTS_ENABLED"] = "false"  # tests/test_india_lists.py
 os.environ["RADAR_PROFIT_GATE"] = "false"  # the scan pipeline tests expect the gap gate: tests/test_radar_sources_batch.py

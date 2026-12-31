@@ -48,6 +48,7 @@ import httpx
 from shared.integration_mode import sandbox as stub_mode
 
 from .base import Connector
+from .payments import ConnectorError
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +61,6 @@ INSPECTED = "INSPECTED"          # inspection done, report not issued yet
 REPORT_ISSUED = "REPORT_ISSUED"  # report issued with a result
 CANCELLED = "CANCELLED"
 QC_STATUSES = (REQUESTED, CONFIRMED, INSPECTED, REPORT_ISSUED, CANCELLED)
-
-
-class ConnectorError(Exception):
-    """Raised when a provider call fails in a non-retryable way."""
 
 
 # ---------------------------------------------------------------------------

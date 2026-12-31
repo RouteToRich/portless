@@ -118,7 +118,7 @@ class DealMovedOn(Exception):
 
 
 _ORDER_STEPS = frozenset({"ISSUE_PO", "RELEASE_ESCROW_TRANCHE", "RELEASE_SUPPLIER_PAYOUT", "CONFIRM_BUYER_ACCEPTANCE",
-                          "BOOK_FREIGHT", "FILE_CUSTOMS"})
+                          "RESERVE_SHIP_SPACE", "BOOK_FREIGHT", "FILE_CUSTOMS"})
 
 
 async def _refuse_if_deal_moved_on(record: Any) -> None:

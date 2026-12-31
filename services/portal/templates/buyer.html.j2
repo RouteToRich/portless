@@ -14,6 +14,17 @@
 {% elif c.accepted %}<p>{{ _("Accepted on {date}.", date=c.accepted) }} {{ _("Before each delivery you get an invoice to accept, as before.") }}</p>
 {% else %}<p>{{ _("This agreement is no longer open.") }}</p>{% endif %}</section>{% endif %}
 
+{% if v.choice %}{% set c = v.choice %}<section class="{{ 'next' if c.open }}"><h2>{{ _("The goods did not pass the inspection") }}</h2>
+{% if c.open %}<p>{{ _b("The goods failed the final inspection a second time, so nothing is shipped. Please choose what happens next by {date}. Without an answer we cancel the order, and the money that is still in escrow goes back to you.", date=c.until) }}</p>
+{% if c.found %}<p>{{ _("What the inspector found:") }} <bdi>{{ c.found }}</bdi></p>{% endif %}
+<form method="post" action="{{ v.path }}/choose"><input type="hidden" name="offer" value="{{ c.id }}"><input type="hidden" name="amount" value="{{ c.amount }}">{{ s.who() }}
+{% if "lower_price" in c.open %}<p>{{ _b("You take these goods as they are and {amount} goes back to you.", amount=c.amount) }}</p><button type="submit" name="choice" value="lower_price">{{ _("Take the goods for less") }}</button>{% endif %}
+{% if "other_supplier" in c.open %}<p>{{ _("Another supplier delivers new goods. The price stays the same and the new goods are inspected again, so delivery takes longer.") }}</p><button type="submit" name="choice" value="other_supplier">{{ _("Get goods from another supplier") }}</button>{% endif %}
+<p>{{ _b("The order ends and {amount}, which is still in escrow, goes back to you.", amount=c.still) }}{% if c.released %} {{ _b("{amount} was already paid out for this order. We write to you about this part.", amount=c.released) }}{% endif %}</p><button class="quiet" type="submit" name="choice" value="cancel">{{ _("Cancel the order") }}</button></form>
+{% elif c.made == "lower_price" %}<p>{{ _b("You take the goods for a lower price. {amount} is on its way back to you.", amount=c.amount) }}</p>
+{% elif c.made == "other_supplier" %}<p>{{ _("You chose goods from another supplier. We tell you as soon as the new order is confirmed.") }}</p>
+{% else %}<p>{{ _("The order is cancelled. The money that is still in escrow goes back to you.") }}</p>{% endif %}</section>{% endif %}
+
 {% if v.goods and (v.goods.open or v.goods.waiting or v.goods.disputed or v.goods.accepted) %}
 <section class="{{ 'next' if v.goods.open }}"><h2>{{ _("The goods") }}</h2>
 {% if v.goods.accepted %}<p>{{ _("You accepted the goods on {date}.", date=v.goods.accepted) }}</p>
@@ -64,7 +75,7 @@
 {% else %}{% if v.payment.partly %}<p>{{ _b("{received} has arrived. Still open: {due}.", received=v.payment.received, due=v.payment.due) }}</p>
 {% else %}<p>{{ _b("Please pay {amount} to {holder}. It holds the money and releases it only as each step is proven.", amount=v.payment.due, holder=v.escrow.name) }}</p>{% endif %}
 {% if v.payment.url %}<p><a class="button" href="{{ v.payment.url }}" rel="noopener noreferrer">{{ _("Pay at {holder}", holder=v.escrow.name) }}</a></p>{% else %}<p class="soft">{{ _("The payment link follows by e-mail.") }}</p>{% endif %}{% endif %}
-{% for r in v.payment.returned %}<p>{% if r.less %}{{ _b("Less was loaded than ordered. {amount} went back to you on {date}.", amount=r.amount, date=r.date) }}{% else %}{{ _b("{amount} for the bad part of the goods went back to you on {date}.", amount=r.amount, date=r.date) }}{% endif %}</p>{% endfor %}</section>{% endif %}
+{% for r in v.payment.returned %}<p>{% if r.kind == "failed_goods" %}{{ _b("{amount} went back to you on {date}, because the goods did not pass the inspection.", amount=r.amount, date=r.date) }}{% elif r.kind == "short_loaded" %}{{ _b("Less was loaded than ordered. {amount} went back to you on {date}.", amount=r.amount, date=r.date) }}{% else %}{{ _b("{amount} for the bad part of the goods went back to you on {date}.", amount=r.amount, date=r.date) }}{% endif %}</p>{% endfor %}</section>{% endif %}
 
 <section><h2>{{ _("Inspection") }}</h2>
 {% if v.inspection.rows %}{{ s.inspections(v.inspection.rows) }}{% else %}<p>{{ v.inspection.plan }}</p>{% endif %}

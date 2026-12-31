@@ -468,6 +468,9 @@ async def sweep(ctx: Ctx, name: str) -> None:
         from services.escrow_guard.service import check_inspection_windows, check_reconciliation, poll_open_escrows
         await check_inspection_windows(now)
         mine, repo = await _hold(ctx) if "D" in ctx.ids else None, escrow_repository()
+        from services.escrow_guard import failed_goods
+        if (choice := failed_goods.item_of(mine)) is not None:
+            await failed_goods._look_after(mine, choice, now or datetime.now(timezone.utc))
         if mine is not None:  # read this deal's escrow on its provider, not those of the earlier cases
             repo.list_holds = AsyncMock(return_value=[mine])
             try:

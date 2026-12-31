@@ -425,6 +425,110 @@ async def supplier_owed(ctx: Ctx, amount: str) -> None:
     assert owed is not None and abs(owed - float(amount.replace(",", ""))) < 0.01, owed
 
 
+# --- goods that fail the inspection (rework.py, failed_goods.py), ship space (space.py) ---
+
+async def _phase(ctx: Ctx, phase: str) -> list[Any]:
+    return [o for o in await _qc_orders(ctx) if str(o.inspection_type) == phase and o.status in ("PENDING", "BOOKED", "IN_PROGRESS")]
+
+
+@step(r'(\d+) inspections of phase "(DUPRO|PSI)" are open')
+async def open_phase(ctx: Ctx, n: str, phase: str) -> None:
+    rows = await _phase(ctx, phase)
+    assert len(rows) == int(n), [(o.tpo_id, o.status) for o in rows]
+
+
+@step(r"the supplier's corrected goods can be checked in (\d+) days")
+async def corrected(ctx: Ctx, days: str) -> None:
+    await _ok(ctx, "POST", f"/shield-link/deals/{_deal_id(ctx)}/qc-readiness", {"ready_date": _ready_date(ctx, int(days)), "note": "by phone"})
+
+
+@step(r'the supplier is charged for "([a-z_]+)"')
+async def charged(ctx: Ctx, kind: str) -> None:
+    from shared.orchestration import chargebacks
+    assert kind in [r["kind"] for r in await chargebacks.listed(_deal_id(ctx))]
+
+
+@step(r"QIMA reports the DUPRO passed")
+async def dupro_passed(ctx: Ctx) -> None:
+    [order] = await _phase(ctx, "DUPRO")
+    await _qima(ctx, order.ext_ref, "inspect", {"result": "PASS"})
+    await poll(ctx)
+
+
+@step(r"a new final inspection waits for the goods-ready date or is booked")
+async def final_follows(ctx: Ctx) -> None:
+    from shared.orchestration import supplier_commitment as sc
+    rec = await sc.get(_deal_id(ctx))
+    assert rec is not None and rec.rework_status == "passed", rec
+    assert await _phase(ctx, "PSI") or rec.qc_ready_status == "awaiting", rec
+
+
+@step(r"a booked final inspection and ship space reserved before loading")
+async def space_wanted(ctx: Ctx) -> None:
+    from services.shield_link import space
+    from services.shield_link.repository import get_repository
+    ctx.set_env("FREIGHT_RESERVE_BEFORE_LOADING", "true")
+    ctx.ids.update(await fx.seed_deal("SUPPLIER_DISPATCH_READY", released=["T1"]))
+    order = await _qc(ctx)
+    await get_repository().save(order.model_copy(update={"inspection_date": _ready_date(ctx, 6)}))
+    await space.ask(_deal_id(ctx))
+
+
+@step(r"ship space is (not held|held)")
+async def space_held(ctx: Ctx, how: str) -> None:
+    from services.shield_link import space
+    assert (await space.live(_deal_id(ctx)) is not None) == (how == "held")
+
+
+@step(r"the container has been at the destination port for (\d+) days")
+async def at_port(ctx: Ctx, days: str) -> None:
+    from services.shield_link.repository import get_repository
+    order = next(o for o in await get_repository().list_by_deal(_deal_id(ctx)) if o.order_type == "FREIGHT")
+    at = _now() - timedelta(days=int(days))
+    await get_repository().save(order.model_copy(update={"tracking_events": [*order.tracking_events, {"milestone": "ARRIVED", "at": at.isoformat()}]}))
+
+
+@step(r'the buyer chooses "(lower_price|other_supplier|cancel)" on its private page')
+async def buyer_chooses(ctx: Ctx, choice: str) -> None:
+    from services.portal import actions, links
+    hold = await _hold(ctx)
+    item = hold.money_back[-1]
+    page = links.Page(deal=await _deal(ctx), role="buyer", email=ctx.ids["buyer_mail"], path="")
+    ctx.extra["acted"] = True
+    await actions.choose(page, {"name": "Ali Buyer", "choice": choice, "offer": item.money_back_id, "amount": f"{hold.currency} {item.amount:,.2f}"})
+    await ctx.settle()
+
+
+@step(r"([\d.,]+) stays on the list as still owed to the buyer")
+async def still_owed(ctx: Ctx, amount: str) -> None:
+    last = (await _hold(ctx)).money_back[-1]
+    assert last.status == "AGREED" and abs(last.amount - float(amount.replace(",", ""))) < 0.01, last
+
+
+@step(r"a second supplier offered the goods at ([\d.]+)")
+async def second_supplier(ctx: Ctx, price: str) -> None:
+    from services.deals.repository import get_repository
+    from services.deals.schemas import SupplierOffer
+    ctx.set_env("SUPPLIER_CONFIRMATION_REQUIRED", "true")
+    deal = await _deal(ctx)
+    ctx.ids["second_mail"] = f"sales-{ctx.ids['uid'].lower()}@second-mill.invalid"
+    offer = SupplierOffer(offer_id=f"OF2-{ctx.ids['uid']}", supplier_id=f"S2-{ctx.ids['uid']}", company_name="Second Mill", email=ctx.ids["second_mail"], fob_price_usd_per_mt=float(price))
+    await get_repository().save(deal.model_copy(update={"supplier_offers": [*deal.supplier_offers, offer]}))
+
+
+@step(r"the second supplier confirms the order")
+async def second_confirms(ctx: Ctx) -> None:
+    await mail(ctx, ctx.ids["second_mail"], f"Re: order request [NEG:{ctx.ids['N']}]", "We confirm the order at the price you name.")
+
+
+@step(r"the buyer has not answered for (\d+) days")
+async def buyer_silent(ctx: Ctx, days: str) -> None:
+    from services.escrow_guard import money_back
+    hold = await _hold(ctx)
+    item = hold.money_back[-1]
+    await money_back._put(hold, item.model_copy(update={"offered_at": _now() - timedelta(days=int(days), minutes=1)}))
+
+
 # --- 9.9 restarts, clocks and infrastructure --------------------------------------
 
 class SharedLocks:

@@ -35,8 +35,9 @@ DEAL_TRANSITIONS: dict[DealStatus, set[DealStatus]] = {
     DealStatus.CLEARED: {DealStatus.PAID},
     DealStatus.QC_FAILED: {DealStatus.DISPUTE},
     # DISPUTE → SUPPLIER_DISPATCH_READY: the re-inspection playbook (supplier
-    # reworks the lot, a fresh inspection is booked).
-    DealStatus.DISPUTE: {DealStatus.CANCELLED, DealStatus.REFUNDED, DealStatus.SUPPLIER_DISPATCH_READY},
+    # reworks the lot, a fresh inspection is booked). DISPUTE → ESCROW_FUNDED: another
+    # supplier takes the order over; the buyer's money is still there (failed_goods.py).
+    DealStatus.DISPUTE: {DealStatus.CANCELLED, DealStatus.REFUNDED, DealStatus.SUPPLIER_DISPATCH_READY, DealStatus.ESCROW_FUNDED},
     DealStatus.PAID: set(),
     DealStatus.CANCELLED: set(),
     DealStatus.REFUNDED: set(),

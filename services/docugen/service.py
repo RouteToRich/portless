@@ -505,7 +505,7 @@ async def _settlement(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     parts = [m for m in getattr(hold, "money_back", None) or [] if m.status == "PAID" and m.paid_by == "escrow"]
     for m in parts:
         movements.append({"date": m.paid_at, "ref": m.ref, "released": m.amount, "label": "Returned to the buyer: " + (
-            "less loaded than ordered" if m.kind == "short_loaded" else "part of the goods was bad")})
+            "part of the goods was bad" if m.kind == "partly_bad" else m.why)})
     if refunded - sum(m.amount for m in parts) > 0.01:
         movements.append({"date": getattr(hold, "updated_at", None), "label": "Refunded to the buyer", "ref": None,
                           "released": round(refunded - sum(m.amount for m in parts), 2)})

@@ -392,8 +392,10 @@ class TestRemainingContinuationLegs:
 
     @pytest.mark.asyncio
     async def test_qc_passed_creates_freight_gate(self):
+        from services.shield_link.repository import InMemoryShieldLinkRepository
         gate = AsyncMock()
         with (
+            patch("services.shield_link.repository._repository", InMemoryShieldLinkRepository()),
             patch("services.deals.service.get_deal",
                   new=AsyncMock(return_value=_fake_deal("QC_PASSED"))),
             patch("services.hitl_approval.service.create_approval", new=gate),

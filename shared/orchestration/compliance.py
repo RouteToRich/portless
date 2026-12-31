@@ -895,7 +895,7 @@ async def accept_findings(deal_id: str, codes: list[str], *, by: str | None = No
 MONEY_RELEASE_ACTIONS = frozenset({
     "RELEASE_ESCROW_TRANCHE", "RELEASE_SUPPLIER_PAYOUT", "CONFIRM_BUYER_ACCEPTANCE",
 })
-ORDER_ACTIONS = frozenset({"ISSUE_PO", "BOOK_FREIGHT", "FILE_CUSTOMS", "APPROVE_TRANSPORT_DOCUMENT"})
+ORDER_ACTIONS = frozenset({"ISSUE_PO", "RESERVE_SHIP_SPACE", "BOOK_FREIGHT", "FILE_CUSTOMS", "APPROVE_TRANSPORT_DOCUMENT"})
 """Orders and papers that would commit PortLess to a trade the law stopped."""
 
 HELD_ACTIONS = MONEY_RELEASE_ACTIONS | ORDER_ACTIONS
@@ -1031,6 +1031,14 @@ async def record_loading(deal_id: str, loading: LoadingRecord) -> ComplianceReco
         except Exception:  # noqa: BLE001
             pass
     return saved
+
+
+async def forget_loading(deal_id: str) -> None:
+    """Another supplier takes over: container and seals of the old goods prove nothing."""
+    rec = await get_record(deal_id)
+    if rec.loading is not None:
+        rec.loading = None
+        await save_record(rec)
 
 
 async def _pi_po(deal_id: str):

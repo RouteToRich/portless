@@ -2959,11 +2959,59 @@ Feature: Inspection booking, result and supervised loading
     And an e-mail containing "rework" is composed for the "supplier"
 
   @TC-QC-019 @P0 @exception
-  Scenario: A second failure beyond the limit is offered for cancellation
+  Scenario: After a second failure the buyer chooses, once a person has approved the offer
     Given a deal "D" whose inspections have already failed the allowed number of times
     When the inspector reports FAIL
-    Then an exception is recorded with "category" equal to "QC_FAILED"
-    And the exception decision is "CANCEL"
+    Then a pending gate "REFUND_ESCROW" exists at level "L0" with risk flag "failed_goods"
+    And deal "D" has status "DISPUTE"
+    When "staff" approves the pending "REFUND_ESCROW" gate
+    Then an e-mail containing "Take these goods for USD 2,500.00 less" is composed for the "buyer"
+    And 0.00 went back to the buyer from the escrow
+
+  @TC-QC-040 @P0 @money @positive
+  Scenario: The buyer takes the failed goods for a lower price
+    Given a deal "D" whose inspections have already failed the allowed number of times
+    When the inspector reports FAIL
+    And "staff" approves the pending "REFUND_ESCROW" gate
+    And the buyer chooses "lower_price" on its private page
+    Then 2500.00 went back to the buyer from the escrow
+    And deal "D" has status "QC_PASSED"
+    And the supplier is owed 17,500.00
+
+  @TC-QC-041 @P0 @money @negative
+  Scenario: The buyer cancels after the second failure
+    Given a deal "D" whose inspections have already failed the allowed number of times
+    When the inspector reports FAIL
+    And "staff" approves the pending "REFUND_ESCROW" gate
+    And the buyer chooses "cancel" on its private page
+    Then deal "D" has status "DISPUTE"
+    When "staff" approves the pending "REFUND_ESCROW" gate
+    Then deal "D" has status "REFUNDED"
+    And 17500.00 went back to the buyer from the escrow
+    And 7500.00 stays on the list as still owed to the buyer
+
+  @TC-QC-042 @P0 @positive
+  Scenario: The buyer chooses goods from another supplier
+    Given a deal "D" whose inspections have already failed the allowed number of times
+    And a second supplier offered the goods at 1000.00
+    When the inspector reports FAIL
+    And "staff" approves the pending "REFUND_ESCROW" gate
+    And the buyer chooses "other_supplier" on its private page
+    Then an e-mail containing "we cancel our purchase order" is composed for the "supplier"
+    When the second supplier confirms the order
+    And "staff" approves the pending "CONFIRM_SUPPLIER_ORDER" gate
+    Then deal "D" has status "ESCROW_FUNDED"
+    And an e-mail containing "Another supplier has confirmed your order" is composed for the "buyer"
+    And a pending gate "ISSUE_PO" exists for the deal
+
+  @TC-QC-043 @P0 @exception
+  Scenario: A buyer that does not answer in 7 days cancels
+    Given a deal "D" whose inspections have already failed the allowed number of times
+    When the inspector reports FAIL
+    And "staff" approves the pending "REFUND_ESCROW" gate
+    And the buyer has not answered for 7 days
+    And the sweep "escrow_watcher" runs
+    Then a pending gate "REFUND_ESCROW" exists at level "L0" with risk flag "refund_requested_by_operator"
 
   @TC-QC-020 @P0 @money @positive
   Scenario: Refund after a failed inspection returns only undisbursed money
@@ -6472,6 +6520,20 @@ Feature: Today, requests, agreements and the private pages
     And I open the tab "Payments"
     Then I see "Bad goods: 1 of 20 MT"
 
+  @TC-UI-213 @P0 @money @positive
+  Scenario: After a second failed inspection the buyer chooses on its page
+    Given a deal "D" whose inspections have already failed the allowed number of times
+    When the inspector reports FAIL
+    And "staff" approves the pending "REFUND_ESCROW" gate
+    And I open the private page of the "buyer"
+    Then I see "The goods did not pass the inspection"
+    And I see "USD 17,500.00, which is still in escrow, goes back to you"
+    When I press "Take the goods for less" as "Ali Buyer"
+    Then I see "Your choice is recorded"
+    When I open "/deals/{D}"
+    And I open the tab "Payments"
+    Then I see "The goods failed the final inspection again"
+
   @TC-UI-203 @P0 @positive
   Scenario: The supplier accepts the purchase order on its private page
     Given a deal "D" at status "PO_ISSUED" from fixture "FX-STD"
@@ -7269,13 +7331,42 @@ Feature: What the inspector finds decides the money
     When staff move the inspection to a later date
     Then the inspector is booked at the new address
 
-  @TC-RSK-056 @P1 @exception @decision-needed
-  Scenario: A failed during-production inspection
+  @TC-RSK-056 @P1 @exception
+  Scenario: A failed during-production inspection: the supplier corrects the goods
     Given the deal's inspection plan is "DUPRO, PSI"
     When QIMA reports the DUPRO failed
     Then deal "D" has status "SUPPLIER_DISPATCH_READY"
-    And an e-mail containing "During production" is composed for the "supplier"
-    And a pending gate "RESOLVE_EXCEPTION" exists at level "L0"
+    And an e-mail containing "Please correct the goods" is composed for the "supplier"
+    And no gate "RESOLVE_EXCEPTION" exists
+    And 0 inspections of phase "PSI" are open
+
+  @TC-RSK-099 @P0 @money @positive
+  Scenario: The corrected goods are checked again at the supplier's cost before the final inspection
+    Given the deal's inspection plan is "DUPRO, PSI"
+    When QIMA reports the DUPRO failed
+    And the supplier's corrected goods can be checked in 10 days
+    Then 1 inspections of phase "DUPRO" are open
+    And 0 inspections of phase "PSI" are open
+    And the supplier is charged for "reinspection"
+    When QIMA reports the DUPRO passed
+    Then a new final inspection waits for the goods-ready date or is booked
+
+  @TC-RSK-100 @P0 @positive
+  Scenario: Ship space is reserved before the goods are loaded
+    Given a booked final inspection and ship space reserved before loading
+    Then a pending gate "RESERVE_SHIP_SPACE" exists at level "L0"
+    When "staff" approves the pending "RESERVE_SHIP_SPACE" gate
+    Then deal "D" has status "SUPPLIER_DISPATCH_READY"
+    And ship space is held
+    And an e-mail containing "Please load them only after the inspector has passed the goods" is composed for the "supplier"
+
+  @TC-RSK-101 @P0 @money @negative
+  Scenario: Goods that fail the inspection give the ship space back
+    Given a booked final inspection and ship space reserved before loading
+    When "staff" approves the pending "RESERVE_SHIP_SPACE" gate
+    And the inspector reports FAIL
+    Then ship space is not held
+    And an e-mail containing "Ship space cancelled" is composed for the "supplier"
 
   @TC-RSK-057 @P1 @edge
   Scenario: An inspection date that falls on an Indian public holiday moves to the next working day
@@ -7317,6 +7408,13 @@ Feature: The ship, the container and the delivery behave like real shipping
     Given no carrier event arrived for 10 days
     When the sweep "deal_watcher" runs
     Then an exception is recorded with "category" equal to "FREIGHT_DELAY"
+
+  @TC-RSK-102 @P1 @money @exception
+  Scenario: The buyer has not cleared the goods 7 days after the free days ended
+    Given the container has been at the destination port for 13 days
+    When the sweep "deal_watcher" runs
+    Then an exception is recorded with "stage" equal to "DEMURRAGE:overdue"
+    And an e-mail containing "are for the buyer's account" is composed for the "buyer"
 
   @TC-RSK-062 @P1 @exception
   Scenario: Freight costs 20% more than the cost sheet assumed
@@ -7660,8 +7758,11 @@ These came from reading the code. They are not changes already made.
 | DEF-20 | Defect, platform | Background watchers have no lock — two instances send everything twice. No rate limiting on public endpoints. | TC-RSK-067, TC-RSK-078 | Fixed 2026-11-18 (leader lock per watcher; rate limit on public endpoints) |
 | DEF-21 | Missing feature | Suppliers cannot be added by hand; a hand-made deal gets no RFQ; a staff-entered offer is not verified or scored. | TC-RSK-040, TC-RSK-041, TC-RSK-089 to TC-RSK-095 | Fixed 2026-11-18 (manual suppliers, hand-made deal RFQ, staff offers checked and scored; pre-arranged trade 2026-11-19) |
 | DEC-08 | Decision | What happens to the excess when the buyer overpays the escrow. | TC-RSK-010 | Decided: the excess goes back through its own REFUND_ESCROW gate and the order goes on |
-| DEC-09 | Decision | A failed during-production inspection: stop, rework, or continue to the PSI. | TC-RSK-056 | As built: a person decides on the exception; the inspection before shipment still has to pass |
+| DEC-09 | Decision | A failed during-production inspection: stop, rework, or continue to the PSI. | TC-RSK-056, 099 | Fixed 2027-01-01: the supplier corrects the goods and pays for one more inspection during production; the final inspection is booked only after that one passes |
 | DEC-10 | Decision | Partial quality claims after delivery (partial refund vs full dispute). | TC-RSK-066, 097, TC-UI-212 | Decided 2026-12-31: PortLess asks for photos and the quantity and proposes part of the money back; a person approves; if the buyer refuses, it is a full dispute |
+| DEC-11 | Decision | The final inspection fails a second time. | TC-QC-019, 040 to 043, TC-UI-213 | Fixed 2027-01-01: the buyer chooses a lower price, another supplier, or cancel with a refund; no answer in 7 days is a cancel; a person approves every payment |
+| DEC-12 | Decision | The buyer clears the goods late. | TC-RSK-102 | Fixed 2027-01-01: the buyer pays, invoice and contract say so; reminders before the free days end; a person is told 7 days after |
+| DEC-13 | Decision | When ship space is booked. | TC-RSK-100, 101 | Fixed 2027-01-01: reserved once the inspection date is known, after approval; the goods are loaded only after they pass |
 | DEF-22 | Defect, money | When less is loaded than ordered, the buyer still pays the ordered amount: the invoice says 24,750, the escrow keeps 25,000. | TC-RSK-096, 098 | Fixed 2026-12-31: the difference goes back to the buyer after one approval, and the supplier is owed only for the loaded quantity |
 | DEF-23 | Defect, money | On a real database no running cost per deal was booked, and settling an insurance claim or booking a sample courier answered 500. | `test_real_db.py` | Fixed 2026-12-31 |
 | DEF-24 | Defect, money | A step is announced twice (by the service and by the deal status). Side by side, the inspection was ordered twice and the buyer got "inspection passed" twice. | `test_real_db.py`, TC-E2E-001 | Fixed 2026-12-31: one event at a time per step and deal, one order at a time across copies of the app |

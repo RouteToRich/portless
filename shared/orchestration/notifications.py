@@ -264,19 +264,33 @@ def _tpl_inspection_phase(ctx: dict[str, Any]) -> tuple[str, str]:
     label = inspection_plan.label(phase)
     ref = ctx.get("provider_order_number") or ctx.get("ext_ref") or ""
     subject = f"{label}: {'passed' if result == 'PASS' else 'needs attention'} — deal {ctx['deal_id']}"
-    if ctx.get("party") == "supplier" and result == "FAIL":
-        body = (f"{_dear(ctx.get('name'))},\n\n"
-                f"The {label} ({str(ctx.get('provider') or '').upper()} {ref}) found issues: "
-                f"{ctx.get('notes') or 'see the inspection report'}.\n\n"
-                "Please correct them during production and reply with what was done and the expected "
-                "goods-ready date; the pre-shipment inspection will check the full lot." + _signature())
-    else:
-        body = (f"{_dear(ctx.get('name'))},\n\n"
-                f"The {label} ({str(ctx.get('provider') or '').upper()} {ref}) "
-                + ("passed. " if result == "PASS" else f"reported issues: {ctx.get('notes') or 'see the report'}. ")
-                + ("The order stays on track; the next step follows as planned." if result == "PASS"
-                   else "We are handling it with the supplier and will keep you informed.")
-                + _signature())
+    body = (f"{_dear(ctx.get('name'))},\n\n"
+            f"The {label} ({str(ctx.get('provider') or '').upper()} {ref}) "
+            + ("passed. " if result == "PASS" else f"reported issues: {ctx.get('notes') or 'see the report'}. ")
+            + ("The order stays on track; the next step follows as planned." if result == "PASS"
+               else "The supplier corrects the goods and they are inspected again during production. The final inspection "
+               "takes place only after they pass. We will keep you informed." if phase == "DUPRO"
+               else "We are handling it with the supplier and will keep you informed.")
+            + _signature())
+    return subject, body
+
+
+def _tpl_rework(ctx: dict[str, Any]) -> tuple[str, str]:
+    """To the supplier: its goods failed the inspection during production (rework.py)."""
+    found = f": {ctx['notes']}" if ctx.get("notes") else ""
+    if ctx.get("stage") == "decide":
+        return f"Inspection during production failed again — deal {ctx['deal_id']}", (
+            f"{_dear(ctx.get('supplier_name'))},\n\nThe extra inspection during production found faults again{found}.\n\n"
+            "The final inspection stays on hold. Please do not pack or load the goods. We will write to you about the next step."
+            + _signature())
+    subject = f"{'Reminder: ' if ctx.get('reminder') else ''}Please correct the goods — deal {ctx['deal_id']}"
+    body = (
+        f"{_dear(ctx.get('supplier_name'))},\n\nThe inspection during production found faults{found}.\n\n"
+        "Please correct the goods to the agreed specification and reply with the date the corrected goods can be checked "
+        "(for example \"ready for inspection on 15 December 2026\"). One extra inspection during production is booked for that date."
+        + (f" As the goods failed the agreed specification, it is at your cost (about USD {ctx['charge_usd']:,.2f}, deducted from your "
+           "next payment)." if ctx.get("charge_usd") else "")
+        + "\n\nThe final inspection is cancelled for now. It is booked again after the corrected goods have passed." + _signature())
     return subject, body
 
 
@@ -361,7 +375,9 @@ def _tpl_qc_readiness_request(ctx: dict[str, Any]) -> tuple[str, str]:
     body = (
         f"{_dear(ctx.get('supplier_name'))},\n\n"
         + ("The inspector came to your facility, but the goods were not ready for inspection. To send the "
-           "inspector again we need the new date the goods will be ready:\n\n" if ctx.get("again") else
+           "inspector again we need the new date the goods will be ready:\n\n" if ctx.get("why") == "not_ready" else
+           "The corrected goods have passed the inspection during production. To book the final inspection we "
+           "need the new date the goods will be ready:\n\n" if ctx.get("why") == "corrected" else
            "Thank you for acknowledging the Purchase Order. To book the independent pre-shipment "
            "inspection we need the date the goods will be ready:\n\n")
         +         "  - 100% of the order quantity produced, and\n"
@@ -457,6 +473,19 @@ def _tpl_supplier_order_request(ctx: dict[str, Any]) -> tuple[str, str]:
     return subject, body
 
 
+def _tpl_dupro_booked(ctx: dict[str, Any]) -> tuple[str, str]:
+    return f"Inspection during production booked — deal {ctx['deal_id']}", (
+        f"{_dear(ctx.get('supplier_name'))},\n\n"
+        f"An inspector comes to your facility while the goods under Purchase Order {ctx.get('po_id', '')} are in production.\n\n"
+        f"  Inspection agency : {str(ctx.get('provider', '')).replace('_', ' ').upper()}\n"
+        f"  Booking reference : {ctx.get('provider_order_number') or ctx.get('ext_ref', '')}\n"
+        + (f"  Inspection date   : {ctx['inspection_date']}\n" if ctx.get("inspection_date") else "")
+        + f"\nPlease have about {ctx.get('produced_pct', 30)}% of the order quantity produced by then, keep the Purchase Order and the "
+        "product specification at hand, and give the inspector access to the production and the finished goods.\n\n"
+        "If this date does not suit you, tell us at least one working day before: a wasted visit may be charged."
+        + _signature())
+
+
 def _tpl_qc_booked(ctx: dict[str, Any]) -> tuple[str, str]:
     subject = f"Pre-shipment inspection booked — deal {ctx['deal_id']}"
     body = (
@@ -482,6 +511,27 @@ def _tpl_qc_booked(ctx: dict[str, Any]) -> tuple[str, str]:
         + _signature()
     )
     return subject, body
+
+
+def _tpl_ship_space(ctx: dict[str, Any]) -> tuple[str, str]:
+    """To the supplier: no destination and no buyer, only what its loading needs."""
+    if ctx.get("cancelled"):
+        return f"Ship space cancelled — deal {ctx['deal_id']}", (
+            f"{_dear(ctx.get('supplier_name'))},\n\n"
+            f"The ship space for your order (booking {ctx.get('ext_ref', '')}) is cancelled. Please do not collect containers "
+            "under this number and do not send goods to the port. We will write to you with the next booking."
+            + _signature())
+    return f"Ship space reserved — deal {ctx['deal_id']}", (
+        f"{_dear(ctx.get('supplier_name'))},\n\n"
+        "Space on a ship is reserved for your goods.\n\n"
+        f"  Shipping line    : {str(ctx.get('carrier') or '').title()}\n"
+        f"  Booking reference: {ctx.get('ext_ref', '')}\n"
+        + (f"  Vessel / voyage  : {ctx.get('vessel', '')} / {ctx.get('voyage') or ''}\n" if ctx.get("vessel") else "")
+        + (f"  Leaves           : {ctx['etd']}\n" if ctx.get("etd") else "")
+        + "\nUse this booking number to collect the empty containers. Please load them only after the inspector has passed the "
+        "goods and is there to seal them. If the goods will not be ready for the inspection date, tell us at once: "
+        "a missed ship costs money."
+        + _signature())
 
 
 def _tpl_freight_booked(ctx: dict[str, Any]) -> tuple[str, str]:
@@ -632,7 +682,7 @@ def _tpl_inspection_window_open(ctx: dict[str, Any]) -> tuple[str, str]:
 def _tpl_free_days_warning(ctx: dict[str, Any]) -> tuple[str, str]:
     row = ctx["clock"]
     at_port = row["kind"] == "demurrage"
-    running = row["stage"] == "running"
+    running = row["stage"] in ("running", "overdue")
     what = "at the port of discharge" if at_port else "with you (empty container not yet returned to the carrier's depot)"
     subject = (f"{'Free days used up' if running else 'Free days ending soon'} — container "
                f"{'at the port' if at_port else 'return'} (deal {ctx['deal_id']})")
@@ -647,6 +697,7 @@ def _tpl_free_days_warning(ctx: dict[str, Any]) -> tuple[str, str]:
            f"{'demurrage' if at_port else 'detention'} at the destination. ")
         + ("Please arrange customs clearance and collection as soon as you can. "
            if at_port else "Please have the empty container returned to the carrier's depot. ")
+        + "Charges caused by late clearance, late collection or late return of the container are for the buyer's account. "
         + "If anything is holding it up — documents, a customs query, a delivery slot — reply and we "
         "will help with the carrier."
         + _signature()
@@ -766,11 +817,14 @@ def _tpl_qc_failed(ctx: dict[str, Any]) -> tuple[str, str]:
         f"{_dear(ctx.get('buyer_name'))},\n\n"
         f"The independent pre-shipment inspection of the goods for deal {ctx['deal_id']} did not pass"
         + (f": {ctx['notes']}" if ctx.get("notes") else "")
-        + ".\n\nNothing ships until a clean inspection report is issued, and no further escrow "
+        + (".\n\nThis was the last inspection of these goods. Nothing is shipped and no escrow money is released. "
+           "We are preparing your options and write to you again shortly, so that you can choose what happens next."
+           if ctx.get("final") else
+           ".\n\nNothing ships until a clean inspection report is issued, and no further escrow "
         "money is released meanwhile. We are working with the supplier on rework and a "
         "re-inspection; if the goods cannot be brought to the agreed specification, the money "
         "still held in escrow is refunded to you. We will update you as soon as the next "
-        "step is confirmed."
+        "step is confirmed.")
         + _signature()
     )
     return subject, body
@@ -875,6 +929,20 @@ def _tpl_escrow_refunded(ctx: dict[str, Any]) -> tuple[str, str]:
 def _tpl_money_back(ctx: dict[str, Any]) -> tuple[str, str]:
     item, cur = ctx["money_back"], ctx.get("currency") or "USD"
     short = item.kind == "short_loaded"
+    if item.kind == "failed_goods":
+        ended = item.choice == "cancel"
+        return f"{_fmt_money(item.amount, cur)} goes back to you — deal {ctx['deal_id']}", (
+            f"{_dear(ctx.get('buyer_name'))},\n\n"
+            f"{_fmt_money(item.amount, cur)} goes back to you, because "
+            + ("your order was cancelled after the failed inspection. This part had been paid out before." if ended else
+               "you take the goods as they were inspected, for a lower price.") + "\n\n"
+            + (f"  Reference: {item.ref}\n\n" if item.ref else "")
+            + ("We sent it by bank transfer." if item.paid_by == "bank" else
+               "The payment partner that holds your money returns it to the account it came from.")
+            + " Please allow the usual bank processing time.\n\n"
+            + ("A credit note is issued for it." if ended else
+               "A credit note is issued for it. We now arrange the loading and the ship, and you hear from us as soon as it is booked.")
+            + _signature())
     why = (f"the inspector recorded {item.loaded_mt:g} MT loaded instead of the {item.ordered_mt:g} MT you ordered. "
            "You pay only for what was loaded" if short else
            f"you accepted our offer for the {item.quantity_mt:g} MT that arrived in bad condition")
@@ -896,7 +964,8 @@ def _tpl_supplier_deduction(ctx: dict[str, Any]) -> tuple[str, str]:
     return f"Your payment for deal {ctx['deal_id']}: {_fmt_money(item.supplier_amount, cur)} less", (
         f"{_dear(ctx.get('supplier_name'))},\n\n"
         + ("The inspector recorded a lower loaded quantity than our purchase order. We pay for the quantity that was loaded, so "
-           if short else f"{item.quantity_mt:g} MT of the goods arrived in bad condition, and part of that loss is charged to you, so ")
+           if short else "Your goods did not pass the final inspection, and we can ship them only for a lower price, so "
+           if item.kind == "failed_goods" else f"{item.quantity_mt:g} MT of the goods arrived in bad condition, and part of that loss is charged to you, so ")
         + f"your payment for this order is {_fmt_money(item.supplier_amount, cur)} less than the order value.\n\n"
         "Please issue your invoice for the lower amount. "
         + ("If your own weight record says something else, reply to this e-mail and attach it." if short else
@@ -924,7 +993,47 @@ def _tpl_claim_offer(ctx: dict[str, Any]) -> tuple[str, str]:
         "Please give your answer on your private page, or reply to this e-mail." + _signature())
 
 
+def _tpl_failed_goods_choice(ctx: dict[str, Any]) -> tuple[str, str]:
+    item, cur = ctx["money_back"], ctx.get("currency") or "USD"
+    until = f"{ctx['until']:%d %B %Y}".lstrip("0")
+    choices = []
+    if item.amount > 0:
+        choices.append(f"Take these goods for {_fmt_money(item.amount, cur)} less. They are loaded as they are, and the money goes back to you.")
+    if item.can_replace:
+        choices.append("Get the goods from another supplier. The price stays the same and the new goods are inspected again, so "
+                       "delivery takes longer.")
+    choices.append(f"Cancel the order. {_fmt_money(ctx['still'], cur)}, which is still in escrow, goes back to you."
+                   + (f" {_fmt_money(ctx['released'], cur)} was already paid out for this order; we write to you about this part."
+                      if ctx.get("released") else ""))
+    return f"{'Reminder: please' if ctx.get('reminder') else 'Please'} choose how your order goes on — deal {ctx['deal_id']}", (
+        f"{_dear(ctx.get('buyer_name'))},\n\n"
+        "The goods for your order failed the final inspection a second time. We are sorry about this. Nothing is shipped and no escrow "
+        "money is released until you have chosen.\n\n"
+        + (f"What the inspector found: {item.reason}\n\n" if item.reason else "")
+        + "Your choices:\n\n" + "\n".join(f"  {i}. {c}" for i, c in enumerate(choices, 1))
+        + f"\n\nPlease choose by {until}, on your private page or by a reply to this e-mail. Without an answer by then we cancel the "
+        "order, and the money that is still in escrow goes back to you." + _signature())
+
+
+def _tpl_replacement_found(ctx: dict[str, Any]) -> tuple[str, str]:
+    return f"Your order goes on with new goods — deal {ctx['deal_id']}", (
+        f"{_dear(ctx.get('buyer_name'))},\n\n"
+        "Another supplier has confirmed your order. The price, the quantity and the quality stay as agreed, and your money stays in "
+        "escrow.\n\nThe new goods get their own independent inspection before anything is shipped. We send you the new dates as soon "
+        "as they are fixed." + _signature())
+
+
+def _tpl_order_ended(ctx: dict[str, Any]) -> tuple[str, str]:
+    return f"Our order for deal {ctx['deal_id']} is cancelled", (
+        f"{_dear(ctx.get('supplier_name'))},\n\n"
+        "Your goods did not pass the final inspection again, so we cancel our purchase order. No payment is due for it. Please do not "
+        "load or send any goods.\n\nIf you see it differently, reply to this e-mail." + _signature())
+
+
 _TEMPLATES = {
+    "failed_goods_choice": _tpl_failed_goods_choice,
+    "replacement_found": _tpl_replacement_found,
+    "order_ended": _tpl_order_ended,
     "money_back": _tpl_money_back,
     "supplier_deduction": _tpl_supplier_deduction,
     "claim_facts": _tpl_claim_facts,
@@ -949,6 +1058,8 @@ _TEMPLATES = {
     "order_confirmed_buyer": _tpl_order_confirmed_buyer,
     "order_confirmed_supplier": _tpl_order_confirmed_supplier,
     "inspection_phase": _tpl_inspection_phase,
+    "rework": _tpl_rework,
+    "dupro_booked": _tpl_dupro_booked,
     "bill_of_lading": _tpl_bill_of_lading,
     "bill_released": _tpl_bill_released,
     "po_issued": _tpl_po_issued,
@@ -956,6 +1067,7 @@ _TEMPLATES = {
     "facility_address_request": _tpl_facility_address_request,
     "facility_address_reminder": _tpl_facility_address_reminder,
     "qc_booked": _tpl_qc_booked,
+    "ship_space": _tpl_ship_space,
     "freight_booked": _tpl_freight_booked,
     "shipment_moved": _tpl_shipment_moved,
     "cargo_cleared": _tpl_cargo_cleared,
@@ -1078,6 +1190,9 @@ async def notify_party(
     except Exception as exc:  # noqa: BLE001
         logger.warning("Notifications: session lookup failed for %s: %s", deal_id, exc)
         session = None
+    if party == "supplier":  # the next supplier of the same deal gets its own copy of each notice
+        from shared.orchestration import supplier_commitment
+        suffix += await supplier_commitment.round_key(deal_id)
     email_id = _email_id(kind, deal_id, suffix)
     if session is None:
         logger.warning(
@@ -1224,18 +1339,16 @@ async def notify_order_confirmed(deal: Any, pi: Any, escrow: Any) -> list[str | 
     return [buyer, supplier]
 
 
-async def notify_inspection_phase(deal: Any, payload: dict[str, Any]) -> list[str | None]:
-    """DUPRO / PEO result: the supplier hears a DUPRO failure (rework); the buyer hears every result."""
-    sent = []
-    suffix = f"{payload.get('inspection_type')}-{payload.get('tpo_id')}"
-    if payload.get("result") == "FAIL" and payload.get("inspection_type") == "DUPRO":
-        sent.append(await notify_party(deal.deal_id, "supplier", "inspection_phase",
-                                       {**payload, "party": "supplier", "name": _party_name(deal, "supplier")},
-                                       suffix=suffix + "-s", deal=deal))
-    sent.append(await notify_party(deal.deal_id, "buyer", "inspection_phase",
-                                   {**payload, "party": "buyer", "name": _party_name(deal, "buyer")},
-                                   suffix=suffix + "-b", deal=deal))
-    return sent
+async def notify_inspection_phase(deal: Any, payload: dict[str, Any]) -> str | None:
+    """DUPRO / PEO result to the buyer (the supplier of a failed DUPRO: ``notify_rework``)."""
+    return await notify_party(deal.deal_id, "buyer", "inspection_phase", {**payload, "name": _party_name(deal, "buyer")},
+                              suffix=f"{payload.get('inspection_type')}-{payload.get('tpo_id')}-b", deal=deal)
+
+
+async def notify_rework(deal: Any, *, stage: str, notes: str | None, charge_usd: float | None, ref: str, reminder: bool) -> str | None:
+    return await notify_party(deal.deal_id, "supplier", "rework", {
+        "supplier_name": _party_name(deal, "supplier"), "stage": stage, "notes": notes, "charge_usd": charge_usd, "reminder": reminder},
+        suffix=ref, deal=deal)
 
 
 async def notify_bill_of_lading(deal: Any, payload: dict[str, Any]) -> str | None:
@@ -1262,6 +1375,11 @@ async def notify_qc_booked(deal: Any, payload: dict[str, Any], po_id: str | None
         buyer_packing = packing.describe(await _buyer_packing(deal.deal_id))
     except Exception:  # noqa: BLE001
         buyer_packing = ""
+    if payload.get("inspection_type") == "DUPRO":
+        from shared.orchestration import inspection_plan
+        return await notify_party(deal.deal_id, "supplier", "dupro_booked", {
+            **payload, "po_id": po_id or "", "supplier_name": _party_name(deal, "supplier"),
+            "produced_pct": inspection_plan.production_pct("DUPRO")}, suffix=str(payload.get("tpo_id") or ""), deal=deal)
     return await notify_party(
         deal.deal_id, "supplier", "qc_booked",
         {
@@ -1279,6 +1397,21 @@ async def notify_qc_booked(deal: Any, payload: dict[str, Any], po_id: str | None
         suffix=str(payload.get("tpo_id") or "") if payload.get("rescheduled_from") else "",
         deal=deal,
     )
+
+
+async def notify_ship_space(deal: Any, order: Any, *, cancelled: bool = False) -> None:
+    """Every supplier of the order hears the booking number; a new ship or date is a new notice."""
+    from shared.orchestration import supplier_legs
+    facts = {"carrier": order.carrier or order.provider, "ext_ref": order.ext_ref, "vessel": order.vessel, "voyage": order.voyage,
+             "etd": order.etd, "cancelled": cancelled}
+    ref = f"{order.tpo_id[-6:]}{'X' if cancelled else str(order.etd or '').replace('-', '')}"
+    if supplier_legs.is_multi(deal):
+        for x in supplier_legs.active_legs(deal):
+            subject, body = _tpl_ship_space({"deal_id": deal.deal_id, "supplier_name": x.company_name, **facts})
+            await supplier_legs.tell(deal, x, subject, body, kind="leg_ship_space", ref=ref)
+        return
+    await notify_party(deal.deal_id, "supplier", "ship_space", {"supplier_name": _party_name(deal, "supplier"), **facts},
+                       suffix=ref, deal=deal)
 
 
 async def notify_freight_booked(deal: Any, payload: dict[str, Any]) -> str | None:
@@ -1440,13 +1573,42 @@ async def notify_escrow_funded(deal: Any, payload: dict[str, Any]) -> str | None
     )
 
 
+def for_buyer(deal: Any, notes: Any) -> str:
+    """The inspector's words for the buyer; empty when they name the supplier or its place."""
+    from agents.negotiation_agent.email_safety import prospect_leak_findings  # type: ignore[import]
+    text = str(notes or "").strip()[:500]
+    place = next((str(getattr(p, "address", None) or "") for p in getattr(deal, "parties", None) or []
+                  if str(getattr(p.role, "value", p.role)).lower() == "supplier"), "")
+    towns = [w for w in re.split(r"[^a-z]+", place.lower()) if len(w) > 4]
+    if prospect_leak_findings(text, None, "buyer", deal) or any(w in text.lower() for w in towns):
+        return ""
+    return text
+
+
+async def notify_failed_goods_choice(deal: Any, item: Any, currency: str, *, still: float, released: float, until: Any,
+                                     reminder: bool) -> str | None:
+    return await notify_party(deal.deal_id, "buyer", "failed_goods_choice", {
+        "money_back": item, "currency": currency, "still": still, "released": released, "until": until, "reminder": reminder,
+        "buyer_name": _party_name(deal, "buyer")}, suffix=f"{item.money_back_id[-6:]}{'r' if reminder else ''}", deal=deal)
+
+
+async def notify_order_ended(deal: Any, item: Any) -> str | None:
+    return await _money_back_notice(deal, "supplier", "order_ended", item, "USD")
+
+
+async def notify_replacement_found(deal: Any) -> str | None:
+    from shared.orchestration import supplier_commitment
+    return await notify_party(deal.deal_id, "buyer", "replacement_found", {"buyer_name": _party_name(deal, "buyer")},
+                              suffix=await supplier_commitment.round_key(deal.deal_id), deal=deal)
+
+
 async def notify_qc_result(deal: Any, payload: dict[str, Any], passed: bool) -> str | None:
     """Inspection outcome to the buyer (the supplier hears through the QC booking /
     rework notices). One notice per inspection report (``ext_ref``)."""
     return await notify_party(
         deal.deal_id, "buyer", "qc_passed" if passed else "qc_failed",
         {"provider": payload.get("provider"), "ext_ref": payload.get("ext_ref"),
-         "notes": payload.get("notes"),
+         "notes": for_buyer(deal, payload.get("notes")), "final": payload.get("final"),
          "containers": ", ".join(payload.get("container_numbers") or []),
          "seals": ", ".join(payload.get("seal_numbers") or []),
          "buyer_name": _party_name(deal, "buyer")},
@@ -1570,6 +1732,12 @@ NOTICE_LABELS: dict[str, tuple[str, str]] = {
     "qc_passed": ("Inspection passed", "QC_PASSED"),
     "qc_failed": ("Inspection did not pass", "QC_FAILED"),
     "qc_rework_notice": ("Rework + re-inspection", "DISPUTE"),
+    "ship_space": ("Ship space for the supplier", "SUPPLIER_DISPATCH_READY"),
+    "rework": ("Correct the goods, inspected again during production", "SUPPLIER_DISPATCH_READY"),
+    "dupro_booked": ("Inspection during production booked", "SUPPLIER_DISPATCH_READY"),
+    "failed_goods_choice": ("Goods failed again: the buyer chooses", "DISPUTE"),
+    "replacement_found": ("Another supplier takes over", "ESCROW_FUNDED"),
+    "order_ended": ("Order with the supplier ended", "DISPUTE"),
     "freight_booked": ("Shipment booked", "IN_TRANSIT"),
     "shipment_moved": ("New ship or arrival date", "IN_TRANSIT"),
     "cargo_cleared": ("Cargo arrived", "CLEARED"),

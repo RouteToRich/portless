@@ -206,7 +206,7 @@ def test_org_user_cannot_use_a_webhook(client, funded):
     ("/shield-link/qc/webhook", "services.shield_link.service", "get_by_ext_ref",
      {"provider": "sgs"}, {"ext_ref": "E", "result": "PASS"}),
     ("/shield-link/freight/webhook", "services.shield_link.service", "get_by_ext_ref",
-     {"provider": "cogoport"}, {"ext_ref": "E", "milestone": "ARRIVED"}),
+     {"provider": "cogoport", "order_type": "FREIGHT"}, {"ext_ref": "E", "milestone": "ARRIVED"}),
 ])
 def test_every_money_and_cargo_webhook_needs_its_signature(client, monkeypatch, path, repo_module, lookup, record, body):
     for name in ("PAYONEER", "SGS", "COGOPORT"):

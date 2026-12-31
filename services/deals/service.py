@@ -605,6 +605,9 @@ async def update_status(deal_id: str, payload: UpdateStatusRequest) -> DealRecor
     if await qc_status.sync(deal_id) != deal.qc_status:
         deal = await repo.get(deal_id) or deal
 
+    if payload.target_status in _SPACE_GIVEN_BACK:
+        await _give_ship_space_back(deal_id, payload)
+
     event_topic = _STATUS_TO_EVENT.get(payload.target_status)
     if event_topic:
         await _emit_event(
@@ -632,6 +635,19 @@ async def update_status(deal_id: str, payload: UpdateStatusRequest) -> DealRecor
 
     await _learn_from_status(deal, payload.target_status.value, payload.reason)
     return deal
+
+
+_SPACE_GIVEN_BACK = (DealStatus.QC_FAILED, DealStatus.DISPUTE, DealStatus.CANCELLED, DealStatus.REFUNDED)
+
+
+async def _give_ship_space_back(deal_id: str, payload: UpdateStatusRequest) -> None:
+    """No goods for the ship that was reserved (services/shield_link/space.py)."""
+    try:
+        from services.shield_link import space  # type: ignore[import]
+        await space.release(deal_id, "the goods failed the inspection" if payload.target_status == DealStatus.QC_FAILED
+                            else f"the order is {payload.target_status.value.lower()}")
+    except Exception as exc:  # noqa: BLE001 — the deal watcher sees the space again
+        logger.error("Deals: ship space of %s not given back: %s", deal_id, exc)
 
 
 _SUMMARY_EVENTS = {"NEGOTIATING": "match confirmed", "PI_ACCEPTED": "contract signed (PI accepted)",

@@ -19,6 +19,7 @@ import pytest
 
 from services.deals.repository import InMemoryFallbackRepository
 from services.deals.schemas import DealRecord, DealStatus, MatchResult
+from services.shield_link.repository import InMemoryShieldLinkRepository
 from shared.domain.events import DomainEvent, EventTopic
 from shared.orchestration import autonomy_policy as ap
 from shared.orchestration import continuations as c
@@ -463,6 +464,7 @@ class TestShipmentLegs:
             patch("services.hitl_approval.service.create_approval", new=gate),
             patch("services.escrow_guard.repository.get_repository", return_value=eg_repo),
             patch.object(c, "_generate_documents", new=docs),
+            patch("services.shield_link.repository._repository", InMemoryShieldLinkRepository()),
         ):
             await c.on_qc_passed(DomainEvent(
                 topic=EventTopic.QC_PASSED, deal_id="DEAL-1",
@@ -480,6 +482,7 @@ class TestShipmentLegs:
             patch("services.deals.service.get_deal", new=AsyncMock(return_value=_deal("QC_PASSED"))),
             patch("services.hitl_approval.service.create_approval", new=gate),
             patch.object(c, "_generate_documents", new=AsyncMock(side_effect=RuntimeError("drive down"))),
+            patch("services.shield_link.repository._repository", InMemoryShieldLinkRepository()),
         ):
             await c.on_qc_passed(DomainEvent(topic=EventTopic.QC_PASSED, deal_id="DEAL-1", payload={}))
         assert gate.await_args.args[0].action == "BOOK_FREIGHT"
@@ -768,6 +771,6 @@ class TestCallbacks:
                 "DISPATCH_RFQ", "CONFIRM_SUPPLIER_SELECTION", "CONFIRM_PI_ACCEPTANCE", "CONFIRM_SUPPLIER_ORDER",
                 "PARSE_INBOUND_EMAIL", "CONFIRM_BUYER_ACCEPTANCE", "SEND_BUYER_OUTREACH",
                 "SEND_INDICATIVE_OFFER", "SEND_BEST_AND_FINAL", "CONFIRM_MATCH", "REFUND_ESCROW",
-                "APPROVE_SB_CHECKLIST", "CONFIRM_DEAL_COMPOSITION"} == set(SOFT_REJECT_ACTIONS)
+                "APPROVE_SB_CHECKLIST", "CONFIRM_DEAL_COMPOSITION", "RESERVE_SHIP_SPACE"} == set(SOFT_REJECT_ACTIONS)
         assert "RELEASE_ESCROW_TRANCHE" not in SOFT_REJECT_ACTIONS
         assert "RELEASE_SUPPLIER_PAYOUT" not in SOFT_REJECT_ACTIONS

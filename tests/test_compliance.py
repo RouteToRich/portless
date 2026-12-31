@@ -324,7 +324,9 @@ class TestHolds:
         deal = _deal("QC_PASSED")
         gate = AsyncMock()
         po = SimpleNamespace(quantity_mt=20.0)
+        from services.shield_link.repository import InMemoryShieldLinkRepository
         with (
+            patch("services.shield_link.repository._repository", InMemoryShieldLinkRepository()),
             patch("services.deals.service.get_deal", new=AsyncMock(return_value=deal)),
             patch("services.hitl_approval.service.create_approval", new=gate),
             patch.object(c, "_generate_documents", AsyncMock(return_value=[])),

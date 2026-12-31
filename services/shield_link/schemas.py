@@ -28,7 +28,9 @@ class ThirdPartyOrderRecord(Remembering):
 
     tpo_id: str
     deal_id: str
-    order_type: Literal["QC", "FREIGHT", "CHA"]
+    order_type: Literal["QC", "FREIGHT", "CHA", "SPACE"]
+    """SPACE: ship space reserved before loading (``space.py``). It becomes the FREIGHT order once the
+    goods have passed; until then nothing that reads freight orders sees it."""
     provider: str
     status: Literal["PENDING", "BOOKED", "IN_PROGRESS", "COMPLETED", "FAILED", "CANCELLED"]
     ext_ref: str | None = None
@@ -77,6 +79,8 @@ class ThirdPartyOrderRecord(Remembering):
     """Reports kept by PortLess: name, file_type, storage_uri, sha256, size, mime, source."""
     last_polled_at: datetime | None = None
     status_history: list[dict[str, Any]] = Field(default_factory=list)
+    superseded: bool = False
+    """QC of a supplier that was replaced: it says nothing about the present supplier's goods."""
     inspection_type: str = "PSI"
     """QC phase: ``DUPRO`` (during production), ``PSI`` (pre-shipment — the release
     check that moves the deal), ``PEO`` (pre-customs clearance, before the export filing)."""
@@ -192,6 +196,10 @@ class FreightBookingRequest(BaseModel):
     hs_code: str | None = None
     container_numbers: list[str] = Field(default_factory=list)
     seal_numbers: list[str] = Field(default_factory=list)
+    expected_departure_date: str | None = None
+    """ISO date the goods can leave at the earliest (a reservation made before loading)."""
+    space_tpo_id: str | None = None
+    """The reserved ship space these goods now travel in; nothing new is booked then."""
     idempotency_key: str | None = None
 
 
@@ -391,6 +399,17 @@ class ManualFreightRequest(BaseModel):
     cost_usd: float | None = Field(default=None, ge=0)
     evidence: str = Field(min_length=5, max_length=300)
     """Where the booking confirmation is (link, e-mail from the forwarder)."""
+
+
+class SpaceCancelRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=300)
+    fee_usd: float | None = Field(default=None, ge=0)
+    """What the carrier charges for it, when known."""
+
+
+class SpaceFeeRequest(BaseModel):
+    fee_usd: float = Field(ge=0)
+    evidence: str = Field(min_length=5, max_length=300)
 
 
 FreightMilestone = Literal["DEPARTED", "IN_TRANSIT", "ARRIVED", "CLEARED", "DELIVERED"]

@@ -62,14 +62,16 @@ async def _transition(deal_id: str, target: str, reason: str) -> None:
 # ---------------------------------------------------------------------------
 
 async def failed_inspections(deal_id: str) -> int:
-    """How many QC orders of this deal ended in FAIL (= attempts used)."""
+    """How many final inspections of this deal ended in FAIL (= attempts used). One during production
+    has its own round (rework.py)."""
     try:
         from services.shield_link.repository import get_repository  # type: ignore[import]
         orders = await get_repository().list_by_deal(deal_id)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Playbooks: QC history unavailable for %s: %s", deal_id, exc)
         return 0
-    return sum(1 for o in orders if o.order_type == "QC" and o.qc_result == "FAIL")
+    return sum(1 for o in orders if o.order_type == "QC" and o.qc_result == "FAIL"
+               and not getattr(o, "superseded", False) and (getattr(o, "inspection_type", None) or "PSI") == "PSI")
 
 
 async def reinspection_allowed(deal_id: str) -> tuple[bool, int]:
@@ -84,7 +86,7 @@ async def book_reinspection(deal_id: str, *, reason: str = "re-inspection after 
     from services.deals.service import get_deal  # type: ignore[import]
     from services.shield_link.schemas import QcBookingRequest  # type: ignore[import]
     from services.shield_link.service import book_qc  # type: ignore[import]
-    from shared.orchestration import notifications
+    from shared.orchestration import notifications, supplier_commitment
 
     deal = await get_deal(deal_id)
     status = _status(deal)
@@ -110,7 +112,7 @@ async def book_reinspection(deal_id: str, *, reason: str = "re-inspection after 
         deal_id=deal_id,
         hs_code=getattr(deal, "hs_code", None),
         quantity_mt=getattr(deal, "quantity_mt", None),
-        idempotency_key=f"reinspect-{deal_id}-{failed}",
+        idempotency_key=f"reinspect-{deal_id}-{failed}{await supplier_commitment.round_key(deal_id)}",
     ), reinspection=True)
     charge = None
     from shared.orchestration import chargebacks

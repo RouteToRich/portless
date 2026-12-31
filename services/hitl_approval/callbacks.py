@@ -40,6 +40,13 @@ async def _cb_book_freight(deal_id: str, payload: dict[str, Any]) -> dict | None
     return {"tpo_id": result.tpo_id, "status": result.status}
 
 
+async def _cb_reserve_ship_space(deal_id: str, payload: dict[str, Any]) -> dict | None:
+    """Continue: hold space on a ship before the goods are loaded."""
+    from services.shield_link import space  # type: ignore[import]
+    result = await space.reserve(payload)
+    return {"tpo_id": result.tpo_id, "status": result.status, "booking": result.ext_ref}
+
+
 async def _cb_submit_vgm(deal_id: str, payload: dict[str, Any]) -> dict | None:
     """Continue: send the verified gross mass to the carrier (SOLAS declaration)."""
     from services.shield_link.freight import submit_vgm  # type: ignore[import]
@@ -469,6 +476,7 @@ async def _rcb_log_only(deal_id: str, payload: dict[str, Any]) -> dict | None:
 
 _CALLBACK_MAP = {
     "BOOK_FREIGHT": _cb_book_freight,
+    "RESERVE_SHIP_SPACE": _cb_reserve_ship_space,
     "SUBMIT_VGM": _cb_submit_vgm,
     "APPROVE_TRANSPORT_DOCUMENT": _cb_approve_transport_document,
     "ISSUE_PO": _cb_issue_po,
@@ -617,6 +625,7 @@ _REJECT_CALLBACK_MAP = {
     "CONFIRM_DEAL_COMPOSITION": _rcb_confirm_deal_composition,
     # The checklist needs a fix — the CHA is asked again on its thread; nothing is filed.
     "APPROVE_SB_CHECKLIST": _rcb_log_only,
+    "RESERVE_SHIP_SPACE": _rcb_log_only,  # the freight is then booked after the loading
 }
 
 SOFT_REJECT_ACTIONS: frozenset[str] = frozenset(_REJECT_CALLBACK_MAP)

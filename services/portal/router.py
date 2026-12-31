@@ -278,16 +278,18 @@ def _name_of(deal: Any, role: str) -> str | None:
     return next((r["name"] for r in deal.freight_rfq.get("requests") or [] if role == f"{links.FREIGHT}-{r['forwarder_id']}"), None)
 
 
-def _quote_of(deal: Any, role: str) -> dict[str, Any] | None:
+async def _quote_of(deal: Any, role: str) -> dict[str, Any] | None:
     """A forwarder's offer, whether it can be taken now, and whether it was."""
     if links.side_of(role) != links.FREIGHT:
         return None
     fid, rfq = role[len(links.FREIGHT) + 1:], deal.freight_rfq
     q = next((x for x in rfq.get("quotes") or [] if x["forwarder_id"] == fid), None)
     chosen = (rfq.get("chosen") or {}).get("forwarder_id") == fid
+    from services.shield_link import space  # type: ignore[import]
+    now = facts.text_of(deal.status) == "QC_PASSED" or await space.expected(deal) is not None  # space before loading
     return {"total_usd": (q or {}).get("total_usd"), "valid_until": (q or {}).get("valid_until"), "transit_days": (q or {}).get("transit_days"),
             "free_days": (q or {}).get("free_days"), "chosen": chosen,
-            "can_choose": bool(q and q.get("total_usd")) and not chosen and facts.text_of(deal.status) == "QC_PASSED"}
+            "can_choose": bool(q and q.get("total_usd")) and not chosen and now}
 
 
 @router.get("/portal/deals/{deal_id}")
@@ -305,7 +307,7 @@ async def api_pages(deal_id: str, _user: AuthUser = Depends(require_portless)) -
             "role": role, "email": email, "current": role in current, "link": await links.link(deal, role),
             "opened_at": s.get("opened_at") if opened else None,
             "whatsapp": bool(s.get("whatsapp")) and s["whatsapp"]["email"] == email, "whatsapp_error": s.get("whatsapp_error"),
-            "name": _name_of(deal, role), "lang": s.get("lang"), "quote": _quote_of(deal, role),
+            "name": _name_of(deal, role), "lang": s.get("lang"), "quote": await _quote_of(deal, role),
             "files": [_file_for_staff(f, {x["id"] for x in reader.open_points(s.get("files", []))}) for f in s.get("files", [])]})
     return {"public_address_ok": public_url.is_public_https(public_url.base()), "whatsapp_on": whatsapp.enabled(), "pages": pages}
 

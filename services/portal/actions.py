@@ -218,6 +218,23 @@ async def answer_offer(page: Page, form: Form) -> str:
     return done
 
 
+async def choose(page: Page, form: Form) -> str:
+    """The goods failed the final inspection again: one of the choices on the page, with the amount it showed."""
+    from services.escrow_guard import failed_goods  # type: ignore[import]
+    name, choice = _name(form), form.get("choice", "")
+    from services.escrow_guard.repository import get_repository  # type: ignore[import]
+    hold = await get_repository().get_hold_by_deal(page.deal_id)
+    item = failed_goods.item_of(hold)
+    _need(item and form.get("offer") == item.money_back_id)
+    if choice and item.choice == choice:
+        return "choice_saved"  # a second press
+    v = (await facts.buyer(page, {}))["choice"]
+    _need(v and choice in v["open"] and form.get("amount") == v["amount"])
+    await failed_goods.choose(hold.escrow_id, v["id"], choice, f"{name} <{page.email}>")
+    await _audit(page, "choice_saved", name=name, choice=choice, amount=v["amount"])
+    return "choice_saved"
+
+
 async def accept_contract(page: Page, form: Form) -> str:
     """Exactly the agreement staff sent; every delivery still needs its own accepted invoice."""
     from shared.orchestration import contracts
@@ -342,7 +359,7 @@ async def save_site(page: Page, form: Form) -> str:
             await supplier_legs.set_leg(page.deal_id, page.leg_id, {"ready_date": new_date})
         if acknowledged:
             await supplier_legs.book_qc_when_ready(page.deal_id)
-    elif new_date and (acknowledged or v["po"] is None):
+    elif new_date and not (v["po"] and v["po"]["open"]):
         await supplier_commitment.record_qc_readiness(page.deal_id, new_date, by=by)
     elif new_date:  # the date alone must not stand for accepting an order nobody pressed "accept" on
         raise Refused("Please accept the purchase order first; the date goes with it.")
@@ -392,7 +409,7 @@ def _of(side: str) -> dict[str, Callable[[Page, Form], Awaitable[str]]]:
 _ACTIONS: dict[str, dict[str, Callable[[Page, Form], Awaitable[str]]]] = {
     "buyer": {"accept-invoice": accept_invoice, "escrow": choose_escrow, "inspection": choose_inspection,
               "accept-goods": accept_goods, "problem": report_problem, "bad-quantity": bad_quantity,
-              "answer-offer": answer_offer, "accept-contract": accept_contract},
+              "answer-offer": answer_offer, "choose": choose, "accept-contract": accept_contract},
     "supplier": {"confirm": confirm_order, "decline": decline_order, "acknowledge": acknowledge_order, "site": save_site},
 }
 _BOTH = {"ask": ask, "whatsapp-on": whatsapp_on, "whatsapp-off": whatsapp_off}
@@ -408,6 +425,7 @@ DONE = {
     "claim_reported": "We have your report. The remaining payment is on hold while we work out an offer for you.",
     "quantity_saved": "Thank you. The quantity is recorded.",
     "offer_accepted": "Thank you. Your answer is recorded and the money goes back to you.",
+    "choice_saved": "Thank you. Your choice is recorded.",
     "offer_refused": "Your answer is recorded. A person will contact you.",
     "order_confirmed": "Thank you. Your confirmation is recorded, and the purchase order follows once the payment is secured.",
     "order_declined": "Thank you for telling us. The order is withdrawn.",

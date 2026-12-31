@@ -145,6 +145,9 @@ async def approved(escrow_id: str, money_back_id: str, amount: float) -> EscrowH
     item = find(hold, money_back_id)
     if abs(item.amount - amount) > _TOL:
         raise svc.InvalidDealState(hold.deal_id, f"{item.amount:.2f} is due now", f"the approved {amount:.2f}")
+    if item.kind == "failed_goods" and item.status in ("ASKED", "OFFERED"):
+        from . import failed_goods
+        return await failed_goods.offer(hold, item)
     if item.kind == "partly_bad" and item.status == "ASKED":
         return await _offer(hold, item)
     if item.kind == "partly_bad" and item.status == "OFFERED":
@@ -155,6 +158,10 @@ async def approved(escrow_id: str, money_back_id: str, amount: float) -> EscrowH
 async def rejected(escrow_id: str, money_back_id: str) -> None:
     """A person said no. Weight: the record is not accepted, nobody's money changes. Claim: a dispute."""
     hold = await _hold(escrow_id)
+    if find(hold, money_back_id).kind == "failed_goods":  # no lower price; the buyer still has to choose
+        from . import failed_goods
+        await failed_goods.offer(hold, find(hold, money_back_id), lower_price=False)
+        return
     async with svc._money_claim(hold):
         hold = await _hold(escrow_id)
         item = find(hold, money_back_id)
@@ -237,13 +244,16 @@ async def _after(hold: EscrowHoldRecord, item: MoneyBack) -> EscrowHoldRecord:
         for leg, usd in (item.supplier_shares or {"": item.supplier_amount}).items():
             await chargebacks.record(hold.deal_id, "partly_bad", usd, ref=item.money_back_id, leg_id=leg or None,
                                      reason=f"{item.quantity_mt:g} MT arrived in bad condition")
+    if item.kind == "failed_goods" and item.supplier_amount:
+        await chargebacks.record(hold.deal_id, "failed_goods", item.supplier_amount, ref=item.money_back_id,
+                                 reason="the goods did not pass the inspection and were sold for less")
     try:
         from shared.orchestration import notifications
         deal = await svc._fetch_deal(hold.deal_id)
         await notifications.notify_money_back(deal, item, hold.currency)
         if item.supplier_amount:
             await notifications.notify_supplier_deduction(deal, item, hold.currency)
-        if item.kind == "partly_bad":  # a short load needs none: its invoice already states the loaded weight
+        if item.kind != "short_loaded":  # a short load needs none: its invoice already states the loaded weight
             await _issue_document(hold.deal_id, "CREDIT_NOTE", suffix=item.money_back_id, refund_amount=item.amount,
                                   refund_reason=item.reason)
     except Exception as exc:  # noqa: BLE001 - the money has gone back; the papers can follow
@@ -253,6 +263,9 @@ async def _after(hold: EscrowHoldRecord, item: MoneyBack) -> EscrowHoldRecord:
     if item.kind == "partly_bad":
         await svc.clear_dispute(hold.escrow_id, reason=f"the buyer agreed to {item.amount:.2f} back")
         hold = await _accepted(await _hold(hold.escrow_id), item)
+    if item.kind == "failed_goods" and item.choice == "lower_price":
+        from . import failed_goods
+        await failed_goods.go_on(hold, item)
     await svc._patch_deal_realized_margin(hold.deal_id)
     return hold
 
@@ -510,6 +523,9 @@ async def change(escrow_id: str, money_back_id: str, *, quantity_mt: float | Non
     """Staff correct a claim before it is offered: the quantity, the amount, what the supplier pays."""
     from shared.orchestration import supplier_legs
     hold = await _hold(escrow_id)
+    if (item := find(hold, money_back_id)).kind == "failed_goods":
+        from . import failed_goods
+        return await failed_goods.change(hold, item, amount, supplier_amount)
     if supplier_amount:
         deal = await svc._fetch_deal(hold.deal_id)
         legs = [x.leg_id for x in supplier_legs.active_legs(deal)] if supplier_legs.is_multi(deal) else [None]
@@ -556,8 +572,8 @@ async def answer(escrow_id: str, money_back_id: str, *, agrees: bool, by: str) -
     async with svc._money_claim(hold):
         hold = await _hold(escrow_id)
         item = find(hold, money_back_id)
-        if item.status != "OFFERED":
-            raise svc.InvalidDealState(hold.deal_id, f"offer {item.status}", "an open offer")
+        if item.status != "OFFERED" or item.kind != "partly_bad":
+            raise svc.InvalidDealState(hold.deal_id, f"{item.kind} {item.status}", "an open offer for a bad part")
         item = item.model_copy(update={"status": "AGREED" if agrees else "REFUSED", "answered_at": _now(), "answered_by": by})
         hold = await _put(hold, item)
     if not agrees:
@@ -595,6 +611,9 @@ async def close_open(hold: EscrowHoldRecord, why: str) -> EscrowHoldRecord:
             continue
         hold = await _put(hold, item.model_copy(update={"status": "WITHDRAWN", "note": why}))
         await _withdraw_gate(hold, item, why)
+    if hold.status == "REFUNDED":
+        from . import failed_goods
+        hold = await failed_goods.refunded(hold)
     return hold
 
 

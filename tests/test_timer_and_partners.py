@@ -179,7 +179,7 @@ async def test_a_port_is_known_by_its_name_or_its_code():
 
 
 async def test_licences_that_end_are_on_todays_list():
-    today = date.today()
+    today = daily_list.datetime.now(daily_list.timezone.utc).date()  # the list counts in UTC
     for n, until in enumerate((today - timedelta(days=1), today + timedelta(days=10), today + timedelta(days=400), None)):
         await cha.put_agent(AGENT | {"firm": f"F{n}", "licence_no": str(n), "licence_valid_until": until and until.isoformat()}, by="o")
     items = {i.title: i for i in await daily_list._registrations(None, daily_list.datetime.now(daily_list.timezone.utc)) if i.path == "/partners"}

@@ -155,6 +155,9 @@ class ApprovalAction(str, Enum):
     """Inbound email mapped to a negotiation but no price could be extracted
     (or it arrived after the agreement) — operator reads it and acts via the
     manual inbound endpoint. Informational; the callback is a no-op."""
+    RESERVE_SHIP_SPACE = "RESERVE_SHIP_SPACE"
+    """The inspection date is fixed → reserve space on a ship for the days after it
+    (services/shield_link/space.py). The goods are loaded only after the inspection passed."""
     SUBMIT_VGM = "SUBMIT_VGM"
     """The verified gross mass of each container (inspector's loaded quantity +
     the container's tare) is ready → submit it to the carrier (a SOLAS

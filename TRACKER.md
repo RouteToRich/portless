@@ -15,12 +15,12 @@ Last checked: 2026-12-31
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**13 of 110 tasks done.** Still open:
+**15 of 110 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 8 | 0 |
-| Before the first real trade | 47 | 9 |
+| Before the first real trade | 46 | 8 |
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
 <!-- counts:end -->
@@ -111,10 +111,9 @@ Last checked: 2026-12-31
 - [ ] **Y14 · Who brings goods to the port** `first trade` `decision`
   - Why: if you buy at the mill, you need a truck, real truck rates and an e-way bill.
   - Do: recommended at the start: buy only "FOB", so the supplier delivers to the port.
-- [ ] **Y15 · Rules for unusual cases** `first trade` `decision`
+- [x] **Y15 · Rules for unusual cases** `first trade` `decision`
   - Why: PortLess needs your rule before it can handle these alone.
-  - Do: four are still open: an inspection during production fails; a second inspection fails; the buyer clears the goods late; space on the ship is booked before or after loading.
-  - Result: decided on 2026-12-31 and built so far: when less is loaded than ordered, the buyer gets the difference back and the supplier is paid for what was loaded. When part of the goods is bad, PortLess asks for photos and offers part of the money back. You approve each payment.
+  - Result: decided on 2026-12-31 and built so far: when less is loaded than ordered, the buyer gets the difference back and the supplier is paid for what was loaded. When part of the goods is bad, PortLess asks for photos and offers part of the money back. You approve each payment. Decided on 2027-01-01 and built (C14): a failed inspection during production, a second failed one, late clearance by the buyer, and when ship space is booked.
 - [ ] **Y16 · Careful or wide start** `first trade` `decision`
   - Why: these switches are built but wait for your choice.
   - Do: suggested: write only to checked buyers (`OUTREACH_VERIFIED_ONLY`), ask all suppliers, close untouched prospects after 60 days (`PROSPECT_CLEANUP_ENABLED`), aim for a 12 % margin and never below 8 %, first orders up to 150,000 USD.
@@ -373,9 +372,10 @@ Do these one by one, each after a few trades without a surprise.
   - After: Y41, Y47
 - [ ] **C13 · Trial of WhatsApp and Escrow.com** `grow` `test`
   - After: Y49, Y50
-- [ ] **C14 · Set your rules in the code** `first trade` `build`
-  - Why: a failed inspection during production, a second failed one, late customs clearance and booking before loading follow your decision.
-  - Result: built so far: the difference back when less is loaded, part of the money back for partly bad goods, and the return of an overpayment.
+- [x] **C14 · Set your rules in the code** `first trade` `build`
+  - Why: PortLess then handles these cases by your rules of 2027-01-01.
+  - Do: (1) An inspection during production fails: the supplier corrects the goods and pays for one extra inspection; the final inspection is booked only after it passes. (2) The final inspection fails a second time: the buyer chooses a lower price, another supplier, or cancelling with the money in escrow returned; no answer in 7 days means cancel and refund; you approve first. (3) The buyer clears late: the buyer pays all fees, written in the invoice and contract; it is reminded before the free days end; you are alerted 7 days after they end. (4) Ship space is reserved once the ready date is known, with your approval; the goods leave only after the inspection passes.
+  - Result: all four rules work in the app and on the pages of the buyer and the supplier, next to the earlier ones (money back when less is loaded or part of the goods is bad). Another supplier is offered only when one with a price keeps your lowest margin and the first one was not paid yet. Money already paid out of the escrow is returned by bank and stays listed until then. Orders with several suppliers still go to you after a second failed inspection. Your lawyer should read the sentence about late fees in the invoice and contract.
   - After: Y15
 - [x] **C15 · Track the last paper certificates** `first trade` `build`
   - Do: insurance and fumigation certificates, e-way bill, and who hands over the original bill of lading and when.

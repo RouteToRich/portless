@@ -11,7 +11,9 @@
 Under CIF / CFR the buyer pays both, but an unpaid bill stops the carrier releasing the next box
 and sours the buyer, so the desk warns the buyer ``DEMURRAGE_WARN_DAYS_BEFORE`` (2) days before
 the free days end (templated notice through the normal gate) and pages Telegram once per deal ×
-kind × stage (``warning`` / ``running``). ``status(deal_id)`` backs ``GET /shield-link/deals/{id}/demurrage``.
+kind × stage (``warning`` / ``running`` / ``overdue``). The invoice and the contract say that the buyer pays
+what its late clearance costs. ``DEMURRAGE_ALERT_DAYS_AFTER`` (7) days after the free days ended the container is
+``overdue``: a person has to act (exception on the daily list) before the cargo counts as abandoned. ``status(deal_id)`` backs ``GET /shield-link/deals/{id}/demurrage``.
 Daily rates (``DEMURRAGE_USD_PER_DAY`` 75, ``DETENTION_USD_PER_DAY`` 40) give the cost so far. Never raises.
 """
 from __future__ import annotations
@@ -79,7 +81,7 @@ def clocks(tpo: Any) -> dict[str, datetime | None]:
 def assess(tpo: Any, country: str | None, now: datetime) -> list[dict[str, Any]]:
     """Pure: one row per running clock — days used, free days, days left, cost so far, stage."""
     c = clocks(tpo)
-    warn = _f("DEMURRAGE_WARN_DAYS_BEFORE", 2)
+    warn, alert = _f("DEMURRAGE_WARN_DAYS_BEFORE", 2), max(_f("DEMURRAGE_ALERT_DAYS_AFTER", 7), 0.01)
     rows = []
     spans = (
         ("demurrage", c["arrived"], c["delivered"], _f("DEMURRAGE_USD_PER_DAY", 75)),
@@ -94,7 +96,7 @@ def assess(tpo: Any, country: str | None, now: datetime) -> list[dict[str, Any]]
         free = _free_days(kind, country)
         left = free - used
         over = max(0.0, -left)
-        stage = "stopped" if stop else ("running" if left < 0 else ("warning" if left <= warn else "ok"))
+        stage = "stopped" if stop else "overdue" if over >= alert else "running" if left < 0 else "warning" if left <= warn else "ok"
         rows.append({"kind": kind, "started_at": start.isoformat(), "stopped_at": stop.isoformat() if stop else None,
                      "days_used": round(used, 1), "free_days": free, "days_left": round(left, 1), "stage": stage,
                      "containers": boxes, "cost_so_far_usd": round(over * rate * boxes, 2), "usd_per_day_per_box": rate})
@@ -117,7 +119,7 @@ async def status(deal_id: str, country: str | None = None, now: datetime | None 
         for row in assess(o, country, now):
             out.append({"tpo_id": o.tpo_id, "ext_ref": o.ext_ref, **row})
     return {"deal_id": deal_id, "clocks": out,
-            "attention": [r for r in out if r["stage"] in ("warning", "running")]}
+            "attention": [r for r in out if r["stage"] in ("warning", "running", "overdue")]}
 
 
 async def sweep(deals: list[Any], now: datetime | None = None, *, send=None, notify=None) -> int:
@@ -139,14 +141,27 @@ async def sweep(deals: list[Any], now: datetime | None = None, *, send=None, not
             if not await leader_lock.once("demurrage:" + ":".join(key), 60 * 86400.0):
                 continue
             sent += 1
-            msg = (f"{row['kind'].upper()} {'RUNNING' if row['stage'] == 'running' else 'SOON'}: {deal.deal_id} — "
+            msg = (f"{row['kind'].upper()} { {'running': 'RUNNING', 'overdue': 'OVERDUE'}.get(row['stage'], 'SOON')}: {deal.deal_id} — "
                    f"{row['days_used']:g} of {row['free_days']:g} free days used"
                    + (f", {row['cost_so_far_usd']:,.0f} USD so far" if row["cost_so_far_usd"] else "")
                    + (" (empty not returned yet)" if row["kind"] == "detention" else " (container still at the port)"))
             logger.warning("Demurrage: %s", msg)
             await _page(msg, send)
             await _tell_buyer(deal, row, notify)
+            if row["stage"] == "overdue":
+                await _ask_person(deal.deal_id, row)
     return sent
+
+
+async def _ask_person(deal_id: str, row: dict[str, Any]) -> None:
+    from shared.orchestration.continuations import _publish_exception
+    at_port = row["kind"] == "demurrage"
+    await _publish_exception(
+        deal_id, f"{row['kind'].upper()}:overdue",
+        f"the container {'is still at the port' if at_port else 'has not come back empty'}, {-row['days_left']:.0f} days after its "
+        f"{row['free_days']:g} free days ended. Charges so far are about USD {row['cost_so_far_usd']:,.0f}, and the buyer pays them",
+        {"category": "CONNECTOR_ERROR", "clock": row, "action_required":
+            "call_the_buyer_and_the_carrier_before_the_cargo_counts_as_abandoned" if at_port else "call_the_buyer_about_the_empty_container"})
 
 
 async def _page(msg: str, send=None) -> None:

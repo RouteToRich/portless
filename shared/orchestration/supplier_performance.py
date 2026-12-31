@@ -73,14 +73,18 @@ def _first_quote(deal: Any, party: Any) -> float | None:
 def deal_facts(deal: Any, qc_orders: list[Any], commitment: Any) -> dict[str, Any]:
     """Pure: what one deal says about its supplier."""
     st = _status(deal)
-    history = {str(getattr(h.status, "value", h.status)) for h in (getattr(deal, "status_history", None) or [])}
+    past = [str(getattr(h.status, "value", h.status)) for h in (getattr(deal, "status_history", None) or [])]
+    history = set(past)
+    # Another supplier took the order over: the inspections and the dispute before that are the first one's.
+    replaced = any(getattr(o, "superseded", False) for o in qc_orders)
+    qc_orders = [o for o in qc_orders if not getattr(o, "superseded", False)]
     psi = [o for o in qc_orders if getattr(o, "order_type", "QC") == "QC"
            and (getattr(o, "inspection_type", "PSI") or "PSI") == "PSI" and getattr(o, "qc_result", None) in ("PASS", "FAIL")]
     facts: dict[str, Any] = {
         "deal_id": deal.deal_id, "status": st,
         "qc_passed": sum(1 for o in psi if o.qc_result == "PASS"),
         "qc_failed": sum(1 for o in psi if o.qc_result == "FAIL"),
-        "dispute": "DISPUTE" in history or st == "DISPUTE",
+        "dispute": past.count("DISPUTE") > 1 if replaced else "DISPUTE" in history or st == "DISPUTE",
         "completed": st == "PAID",
         "cancelled": st in ("CANCELLED", "REFUNDED") and bool(history & {"PO_ISSUED", "SUPPLIER_DISPATCH_READY"}),
         "ready": None, "price": None,
@@ -98,6 +102,17 @@ def deal_facts(deal: Any, qc_orders: list[Any], commitment: Any) -> dict[str, An
         facts["price"] = "requoted_up" if confirmed > quoted * 1.005 else "kept"
         facts["price_change_pct"] = round((confirmed - quoted) / quoted * 100.0, 1)
     return facts
+
+
+def _replaced(deal: Any, qc_orders: list[Any], commitment: Any) -> tuple[Any, dict[str, Any]] | None:
+    """The supplier whose goods failed for good and lost the order: (its attempt, what the deal says about it)."""
+    failed = [o for o in qc_orders if getattr(o, "superseded", False) and getattr(o, "qc_result", None) == "FAIL"
+              and (getattr(o, "inspection_type", None) or "PSI") == "PSI"]
+    who = next((a for a in getattr(commitment, "attempts", None) or [] if a.outcome == "failed_inspection"), None)
+    if not failed or who is None:
+        return None
+    return who, {"deal_id": deal.deal_id, "status": _status(deal), "qc_passed": 0, "qc_failed": len(failed), "dispute": True,
+                 "completed": False, "cancelled": True, "ready": None, "price": None}
 
 
 def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -146,13 +161,18 @@ async def compute() -> dict[str, dict[str, Any]]:
             commitment = await supplier_commitment.get(deal.deal_id)
         except Exception:  # noqa: BLE001
             pass
-        facts = deal_facts(deal, orders, commitment)
-        group = next((g for g in by_company if g & keys), None)
-        if group is None:
-            by_company[frozenset(keys)] = [facts]
-        else:
-            rows = by_company.pop(group)
-            by_company[group | keys] = rows + [facts]
+        found = [(keys, deal_facts(deal, orders, commitment))]
+        lost = _replaced(deal, orders, commitment)
+        if lost is not None:
+            before = keys_for(None, lost[0].email, name=lost[0].company_name)
+            if before & keys:  # nobody took over: it is still the deal's supplier
+                found = []
+            if before:
+                found.append((before, lost[1]))
+        for names, facts in found:
+            group = next((g for g in by_company if g & names), None)
+            rows = by_company.pop(group) if group is not None else []
+            by_company[(group or frozenset()) | names] = rows + [facts]
     out: dict[str, dict[str, Any]] = {}
     for keys, rows in by_company.items():
         summary = summarise(rows)

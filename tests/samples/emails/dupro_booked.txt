@@ -1,0 +1,23 @@
+Subject: Inspection during production booked — deal D-1
+
+Dear Cauvery Mills team,
+
+An inspector comes to your facility while the goods under Purchase Order PO-1 are in production.
+
+  Inspection agency : QIMA
+  Booking reference : R-123
+  Inspection date   : 2027-04-01
+
+Please have about 30% of the order quantity produced by then, keep the Purchase Order and the product specification at hand, and give the inspector access to the production and the finished goods.
+
+If this date does not suit you, tell us at least one working day before: a wasted visit may be charged.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

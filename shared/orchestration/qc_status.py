@@ -74,6 +74,7 @@ def compute(deal_status: Any, commitment: Any, orders: list[Any],
     from shared.orchestration import qc_schedule
     status = _val(deal_status)
     now = now or datetime.now(timezone.utc)
+    orders = [o for o in orders if not getattr(o, "superseded", False)]
     qc = sorted([o for o in orders if _val(getattr(o, "order_type", "QC")) == "QC"
                  and (getattr(o, "inspection_type", None) or "PSI") == "PSI"],
                 key=lambda o: _aware(o.created_at) or now)
@@ -88,6 +89,8 @@ def compute(deal_status: Any, commitment: Any, orders: list[Any],
         return QcStatus.FAILED, (f"{_who(o)} report FAIL{attempts} — re-inspect, refund or cancel" if o
                                  else "Inspection failed — re-inspect, refund or cancel")
     if status in _AFTER_QC:
+        if failed and not passed:
+            return QcStatus.PASSED, "Not passed — the buyer took the goods as inspected, for a lower price"
         o = passed[-1] if passed else latest
         return QcStatus.PASSED, (f"{_who(o)} report PASS" + (f" · {o.provider_order_number}" if o and o.provider_order_number else "")
                                  if o else "Inspection passed")
@@ -100,6 +103,10 @@ def compute(deal_status: Any, commitment: Any, orders: list[Any],
     if status not in ("PO_ISSUED", "SUPPLIER_DISPATCH_READY"):
         return None, None
 
+    from shared.orchestration import rework
+    correcting = rework.line(commitment, sorted(orders, key=lambda o: _aware(o.created_at) or now))
+    if correcting is not None:
+        return correcting
     if latest is None or latest.status == "FAILED" and not latest.qc_result:
         if latest is not None:
             return QcStatus.BOOKING_FAILED, f"{_who(latest)} booking was not placed — fix the cause and book again"
@@ -180,6 +187,7 @@ async def sync(deal_id: str | None) -> QcStatus | None:
         if legs_line and str(getattr(deal.status, "value", deal.status)) in ("PO_ISSUED", "SUPPLIER_DISPATCH_READY"):
             detail = f"{legs_line} — {detail}" if detail else legs_line
         from shared.orchestration import inspection_plan
+        orders = [o for o in orders if not o.superseded]
         phases = phase_lines(inspection_plan.normalise(getattr(deal, "inspection_types", None)
                                                        or inspection_plan.default_types()), orders)
         fields: dict[str, Any] = {}

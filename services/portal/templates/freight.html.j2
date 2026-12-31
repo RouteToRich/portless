@@ -20,6 +20,7 @@
 {% for key, label in v.can_tell %}<label class="tick"><input type="radio" name="what" value="{{ key }}" required><span>{{ label }}</span></label>{% endfor %}
 <label>On<input type="date" name="date" required max="{{ v.today }}" value="{{ v.today }}"></label><button type="submit">Save</button></form>{% endif %}
 {% elif v.can_book %}<p>We take your quote of <b>{{ v.agreed }}</b>. Please book and enter the booking here.</p>
+{% if v.leaves_from %}<p>The ship should leave on or after <b>{{ v.leaves_from }}</b>. The goods are loaded only after their inspection passes, so please tell us until when the booking can be cancelled and what that costs.</p>{% endif %}
 <form method="post" action="{{ v.path }}/booking">
 <label>Shipping line<input name="carrier" required minlength="2" maxlength="80"></label><label>Booking number<input name="booking_reference" required minlength="3" maxlength="60"></label>
 <label>Vessel<input name="vessel" maxlength="80"></label><label>Voyage<input name="voyage" maxlength="40"></label>

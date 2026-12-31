@@ -303,6 +303,8 @@ async def test_too_fresh_too_old_or_from_an_earlier_round(world):
         assert await catch_up.sweep(NOW) == 0
     world.orders = [_order(status="COMPLETED", qc_result="PASS", qc_completed_at=AGO, leg_id="L1")]
     assert await catch_up.fact_ahead(world.deal) is None  # several suppliers: one leg does not pass the deal
+    world.deal, world.orders = _deal(S.PO_ISSUED), [_order(status="BOOKED", superseded=True)]
+    assert await catch_up.fact_ahead(world.deal) is None  # the inspection of the supplier that was replaced
     assert not world.moved
 
 

@@ -135,7 +135,8 @@ async def _run(args: argparse.Namespace, guard: NetworkGuard) -> int:
                                                              "SUPPLIER_BANK_VERIFICATION_REQUIRED",
                                                              "REGISTRATIONS_REQUIRED", "COUNTRY_PROFILE_REQUIRED",
                                                              "QUESTION_AGENT_ENABLED", "FX_PEGS_ENABLED",
-                                                             "CONTAINER_SURVEY_REQUIRED")}
+                                                             "CONTAINER_SURVEY_REQUIRED",
+                                                             "FREIGHT_RESERVE_BEFORE_LOADING")}
             if cases:
                 os.environ["SUPPLIER_CONFIRMATION_REQUIRED"] = "false"
                 os.environ["PO_ACK_REQUIRED"] = "false"
@@ -148,6 +149,7 @@ async def _run(args: argparse.Namespace, guard: NetworkGuard) -> int:
                 os.environ["QUESTION_AGENT_ENABLED"] = "false"
                 os.environ["FX_PEGS_ENABLED"] = "false"
                 os.environ["CONTAINER_SURVEY_REQUIRED"] = "false"
+                os.environ["FREIGHT_RESERVE_BEFORE_LOADING"] = "false"
             linked: list[tuple[Any, str]] = []  # (case, journey id): a Gherkin case played by an LLM journey
             from services.automation import browser as browser_runner
             ready, why_not = browser_runner.available()

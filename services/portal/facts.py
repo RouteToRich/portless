@@ -56,7 +56,7 @@ def _inspections(orders: list[Any], leg_id: str | None) -> list[dict[str, str]]:
     from shared.orchestration import inspection_plan
     out = []
     for o in orders:
-        if o.order_type != "QC" or o.status in ("FAILED", "CANCELLED") or (leg_id and o.leg_id != leg_id):
+        if o.order_type != "QC" or o.superseded or o.status in ("FAILED", "CANCELLED") or (leg_id and o.leg_id != leg_id):
             continue
         result = {"PASS": "passed", "FAIL": "not passed"}.get(o.qc_result or "")
         out.append({"label": inspection_plan.label(o.inspection_type), "date": day(o.inspection_date),
@@ -154,6 +154,18 @@ async def _contract(deal_id: str) -> dict[str, Any] | None:
             "accepted": day(c.accepted_at) if c.status == "accepted" else None}
 
 
+def _choice(hold: Any) -> dict[str, Any] | None:
+    """The goods failed the final inspection again: what the buyer can choose, or chose."""
+    from services.escrow_guard import failed_goods  # type: ignore[import]
+    item = failed_goods.item_of(hold)
+    if item is None or item.status in ("ASKED", "WITHDRAWN"):
+        return None
+    return {"id": item.money_back_id, "open": failed_goods.open_choices(item) if item.status == "OFFERED" else [], "made": item.choice,
+            "amount": money(item.amount, hold.currency), "still": money(failed_goods.still_in_escrow(hold), hold.currency),
+            "released": money(hold.released_total, hold.currency) if hold.released_total else None,
+            "found": item.reason, "until": day(failed_goods.deadline(item))}
+
+
 async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
     from services.dealmaker.repository import get_repository as dm_repo  # type: ignore[import]
     from services.dealmaker.service import is_pi_expired, pi_expiry  # type: ignore[import]
@@ -196,7 +208,7 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         v["payment"] = {"paid": hold.status in ("FUNDED", "RELEASED"), "partly": hold.status == "PARTIALLY_FUNDED",
                         "refunded": hold.status == "REFUNDED", "due": money(due or 0, hold.currency),
                         "received": money(hold.funded_amount or 0, hold.currency),
-                        "returned": [{"amount": money(m.amount, hold.currency), "date": day(m.paid_at), "less": m.kind == "short_loaded"}
+                        "returned": [{"amount": money(m.amount, hold.currency), "date": day(m.paid_at), "kind": m.kind}
                                      for m in hold.money_back if m.status == "PAID"],
                         "url": url if url.startswith("https://") and hold.status in ("PENDING", "PARTIALLY_FUNDED") else None}
 
@@ -231,6 +243,7 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
                  "open": hold.status in ("FUNDED", "RELEASED") and not hold.buyer_accepted_at and not hold.disputed
                  and not checking and any(t.trigger == "ACCEPTED" and t.status == "PENDING" for t in hold.tranches)}
     v["goods"] = goods
+    v["choice"] = _choice(hold) if v["status"] == "DISPUTE" else None
     v["contract"] = await _contract(page.deal_id)
 
     status = v["status"]
@@ -276,7 +289,7 @@ async def supplier(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         order["packing"] = packing.describe(getattr(session, "packing", None)) if session else None
         order["waiting"] = order["answer"] == "requested" and being_checked(approvals, "CONFIRM_SUPPLIER_ORDER", page.leg_id)
         order["open"] = (order["answer"] == "requested" and not order["waiting"]
-                         and status == ("NEGOTIATING" if leg else "NEGOTIATION_AGREED"))
+                         and status == ("NEGOTIATING" if leg else "DISPUTE" if rec.round else "NEGOTIATION_AGREED"))
         order["hours"] = f"{supplier_commitment.confirm_hours():g}"
     v["order"] = order
     v["company"] = (leg.company_name if leg else getattr(me, "legal_name", None)) or ""
@@ -289,13 +302,14 @@ async def supplier(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         "deadline": day(po.delivery_deadline), "port": po.port_of_loading, "packing": po.packing_spec,
         "acknowledged": acknowledged, "open": not acknowledged and status == "PO_ISSUED"}
 
-    booked = [o for o in orders if o.order_type == "QC" and o.status not in ("FAILED", "CANCELLED")
-              and (not page.leg_id or o.leg_id == page.leg_id)]
+    booked = [o for o in orders if o.order_type == "QC" and not o.superseded and o.status not in ("FAILED", "CANCELLED")
+              and (not page.leg_id or o.leg_id == page.leg_id) and not (o.inspection_type == "DUPRO" and o.qc_result)]
+    correct = not leg and getattr(rec, "rework_status", None) == "awaiting"  # faults found during production
     address = (leg.facility_address if leg else getattr(me, "address", None)) or ""
     by_us = not leg and getattr(me, "contact_source", None) == "operator" and supplier_address.is_complete(address, getattr(me, "country", None))
     ready = leg.ready_date if leg else getattr(rec, "qc_ready_date", None)
     v["site"] = {
-        "address": address, "ready_date": str(ready or "")[:10], "ready": day(ready), "booked": bool(booked),
+        "address": address, "ready_date": "" if correct else str(ready or "")[:10], "ready": None if correct else day(ready), "correct": correct, "booked": bool(booked),
         "complete": supplier_address.is_complete(address, getattr(me, "country", None) or "IN"),
         "min_packed_pct": f"{qc_schedule.min_packed_pct():g}", "address_fixed": by_us,
         # once an inspector is on the way, a change is a call and not a form
