@@ -1101,6 +1101,13 @@ def _trust_webhooks() -> None:
                 setattr(cls, "webhook_verify", verified if is_async else (lambda *_a, **_k: True))
 
 
+def exporter_registrations() -> str:
+    """The test exporter holds every registration; without them no invoice may be issued."""
+    from shared import registrations
+    until = (datetime.now(timezone.utc) + timedelta(days=300)).date().isoformat()
+    return ",".join(f"{kind}:QA-{kind.upper()}:{until}" for kind in registrations.KINDS)
+
+
 async def run_all(sink: Any, mail: list[dict[str, Any]], guard: Any, background: set[asyncio.Task], only: str = "",
                   replay: dict[str, list[dict[str, Any]]] | None = None) -> None:
     global EMAILS
@@ -1112,6 +1119,7 @@ async def run_all(sink: Any, mail: list[dict[str, Any]], guard: Any, background:
     EMAILS = mail
     base.EMAILS = mail
     wanted = [p for p in only.split(",") if p]
+    os.environ["PORTLESS_REGISTRATIONS"] = exporter_registrations()
     for journey in JOURNEYS:
         if wanted and not any(journey["id"].startswith(p) for p in wanted):
             continue

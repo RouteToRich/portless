@@ -35,13 +35,24 @@ async def test_a_healthy_backend_passes_and_sends_the_token():
     assert ("/health/readiness", "Bearer tok") in seen and ("/deals", "Bearer tok") in seen
 
 
-async def test_a_readiness_fail_or_warning_fails_the_rollout():
+async def test_a_readiness_fail_or_warning_fails_the_rollout(monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     fail = {"checks": [{"id": "smtp", "status": "fail"}, {"id": "four_eyes", "status": "warn"}]}
     report = await smoke.run("https://api.x", "tok", client=_backend(readiness=fail))
     assert not report["ok"] and "fail: smtp" in next(r["detail"] for r in report["results"] if r["check"] == "readiness")
     warn = {"checks": [{"id": "four_eyes", "status": "warn"}]}
     assert not (await smoke.run("https://api.x", "tok", client=_backend(readiness=warn)))["ok"]
     assert (await smoke.run("https://api.x", "tok", allow_warn=True, client=_backend(readiness=warn)))["ok"]
+
+
+async def test_settings_still_to_be_made_are_not_a_fault_of_the_new_version(monkeypatch):
+    fail = {"profile": "staging", "checks": [{"id": "smtp", "status": "fail"}]}
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    report = await smoke.run("https://api.x", "tok", allow_warn=True, client=_backend(readiness=fail))
+    said = next(r["detail"] for r in report["results"] if r["check"] == "readiness")
+    assert report["ok"] and "fail: 1" in said and "smtp" not in said  # the log is public
+    live = fail | {"profile": "production"}
+    assert not (await smoke.run("https://api.x", "tok", allow_warn=True, client=_backend(readiness=live)))["ok"]
 
 
 async def test_a_broken_module_fails():

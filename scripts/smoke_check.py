@@ -7,7 +7,8 @@ a non-zero exit.
 Checks, in order (each with a timeout):
 1. ``GET /health`` answers ``ok`` (no sign-in);
 2. every module's ``GET /<module>/health`` answers 200;
-3. ``GET /health/readiness`` (signed in): no ``fail``; ``warn`` only with ``--allow-warn``;
+3. ``GET /health/readiness`` (signed in): no ``fail``; ``warn`` only with ``--allow-warn`` (which outside
+   ``ENV_PROFILE=production`` also reports a ``fail`` without failing the check);
 4. one signed-in read per area (deals, approvals, exceptions, escrow ledgers, directory,
    opportunities) answers 200 — the database is reachable and the routes are mounted.
 
@@ -77,7 +78,9 @@ async def run(base: str, token: str | None, *, allow_warn: bool = False, timeout
                 rep = resp.json()
                 fails = [c["id"] for c in rep.get("checks", []) if c.get("status") == "fail"]
                 warns = [c["id"] for c in rep.get("checks", []) if c.get("status") == "warn"]
-                ok = not fails and (allow_warn or not warns)
+                # Settings still to be made are the operator's list, not a fault of this version. In
+                # production the app itself refuses to start with one of them missing.
+                ok = (not fails or (allow_warn and rep.get("profile") != "production")) and (allow_warn or not warns)
                 # A job's log may be public: there only the numbers, the names are on System Health.
                 add("readiness", ok, f"fail: {len(fails)} · warn: {len(warns)} (see System Health)" if os.getenv("GITHUB_ACTIONS")
                     else f"fail: {', '.join(fails) or 'none'} · warn: {', '.join(warns) or 'none'}")

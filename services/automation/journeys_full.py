@@ -414,6 +414,7 @@ async def _run(qima: httpx.AsyncClient, carrier_sim: Any, freight: Any) -> None:
     await sl_service.record_loading(deal_id, LoadingRecordRequest(
         container_numbers=["MSKU1111111"], seal_numbers=[f"SEAL-{uid.upper()}"], loaded_quantity_mt=20.0, hs_code=HS,
         goods_description="Long-grain white rice, 5% broken, 25 kg PP bags", inspector_ref="QIMA", photos=["https://qa.invalid/seal.jpg"],
+        container_surveys=[{"container": "MSKU1111111", "status": "passed", "surveyor": "QIMA"}],
         source="inspector"))
     await j.slow_settle()
     j.check(S, "the inspector's container + seal record opens T2 and freight", {"BOOK_FREIGHT", "RELEASE_ESCROW_TRANCHE"} <= set(await _gates(deal_id)),
