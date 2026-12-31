@@ -15,12 +15,12 @@ Last checked: 2026-12-31
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**0 of 109 tasks done.** Still open:
+**5 of 110 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
-| Now | 8 | 5 |
-| Before the first real trade | 47 | 16 |
+| Now | 8 | 0 |
+| Before the first real trade | 47 | 17 |
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
 <!-- counts:end -->
@@ -33,7 +33,7 @@ Last checked: 2026-12-31
 | 2. A company that may export | Registered, with a bank, licences and an adviser | Y09 to Y37 | C05 |
 | 3. Connected partners | Escrow, inspection, shipping and customs answer for real | Y38 to Y51 | C06 to C13 |
 | 4. Real products and rules | Your products, prices and limits instead of samples | Y52 to Y59 | C14 to C16 |
-| 5. First real trade | One small order, a person watching each step | Y60 to Y64 | C17 to C21 |
+| 5. First real trade | One small order, a person watching each step | Y60 to Y64 | C17 to C21, C38 |
 | 6. Hands off, step by step | Switch on one automatic step after another | Y65 to Y72 | C22 to C36 |
 
 ## How automatic is each step
@@ -328,19 +328,19 @@ Do these one by one, each after a few trades without a surprise.
 
 ## A. Can start now
 
-- [ ] **C01 · Make the GitHub checks honest** `now` `build`
+- [x] **C01 · Make the GitHub checks honest** `now` `build`
   - Why: a check without keys must turn red, not green. The sign-in token they expect also expires within the hour.
   - Do: fail when a key is missing; sign in the way the scheduled scans do, without a stored token.
   - Done when: a broken app turns the check red and sends a Telegram message.
-- [ ] **C02 · Let the timer of Y03 start the scans too** `now` `build`
+- [x] **C02 · Let the timer of Y03 start the scans too** `now` `build`
   - Why: the scans have a GitHub timer that has not fired yet; the one run so far was started by hand. Private repositories also have limited free GitHub minutes.
   - Do: accept the timer's key for scans, then run the GitHub timers less often.
-- [ ] **C03 · Decide how events survive a crash on Vercel** `now` `check`
+- [x] **C03 · Decide how events survive a crash on Vercel** `now` `check`
   - Why: the old plan (NATS) needs a server that runs all the time; Vercel does not have one. A recovery job already picks up most half-done work.
   - Do: test a crash at each step. Then either drop NATS from the readiness list or propose a small server. The live approval updates get the same test.
-- [ ] **C04 · Replay all 15 full test trades with the model** `now` `test`
+- [x] **C04 · Replay all 15 full test trades with the model** `now` `test`
   - Why: only two of them ran after the latest large changes. Include the two where a supplier is replaced.
-- [ ] **C37 · A screen for customs agents and forwarders** `now` `build`
+- [x] **C37 · A screen for customs agents and forwarders** `now` `build`
   - Why: their pages work, but the console has no place to add these companies. Without one, nobody gets a link.
   - Do: add, change and remove both on one page, with licence dates and routes.
 
@@ -392,6 +392,9 @@ Do these one by one, each after a few trades without a surprise.
   - Do: many deals at once, two people on one approval, a provider that is down or answers twice, long waits, restore from backup.
 - [ ] **C21 · Fixed samples of every document and e-mail** `first trade` `test`
   - Why: any change to an invoice or contract is then seen before it goes out. Includes how e-mails look in Gmail and Outlook.
+- [ ] **C38 · Protect the other records when two jobs save at once** `first trade` `build`
+  - Why: an old copy of an escrow could undo a paid stage. Escrows and deals are fixed; supplier payments, inspection and shipping orders, negotiations, approvals, compliance and supplier confirmations still save the old way.
+  - Do: use the same save for them, with a test of two jobs at once for each.
 
 ## D. Make it more automatic and more profitable
 
