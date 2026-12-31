@@ -10,9 +10,9 @@ in-memory fallback:
   ProductLine
     hs_code            6-digit HS code (the scan key)
     name               plain product name used as the search keyword
-    products           bill-of-lading words the buyer actors search for
+    products           trade words of the product (a supplier's site is checked against them)
     markets            ISO-2 destination markets for this product
-    seller_profile     what the Alibaba RFQ actor tells buyers about PortLess
+    seller_profile     typical seller of the product (kept in the knowledge memory)
     default_quantity_mt / min_order_mt
     active             inactive lines are kept but not scanned
 
@@ -219,11 +219,6 @@ def quality_requirements_for(hs_code: str, market: str | None) -> list[str]:
         return []
     m = (market or "").upper()
     return list(dict.fromkeys([*line.quality_requirements.get(m, []), *line.quality_requirements.get("*", [])]))
-
-
-def seller_profile_for(hs_code: str) -> str | None:
-    line = line_for(hs_code)
-    return line.seller_profile if line else None
 
 
 def default_quantity_for(hs_code: str) -> float | None:

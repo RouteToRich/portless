@@ -87,12 +87,6 @@ class TestConnectorAccess:
         with patch("shared.catalogue.products_for", side_effect=RuntimeError):
             assert svc._products_for("290543") == [svc._keyword_for("290543")]
 
-    def test_seller_profile(self):
-        with patch("shared.catalogue.seller_profile_for", return_value="refiner"):
-            assert svc._seller_profile_for("1") == "refiner"
-        with patch("shared.catalogue.seller_profile_for", side_effect=RuntimeError):
-            assert svc._seller_profile_for("1") is None
-
     @pytest.mark.parametrize(("value", "expected"), [("x", None), (None, None), ("2", 2.0)])
     def test_safe_float(self, value, expected):
         assert svc._safe_float(value) == expected

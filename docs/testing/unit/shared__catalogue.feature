@@ -101,14 +101,13 @@ Feature: shared/catalogue — unit tests
     Scenario: Lookups without a catalogue
       # tests/test_final_gaps.py::TestCatalogue::test_lookups_without_a_catalogue
       When the test body runs
-      Then cat.products_for('1520') == [] and cat.seller_profile_for('1520') is None and (cat.scan_defaults() is None)
+      Then cat.products_for('1520') == [] and cat.scan_defaults() is None
 
     @unit @final_gaps @async
     Scenario: Most specific line wins
       # tests/test_final_gaps.py::TestCatalogue::test_most_specific_line_wins
-      When await cat.set_catalogue([_line(product_id='A', hs_code='290543'), _line(product_id='B', hs_code='2905', seller_profile='general')])
+      When await cat.set_catalogue([_line(product_id='A', hs_code='290543'), _line(product_id='B', hs_code='2905')])
       Then cat.line_for('290543').product_id == 'A'
-      And cat.seller_profile_for('290543') is None
       And cat.products_for('290543') == ['glycerol']
 
   Rule: tests/test_final_gaps.py

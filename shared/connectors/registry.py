@@ -243,11 +243,6 @@ CONNECTOR_REGISTRY: dict[str, type[Connector]] = {
     # Empty result (never an exception) when APIFY_TOKEN is absent.
     # -------------------------------------------------------------------------
 
-    # us-importer-finder-ai / alibaba-rfq-leads-ai / india-supplier-finder-ai are
-    # retired (todo 23.1): never called — their data comes from Store Actors the
-    # plan cannot run, or the actor was never built. The classes stay in apify.py
-    # (DORMANT_CONNECTORS) to be pointed at A.2 / A.16 / A.10 once those exist.
-
     # export-market-finder-ai: UN Comtrade demand per market + the market's real
     # unit value per kg → the buyer price benchmark for the margin corridor (Phase 1).
     ApifyExportMarketConnector.name: ApifyExportMarketConnector,

@@ -135,9 +135,9 @@ where it is; every other REJECT raises `deal.exception`.
 destination markets, seller profile, typical lot). A scan (`POST /trade-min/scan`, the
 nightly scheduler, or the UI button) runs product × market through five phases: historical
 demand and the market's unit value (UN Comtrade via `export-market-finder-ai` →
-`price_benchmark_usd_per_mt`), live demand and named buyers (`alibaba-rfq-leads-ai`
-everywhere, `us-importer-finder-ai` for the US, EU TED, GDELT disruption), tariff gate
-(MacMap), supplier discovery (`india-supplier-finder-ai`, IndiaMART, TradeIndia) and
+`price_benchmark_usd_per_mt`), live demand and named buyers
+(`company-contact-finder-ai` in search mode, EU TED, GDELT disruption), tariff gate
+(MacMap), supplier discovery (`company-contact-finder-ai`, IndiaMART, TradeIndia) and
 scoring. The result is an `EnrichedOpportunity` with `top_buyers` (name, country, e-mail
 when known, fit score, pitch angle, quantity) and `top_sellers` (price per MT, MOQ, GSTIN,
 contact), ranked by arbitrage and urgency.

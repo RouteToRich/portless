@@ -25,18 +25,18 @@ from shared.connectors.registry import get_connector
 
 class TestConfig:
     def test_actor_ref_defaults_to_owner_slug(self, monkeypatch):
-        monkeypatch.delenv("APIFY_ACTOR_US_IMPORTER_FINDER", raising=False)
+        monkeypatch.delenv("APIFY_ACTOR_COMPANY_CONTACT_FINDER", raising=False)
         monkeypatch.setenv("APIFY_ACTOR_OWNER", "rich_minds")
-        assert ap.resolve_actor_ref("US_IMPORTER_FINDER", "us-importer-finder-ai") == "rich_minds~us-importer-finder-ai"
+        assert ap.resolve_actor_ref("COMPANY_CONTACT_FINDER", "company-contact-finder-ai") == "rich_minds~company-contact-finder-ai"
 
     def test_actor_ref_overrides(self, monkeypatch):
         monkeypatch.setenv("APIFY_ACTOR_OWNER", "rich_minds")
-        monkeypatch.setenv("APIFY_ACTOR_ALIBABA_RFQ_LEADS", "other-slug")
-        assert ap.resolve_actor_ref("ALIBABA_RFQ_LEADS", "x") == "rich_minds~other-slug"
-        monkeypatch.setenv("APIFY_ACTOR_ALIBABA_RFQ_LEADS", "someone/their-actor")
-        assert ap.resolve_actor_ref("ALIBABA_RFQ_LEADS", "x") == "someone~their-actor"
-        monkeypatch.setenv("APIFY_ACTOR_ALIBABA_RFQ_LEADS", "Fn26zPbcUPRREJ45V")
-        assert ap.resolve_actor_ref("ALIBABA_RFQ_LEADS", "x") == "Fn26zPbcUPRREJ45V"
+        monkeypatch.setenv("APIFY_ACTOR_COUNTERPARTY_CHECK", "other-slug")
+        assert ap.resolve_actor_ref("COUNTERPARTY_CHECK", "x") == "rich_minds~other-slug"
+        monkeypatch.setenv("APIFY_ACTOR_COUNTERPARTY_CHECK", "someone/their-actor")
+        assert ap.resolve_actor_ref("COUNTERPARTY_CHECK", "x") == "someone~their-actor"
+        monkeypatch.setenv("APIFY_ACTOR_COUNTERPARTY_CHECK", "Fn26zPbcUPRREJ45V")
+        assert ap.resolve_actor_ref("COUNTERPARTY_CHECK", "x") == "Fn26zPbcUPRREJ45V"
 
     def test_no_token_means_stub(self):
         # conftest pins APIFY_TOKEN="" and disables auto-discovery for the suite
@@ -61,10 +61,7 @@ class TestStubMode:
     @pytest.mark.asyncio
     async def test_each_connector_returns_empty_shape(self):
         cases = [
-            (ap.ApifyUsImporterConnector(), {"hs_code": "090422"}, "buyers"),
-            (ap.ApifyAlibabaRfqConnector(), {"products": ["pepper"], "country": "DE"}, "rfqs"),
             (ap.ApifyExportMarketConnector(), {"hs_code": "090422", "markets": ["DE"]}, "markets"),
-            (ap.ApifyIndiaSupplierConnector(), {"hs_code": "090422", "keyword": "pepper"}, "sellers"),
             (ap.ApifyContactFinderConnector(), {"companies": [{"name": "Acme", "country": "DE"}]}, "contacts"),
             (ap.ApifyCounterpartyCheckConnector(), {"counterparties": [{"name": "Acme", "country": "DE"}]}, "results"),
             (ap.ApifyEmailQualifierConnector(), {"emails": ["a@b.com"]}, "emails"),
@@ -76,7 +73,7 @@ class TestStubMode:
     @pytest.mark.asyncio
     async def test_missing_required_input_raises(self):
         with pytest.raises(ValueError):
-            await ap.ApifyUsImporterConnector().quote({})
+            await ap.ApifyExportMarketConnector().quote({})
         with pytest.raises(ValueError):
             await ap.ApifyContactFinderConnector().quote({"companies": []})
 
@@ -94,43 +91,6 @@ def _rows(conn, rows):
 
 class TestNormalisers:
     @pytest.mark.asyncio
-    async def test_us_importers(self):
-        conn = _rows(ap.ApifyUsImporterConnector(), [{
-            "itemId": "iy:acme", "name": "Acme Foods Inc", "website": "https://acme.example",
-            "phone": "+1 555 0100", "weightKg12m": 48000, "shipments12m": 9, "lastArrival": "2026-09-01",
-            "estValueUsd12m": 120000.0, "hsCodes": ["090422"], "score": 82, "fitReason": "buys pepper",
-            "pitchAngle": "You already import from Vietnam.", "contactRoute": "https://acme.example",
-            "buysFromOrigin": False, "originSharePct": 0.0, "flags": ["active"],
-        }, {"name": None}])
-        out = await conn.quote({"hs_code": "090422", "unit_value_usd_per_kg": 2.5})
-        assert out["total"] == 1
-        b = out["buyers"][0]
-        assert b["buyer_country"] == "US" and b["annual_volume_mt"] == 48.0
-        assert b["unit_price_usd"] == 2500.0 and b["price_unit"] == "USD/MT"
-        assert b["fit_score"] == 82 and b["website"] == "https://acme.example"
-        sent = conn.run.await_args.args[0]
-        assert sent["hsCodes"] == ["090422"] and sent["unitValueUsdPerKg"] == 2.5
-        assert sent["dedupeAcrossRuns"] is False and sent["originCountry"] == "IN"
-
-    @pytest.mark.asyncio
-    async def test_alibaba_rfq_price_units_and_country_filter(self):
-        conn = _rows(ap.ApifyAlibabaRfqConnector(), [
-            {"rfqId": "r1", "subjectEnglish": "Need 20 tons pepper", "buyerCountryCode": "DE",
-             "quantity": 20, "quantityUnit": "tons", "targetPrice": 3100, "targetPriceCurrency": "USD",
-             "score": 77, "quoteUrl": "https://alibaba/quote/r1", "postedAt": "2026-10-20T09:00:00Z"},
-            {"rfqId": "r2", "subject": "pepper", "buyerCountryCode": "FR", "quantity": 500,
-             "quantityUnit": "kg", "targetPrice": 3.2, "targetPriceCurrency": "USD", "score": 60},
-            {"rfqId": "r3", "subject": "pepper", "buyerCountryCode": "DE", "quantity": 10,
-             "quantityUnit": "pieces", "targetPrice": 5, "targetPriceCurrency": "EUR", "score": 40},
-        ])
-        out = await conn.quote({"products": ["black pepper"], "country": "DE"})
-        ids = [r["rfq_id"] for r in out["rfqs"]]
-        assert ids == ["r1", "r3"]  # FR filtered out
-        assert out["rfqs"][0]["unit_price_usd"] == 3100.0 and out["rfqs"][0]["price_unit"] == "USD/MT"
-        assert out["rfqs"][1]["unit_price_usd"] is None  # EUR / pieces → no USD/MT price
-        assert conn.run.await_args.args[0]["buyerCountries"] == ["DE"]
-
-    @pytest.mark.asyncio
     async def test_export_markets(self):
         conn = _rows(ap.ApifyExportMarketConnector(), [{
             "marketCountryCode": "DEU", "marketCountry": "Germany", "hsCode": "090422",
@@ -145,18 +105,6 @@ class TestNormalisers:
         # The deployed actor's markets enum is ISO-2 (ISO-3 → HTTP 400 invalid-input).
         assert conn.run.await_args.args[0]["markets"] == ["DE"]
         assert conn.run.await_args.args[0]["enableAi"] is False
-
-    @pytest.mark.asyncio
-    async def test_india_suppliers_tolerant_mapping(self):
-        conn = _rows(ap.ApifyIndiaSupplierConnector(), [{
-            "itemId": "s1", "companyName": "Kerala Spice Co", "city": "Kochi", "state": "Kerala",
-            "minPrice": 3.1, "maxPrice": 3.4, "priceUnit": "USD/kg", "bestEmail": "sales@kerala.example",
-            "phones": [{"number": "+91 98 000"}], "gstin": "32AAAAA0000A1Z5", "score": 70,
-        }])
-        out = await conn.quote({"hs_code": "090422"})
-        s = out["sellers"][0]
-        assert s["company_name"] == "Kerala Spice Co" and s["email"] == "sales@kerala.example"
-        assert s["phone"] == "+91 98 000" and s["gstin"] == "32AAAAA0000A1Z5" and s["price_unit"] == "USD/kg"
 
     @pytest.mark.asyncio
     async def test_contact_finder(self):
@@ -287,7 +235,7 @@ class TestRunFlow:
             return httpx.Response(404)
 
         monkeypatch.setattr(ap.httpx, "AsyncClient", self._client_factory(handler))
-        conn = ap.ApifyUsImporterConnector()
+        conn = ap.ApifyExportMarketConnector()
         rows = await conn.run({"hsCodes": ["090422"]}, max_items=5)
         assert rows == [{"name": "A"}, {"name": "B"}]
         assert calls[0].startswith("POST /v2/acts/") and "run1" in calls[1] and calls[-1].endswith("/items")
@@ -336,7 +284,7 @@ class TestTradeMinWiring:
         assert _normalise_price_per_mt(None, "USD/kg") is None
         cand = _seller_from_raw({"company_id": "s1", "company_name": "X", "state": "Kerala", "min_price": 3.0,
                                  "max_price": 3.4, "price_unit": "USD/kg", "email": "a@x.in"},
-                                "apify_india_suppliers", "090422")
+                                "indiamart", "090422")
         assert cand.estimated_fob_price_usd == 3200.0 and cand.email == "a@x.in" and cand.price_unit == "USD/MT"
 
     def test_match_seed_price_precedence(self):
@@ -346,16 +294,16 @@ class TestTradeMinWiring:
         base = dict(opportunity_id="OPP-1", hs_code="090422", market="DE", scanned_at=now, demand_index=50.0,
                     price_gap_pct=20.0, source="comtrade", net_price_gap_pct=15.0, arbitrage_rank=60.0,
                     confidence_score=55.0)
-        sig_kg = BuyerSignal(buyer_name="K", buyer_country="DE", signal_type="rfq", source="apify_alibaba_rfq",
+        sig_kg = BuyerSignal(buyer_name="K", buyer_country="DE", signal_type="rfq", source="alibaba_rfq",
                              urgency_tier=3, unit_price_usd=3.0, price_unit="USD/kg")
-        sig_mt = BuyerSignal(buyer_name="M", buyer_country="DE", signal_type="manifest", source="apify_us_importers",
+        sig_mt = BuyerSignal(buyer_name="M", buyer_country="DE", signal_type="manifest", source="census",
                              urgency_tier=2, unit_price_usd=3300.0, price_unit="USD/MT", fit_score=90,
                              website="https://m.example")
         opp = EnrichedOpportunity(**base, buyer_signals=[sig_kg, sig_mt], price_benchmark_usd_per_mt=4200.0,
                                   price_benchmark_source="apify_export_markets",
                                   seller_candidates=[SellerCandidate(candidate_id="s", company_name="S", location_city="",
                                                                      location_state="", hs_code="090422",
-                                                                     source="apify_india_suppliers", email="s@x.in")])
+                                                                     source="indiamart", email="s@x.in")])
         seed = _build_match_seed(opp)
         assert seed.buyer_target_price_usd == 3300.0 and seed.buyer_price_source == "buyer_signals"
         assert seed.top_buyers[0]["buyer_name"] == "M" and seed.top_sellers[0]["email"] == "s@x.in"
@@ -370,8 +318,6 @@ class TestTradeMinWiring:
         names = {s["name"] for s in d["sources"]}
         assert {"apify_export_markets", "apify_contact_finder", "apify_company_search", "apify_counterparty_check",
                 "apify_email_qualifier", "apify_carrier_tracking"} <= names
-        # retired slots are not listed (todo 23.1)
-        assert not names & {"apify_us_importers", "apify_alibaba_rfq", "apify_india_suppliers"}
         assert d["apify"]["token_present"] is False
         assert all(s["mode"] in ("live", "stub", "open") for s in d["sources"])
         by_name = {s["name"]: s for s in d["sources"]}
@@ -384,9 +330,6 @@ class TestTradeMinWiring:
         monkeypatch.setenv("APIFY_TOKEN", "tok")
         by_name = {s["name"]: s for s in describe_sources()["sources"]}
         assert by_name["apify_company_search"]["mode"] == "live"
-        for retired in ("apify_us_importers", "apify_alibaba_rfq", "apify_india_suppliers"):
-            assert retired not in by_name
-            assert retired not in {c.name for c in ap.APIFY_CONNECTORS}
 
     @pytest.mark.asyncio
     async def test_phase2_buyers_come_from_company_search(self):
@@ -403,7 +346,6 @@ class TestTradeMinWiring:
 
         with patch.object(svc, "_safe_quote", fake_quote):
             res = await svc._phase2_live_signals("100630", "AE", svc._Phase1Result(), svc.DEFAULT_CONFIG)
-        assert "apify_us_importers" not in calls and "apify_alibaba_rfq" not in calls
         assert calls["apify_company_search"] == {"keyword": svc._keyword_for("100630"), "countries": ["AE"],
                                                  "role": "buyer", "max_results": 5, "hs_code": "100630"}
         b = res.buyer_signals[0]
@@ -440,7 +382,6 @@ class TestTradeMinWiring:
 
         with patch.object(svc, "_safe_quote", fake_quote):
             sellers = await svc._phase4_seller_discovery("100630", svc.DEFAULT_CONFIG)
-        assert "apify_india_suppliers" not in calls
         assert calls["apify_company_search"]["role"] == "supplier"
         assert (sellers[0].company_name, sellers[0].email, sellers[0].source) == (
             "Jashn Foods", "info@jashnfoods.com", "apify_company_search")

@@ -59,7 +59,7 @@ async def test_merge_folds_history_into_the_kept_record():
     store = await dr.get_directory()
     keep = await store.upsert(_rec("Gulf Foods LLC", "gulf.ae", email="buy@gulf.ae", hs=["090422"]))
     dup = await store.upsert(_rec("Gulf Group", "gulfgroup.com", phone="+971 4 000 0000", hs=["100630"],
-                                  source="apify_india_suppliers", first=NOW - timedelta(days=30),
+                                  source="indiamart", first=NOW - timedelta(days=30),
                                   do_not_contact=True, dnc_reason="asked by phone"))
     merged = await dedupe.merge("buyer", keep.id, [dup.id], "ops@portless.in")
     assert merged.hs_codes == ["090422", "100630"] and merged.phone == "+971 4 000 0000"

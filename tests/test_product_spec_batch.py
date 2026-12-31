@@ -251,7 +251,7 @@ def test_pair_blocked_on_a_specification_conflict():
 
 def test_volume_line_band_and_stated_lot():
     from services.trade_min import volume
-    assert volume.volume_line(480, 8, "apify_us_importers") == "Buys ~480 MT/yr · ships every ~6 weeks (apify_us_importers)"
+    assert volume.volume_line(480, 8, "census") == "Buys ~480 MT/yr · ships every ~6 weeks (census)"
     assert volume.order_mt(480, 8) == 60.0
     assert volume.order_size_band(text="20 branches and 3 warehouses", product_lines=6) == "large"
     assert volume.order_size_band(text="family-run shop") == "small"

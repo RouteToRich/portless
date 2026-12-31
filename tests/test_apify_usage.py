@@ -238,13 +238,5 @@ async def test_screening_sends_vat_lei_and_cin_and_keeps_the_evidence(monkeypatc
     assert isinstance(s.v, CounterpartyValidation)
 
 
-# ---------------------------------------------------------------------------
-# Retired actor slots
-# ---------------------------------------------------------------------------
-
-def test_dormant_slots_are_not_registered():
-    from shared.connectors.registry import CONNECTOR_REGISTRY
-    for cls in ap.DORMANT_CONNECTORS:
-        assert cls.name not in CONNECTOR_REGISTRY
-        assert cls not in ap.APIFY_CONNECTORS
+def test_describe_names_the_actor_and_its_cache():
     assert {"actor", "cache"} <= set(ap.ApifyCompanySearchConnector().describe())

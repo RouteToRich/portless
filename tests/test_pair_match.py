@@ -23,7 +23,7 @@ def _buyer(**kw) -> BuyerSignal:
 def _seller(**kw) -> SellerCandidate:
     base = dict(candidate_id="s1", company_name="Kerala Spices Pvt", location_city="Kochi",
                 location_state="Kerala", hs_code="090411", estimated_fob_price_usd=1000.0,
-                annual_capacity_mt=2000.0, source="apify_india_suppliers", supplier_to_port_km=20.0,
+                annual_capacity_mt=2000.0, source="indiamart", supplier_to_port_km=20.0,
                 email="sales@ks.in", phone="+91", website="ks.in", gstin="32ABCDE1234F1Z5",
                 iec="0512345678", udyam="UDYAM-KL-01", export_shipments_12m=30, fit_score=90)
     base.update(kw)

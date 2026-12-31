@@ -29,8 +29,7 @@ on events.
 
 Status: every module is implemented and tested; the pipeline runs end to end locally with
 stub connectors and in-memory stores. Live operation needs credentials (escrow provider,
-payout rail, inspectors, forwarder, e-mail, Apify), the external Apify actor
-`india-supplier-finder-ai`, and an Apify plan that can run public Actors for carrier
+payout rail, inspectors, forwarder, e-mail, Apify), and an Apify plan that can run public Actors for carrier
 tracking (`multi-carrier-tracking-ai`) — see
 [TRACKER.md](TRACKER.md).
 

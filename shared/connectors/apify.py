@@ -10,16 +10,9 @@ paid API could replace any actor later without touching the pipeline.
 
 Actors and where they plug in
 -----------------------------
-  us-importer-finder-ai       Trade-Min Phase 2 — named US buyers from customs
-                              records (shipments, lanes, website/phone, fit)
-  alibaba-rfq-leads-ai        Trade-Min Phase 2 — live buying requests (Level 3
-                              intent) with buyer country, quantity, target price
   export-market-finder-ai     Trade-Min Phase 1 — UN Comtrade demand + the
                               market's real unit value per kg (buyer price
                               benchmark that replaces the 1.25× FOB heuristic)
-  india-supplier-finder-ai    Trade-Min Phase 4 — Indian suppliers with price,
-                              MOQ, GSTIN, contact (generate with /actor-pipeline;
-                              the expected row schema is documented on the class)
   company-contact-finder-ai   Deal enrichment — buyer/supplier website, checked
                               e-mail, phone, VAT id (E-5 → E-2 → E-3 chain)
   counterparty-check-ai       Deal enrichment — OFAC/UN/EU/UK sanctions, GLEIF
@@ -34,10 +27,9 @@ Configuration (all optional — the connector degrades to an empty result)
                                 APIFY_TOKEN_AUTODISCOVER=false.
   APIFY_ACTOR_OWNER             Apify username that owns the actors (rich_minds)
   APIFY_ACTOR_<KEY>             Per-actor override — a slug, ``owner~slug`` or an
-                                actor id. Keys: US_IMPORTER_FINDER,
-                                ALIBABA_RFQ_LEADS, EXPORT_MARKET_FINDER,
-                                INDIA_SUPPLIER_FINDER, COMPANY_CONTACT_FINDER,
-                                COUNTERPARTY_CHECK, EMAIL_LIST_QUALIFIER
+                                actor id. Keys: EXPORT_MARKET_FINDER,
+                                COMPANY_CONTACT_FINDER, COUNTERPARTY_CHECK,
+                                EMAIL_LIST_QUALIFIER, CARRIER_TRACKING
   APIFY_ENABLE_AI               true (default) → the actors' AI tier (fit score,
                                 reason, pitch angle); false → rule tier (cheaper)
   APIFY_MAX_ITEMS               cap per call (default 25 — each actor's free units)
@@ -530,193 +522,8 @@ class ApifyActorConnector(Connector):
 
 
 # ---------------------------------------------------------------------------
-# Buyer identification
+# Market demand
 # ---------------------------------------------------------------------------
-
-class ApifyUsImporterConnector(ApifyActorConnector):
-    """``us-importer-finder-ai`` — named US importers from customs records.
-
-    quote(request): ``hs_code`` (6-digit), ``products`` (list of bill-of-lading
-    words, optional), ``origin_country`` (default IN), ``unit_value_usd_per_kg``
-    (benchmark so the actor estimates each importer's annual value),
-    ``goal`` (plain-words buyer description), ``max_items``.
-
-    Returns ``{"buyers": [...], "total": n}`` — each buyer carries the fields
-    ``BuyerSignal`` needs plus website/phone/contact_route and the actor's fit
-    score / pitch angle. ``unit_price_usd`` is the benchmark expressed per MT
-    (``price_unit = "USD/MT"``) so the Match Engine corridor is unit-consistent.
-    """
-
-    name = "apify_us_importers"
-    actor_key = "US_IMPORTER_FINDER"
-    default_slug = "us-importer-finder-ai"
-    empty_key = "buyers"
-
-    async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        hs_code = str(request.get("hs_code") or "").strip()
-        products = [p for p in (request.get("products") or []) if p]
-        if not hs_code and not products:
-            raise ValueError("apify_us_importers: hs_code or products required")
-        actor_input: dict[str, Any] = {
-            **self._common_input(request.get("max_items")),
-            "sourceMode": "live",  # the actor's enum is live | dataset | list
-            "originCountry": (request.get("origin_country") or "IN").upper(),
-            "hsCodes": [hs_code] if hs_code else [],
-            "products": products,
-            "goalDescription": request.get("goal") or (
-                f"Regular US importers of HS {hs_code or products[0]} who already buy from Asia "
-                f"and could switch to or add an Indian merchant exporter with escrow + third-party QC."
-            ),
-            "minScore": int(request.get("min_score", 50)),
-            "mostRecentWithinMonths": int(request.get("recent_months", 6)),
-            "minShipments12m": int(request.get("min_shipments_12m", 3)),
-            "excludeForwarders": True,
-            "maxImporters": int(request.get("max_importers", 30)),
-        }
-        bench = _safe_float(request.get("unit_value_usd_per_kg"))
-        if bench:
-            actor_input["unitValueUsdPerKg"] = bench
-            actor_input["unitValueSource"] = request.get("unit_value_source") or "PortLess export-market benchmark"
-        rows = await self.run(actor_input, max_items=request.get("max_items"))
-        if not rows and not self.configured:
-            return self._empty()
-        buyers = [self._buyer(r, bench) for r in rows if r.get("name")]
-        return {"buyers": buyers, "total": len(buyers), "actor": self.actor_ref}
-
-    @staticmethod
-    def _buyer(r: dict[str, Any], bench_per_kg: float | None) -> dict[str, Any]:
-        weight_kg = _safe_float(r.get("weightKg12m"))
-        phones = r.get("phone")
-        return {
-            "buyer_name": r.get("name"),
-            "buyer_country": "US",
-            "company_id": r.get("itemId") or r.get("dedupeKey"),
-            "signal_type": "manifest",
-            "source": "apify_us_importers",
-            "last_import_date": r.get("lastArrival"),
-            "annual_volume_mt": round(weight_kg / 1000.0, 3) if weight_kg else None,
-            "estimated_order_value_usd": _safe_float(r.get("estValueUsd12m")),
-            "unit_price_usd": round(bench_per_kg * 1000.0, 2) if bench_per_kg else None,
-            "price_unit": "USD/MT" if bench_per_kg else None,
-            "shipments_12m": _safe_int(r.get("shipments12m")),
-            "growth_pct": _safe_float(r.get("growthPct")),
-            "website": r.get("website"),
-            "phone": phones if isinstance(phones, str) else None,
-            "contact_url": _first(r.get("contactRoute"), r.get("website"), r.get("url")),
-            "address": ", ".join(str(x) for x in (r.get("address"), r.get("city"), r.get("state")) if x) or None,
-            "hs_codes": [str(h) for h in (r.get("hsCodes") or [])][:10],
-            "buys_from_origin": r.get("buysFromOrigin"),
-            "origin_share_pct": _safe_float(r.get("originSharePct")),
-            "fit_score": _safe_int(r.get("score")),
-            "fit_reason": r.get("fitReason") or "",
-            "pitch_angle": r.get("pitchAngle") or r.get("generatedText") or "",
-            "company_type": r.get("companyType"),
-            "flags": list(r.get("flags") or []),
-            "source_actor": r.get("sourceActor"),
-        }
-
-
-class ApifyAlibabaRfqConnector(ApifyActorConnector):
-    """``alibaba-rfq-leads-ai`` — live buying requests (Level-3 intent) matched to products.
-
-    quote(request): ``products`` / ``query`` (keyword), ``country`` (ISO-2 buyer
-    country, optional — filtered client-side as well), ``posted_within_days``
-    (default 14), ``max_items``. Returns ``{"rfqs": [...], "total": n}`` with
-    the same keys the legacy Alibaba Open-Platform connector produced (rfq_id,
-    title, buyer_country, quantity, posted_at, …) plus buyer name, target price
-    (converted to USD/MT when the buyer stated USD per kg/ton), fit score and
-    the actor's quote reply draft.
-    """
-
-    name = "apify_alibaba_rfq"
-    actor_key = "ALIBABA_RFQ_LEADS"
-    default_slug = "alibaba-rfq-leads-ai"
-    empty_key = "rfqs"
-
-    async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        products = [p for p in (request.get("products") or []) if p]
-        if request.get("query") and request["query"] not in products:
-            products.append(request["query"])
-        if not products:
-            raise ValueError("apify_alibaba_rfq: products or query required")
-        country = iso2(request.get("country"))
-        actor_input: dict[str, Any] = {
-            **self._common_input(request.get("max_items")),
-            "sourceMode": "actor",
-            "products": products,
-            "sellerProfile": request.get("seller_profile") or (
-                "Indian merchant exporter (PortLess): verified Indian manufacturers, third-party "
-                "pre-shipment inspection (SGS/QIMA/BV/Intertek/TUV), neutral escrow payment, "
-                "FOB/CIF terms, 20-40 MT lots."
-            ),
-            "minScore": int(request.get("min_score", 50)),
-            "postedWithinDays": int(request.get("posted_within_days", 14)),
-            "onlyOpenRequests": True,
-            "draftReplies": bool(request.get("draft_replies", False)),
-            "includeBuyerName": True,
-            "maxRequestsToRead": int(request.get("max_requests_to_read", 200)),
-        }
-        if country:
-            actor_input["buyerCountries"] = [country]
-        rows = await self.run(actor_input, max_items=request.get("max_items"))
-        if not rows and not self.configured:
-            return self._empty()
-        rfqs = []
-        for r in rows:
-            row = self._rfq(r)
-            if country and row.get("buyer_country") and row["buyer_country"] != country:
-                continue
-            rfqs.append(row)
-        return {"rfqs": rfqs, "total": len(rfqs), "actor": self.actor_ref}
-
-    @staticmethod
-    def _target_price_per_mt(r: dict[str, Any]) -> float | None:
-        price = _safe_float(r.get("targetPrice"))
-        if not price or str(r.get("targetPriceCurrency") or "USD").upper() not in ("USD", "US$", "$"):
-            return None
-        unit = str(r.get("quantityUnit") or "").lower()
-        if unit in ("kg", "kgs", "kilogram", "kilograms"):
-            return round(price * 1000.0, 2)
-        if unit in ("ton", "tons", "tonne", "tonnes", "mt", "metric ton", "metric tons"):
-            return round(price, 2)
-        return None
-
-    @classmethod
-    def _rfq(cls, r: dict[str, Any]) -> dict[str, Any]:
-        per_mt = cls._target_price_per_mt(r)
-        return {
-            "rfq_id": r.get("rfqId") or r.get("itemId"),
-            "title": r.get("subjectEnglish") or r.get("subject") or "",
-            "description": (r.get("descriptionEnglish") or r.get("description") or "")[:1000],
-            "buyer_name": r.get("buyerName"),
-            "buyer_country": iso2(r.get("buyerCountryCode")) or r.get("buyerCountry"),
-            "quantity": _safe_float(r.get("quantity")),
-            "quantity_unit": r.get("quantityUnit"),
-            "posted_at": r.get("postedAt"),
-            "quotes_left": _safe_int(r.get("quotesLeft")),
-            "buyer_stars": _safe_int(r.get("buyerStars")),
-            "verified_buyer": bool(r.get("buyerTags")),
-            "target_price": _safe_float(r.get("targetPrice")),
-            "target_price_currency": r.get("targetPriceCurrency"),
-            "unit_price_usd": per_mt,
-            "price_unit": "USD/MT" if per_mt else None,
-            "incoterm": r.get("incoterm"),
-            "destination": r.get("destination"),
-            "deadline": r.get("deadline"),
-            "url": r.get("url"),
-            "quote_url": r.get("quoteUrl"),
-            "contact_url": _first(r.get("contactRoute"), r.get("quoteUrl"), r.get("url")),
-            "hs_code_suggested": r.get("hsCodeSuggested"),
-            "fit_score": _safe_int(r.get("score")),
-            "label": r.get("label"),
-            "fit_reason": r.get("fitReason") or "",
-            "quote_reply": r.get("quoteReply"),
-            "temperature": r.get("temperature"),
-            "flags": list(r.get("flags") or []),
-            "sourcing_type": "rfq",
-            "source_actor": r.get("sourceActor"),
-        }
-
 
 class ApifyExportMarketConnector(ApifyActorConnector):
     """``export-market-finder-ai`` — UN Comtrade demand per market + real unit values.
@@ -827,88 +634,6 @@ def last_12_months(monthly: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {"period": f"{rows[0]['period']}..{rows[-1]['period']}", "months": len(rows),
             "import_value_usd": round(value, 2), "net_weight_mt": round(mt, 2),
             "unit_value_usd_per_mt": round(value / mt, 2) if mt else None}
-
-
-# ---------------------------------------------------------------------------
-# Seller identification
-# ---------------------------------------------------------------------------
-
-class ApifyIndiaSupplierConnector(ApifyActorConnector):
-    """``india-supplier-finder-ai`` — Indian manufacturers/exporters for an HS code.
-
-    This actor is the seller-side twin of the buyer actors and is generated
-    with ``/actor-pipeline`` (source: IndiaMART / TradeIndia Store actors +
-    GSTN format check). Until it exists the connector returns an empty result
-    and Phase 4 keeps the IndiaMART / TradeIndia API connectors.
-
-    Expected dataset row (the mapper tolerates the usual aliases):
-      name / companyName, city, state, productName, minPrice, maxPrice,
-      priceUnit ("USD/kg" | "USD/MT" | "INR/kg"), moq, annualCapacityMt,
-      url / listingUrl, contactId, bestEmail / email, phone, website,
-      gstin, iec, udyam, score, fitReason, generatedText (RFQ draft)
-    """
-
-    name = "apify_india_suppliers"
-    actor_key = "INDIA_SUPPLIER_FINDER"
-    default_slug = "india-supplier-finder-ai"
-    empty_key = "sellers"
-
-    async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        hs_code = str(request.get("hs_code") or "").strip()
-        keyword = request.get("keyword") or request.get("query") or ""
-        if not hs_code and not keyword:
-            raise ValueError("apify_india_suppliers: hs_code or keyword required")
-        actor_input: dict[str, Any] = {
-            **self._common_input(request.get("max_items")),
-            "sourceMode": "actor",
-            "hsCodes": [hs_code] if hs_code else [],
-            "products": [keyword] if keyword else [],
-            "originCountry": "IN",
-            "goalDescription": request.get("goal") or (
-                f"Indian manufacturers / exporters of HS {hs_code or keyword} with GST registration, "
-                f"export capacity of 20+ MT per month and a reachable sales contact."
-            ),
-            "minScore": int(request.get("min_score", 40)),
-        }
-        if request.get("state"):
-            actor_input["states"] = [request["state"]]
-        rows = await self.run(actor_input, max_items=request.get("max_items"))
-        if not rows and not self.configured:
-            return self._empty()
-        sellers = [self._seller(r, hs_code) for r in rows if _first(r.get("name"), r.get("companyName"), r.get("company_name"))]
-        return {"sellers": sellers, "total": len(sellers), "actor": self.actor_ref}
-
-    @staticmethod
-    def _seller(r: dict[str, Any], hs_code: str) -> dict[str, Any]:
-        unit = str(_first(r.get("priceUnit"), r.get("price_unit"), "USD/kg"))
-        phones = r.get("phones") or []
-        phone = _first(r.get("phone"), phones[0].get("number") if phones and isinstance(phones[0], dict) else (phones[0] if phones else None))
-        return {
-            "company_id": _first(r.get("itemId"), r.get("dedupeKey"), r.get("companyId"), r.get("company_id")),
-            "company_name": _first(r.get("name"), r.get("companyName"), r.get("company_name")),
-            "city": _first(r.get("city"), r.get("locationCity"), ""),
-            "state": _first(r.get("state"), r.get("locationState"), ""),
-            "product_name": _first(r.get("productName"), r.get("product_name"), ""),
-            "hs_code": hs_code or r.get("hsCode") or "",
-            "min_price": _safe_float(_first(r.get("minPrice"), r.get("min_price"), r.get("unitPrice"))),
-            "max_price": _safe_float(_first(r.get("maxPrice"), r.get("max_price"))),
-            "price_unit": unit,
-            "min_order_qty": _first(r.get("moq"), r.get("minOrderQty"), r.get("min_order_qty"), ""),
-            "annual_capacity_mt": _safe_float(_first(r.get("annualCapacityMt"), r.get("annual_capacity_mt"))),
-            "listing_url": _first(r.get("listingUrl"), r.get("url"), ""),
-            "contact_id": _first(r.get("contactId"), r.get("contact_id"), ""),
-            "email": _first(r.get("bestEmail"), r.get("email")),
-            "phone": phone,
-            "website": r.get("website"),
-            "gstin": _first(r.get("gstin"), r.get("gstNumber")),
-            "iec": _first(r.get("iec"), r.get("iecNumber")),
-            "udyam": r.get("udyam"),
-            "export_shipments_12m": _safe_int(_first(r.get("exportShipments12m"), r.get("shipments12m"))),
-            "fit_score": _safe_int(r.get("score")),
-            "fit_reason": r.get("fitReason") or "",
-            "rfq_draft": r.get("generatedText") or "",
-            "source_actor": r.get("sourceActor"),
-        }
 
 
 # ---------------------------------------------------------------------------
@@ -1345,8 +1070,7 @@ class ApifyCompanySearchConnector(ApifyActorConnector):
 
     The actor's own Google reader turns "what the companies do, 2-letter country"
     lines (``rice importers, AE``) into company websites, then reads each site for a
-    checked e-mail, phones, address and VAT id. Unlike us-importer-finder-ai /
-    alibaba-rfq-leads-ai it calls no third-party Store Actor, so it is not blocked by
+    checked e-mail, phones, address and VAT id. It calls no third-party Store Actor, so it is not blocked by
     a plan that cannot run public Actors.
 
     quote(request): ``queries`` = list of ``"what, CC"`` lines (or ``keyword`` +
@@ -1833,14 +1557,6 @@ class ApifyCarrierTrackingConnector(ApifyActorConnector):
 # ---------------------------------------------------------------------------
 # Registry helpers
 # ---------------------------------------------------------------------------
-
-# Retired slots (todo 23.1): registered nowhere and not listed on GET /trade-min/sources,
-# kept so their normalisers can be pointed at A.2 / A.16 / A.10 once those actors exist.
-DORMANT_CONNECTORS: tuple[type[ApifyActorConnector], ...] = (
-    ApifyUsImporterConnector,
-    ApifyAlibabaRfqConnector,
-    ApifyIndiaSupplierConnector,
-)
 
 APIFY_CONNECTORS: tuple[type[ApifyActorConnector], ...] = (
     ApifyExportMarketConnector,

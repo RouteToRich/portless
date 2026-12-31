@@ -30,8 +30,7 @@ DataSource = Literal[
     "alibaba_rfq", "gdelt_disruption", "eu_ted",
     "indiamart", "tradeindia",
     # PortLess-owned Apify actors (shared/connectors/apify.py)
-    "apify_us_importers", "apify_alibaba_rfq", "apify_export_markets",
-    "apify_india_suppliers", "apify_company_search",
+    "apify_export_markets", "apify_company_search",
     # Legacy / paid sources (retired from the default pipeline; kept so older
     # persisted opportunities still validate)
     "volza", "macmap", "trademo", "importgenius",

@@ -119,13 +119,6 @@ _P1_WEIGHTS: dict[str, float] = {
     "apify_export_markets": 0.40,
 }
 
-# Phase-2 named-buyer source: company-contact-finder-ai in search mode
-# ("<product> importers, <market>"). It replaced us-importer-finder-ai and
-# alibaba-rfq-leads-ai, whose data comes from third-party Store Actors that the
-# rich_minds Apify plan cannot run (they finished with 0 rows). Both connectors
-# stay registered for a plan that can run public Actors.
-_APIFY_BUYER_SOURCES = ("apify_company_search",)
-
 
 # ---------------------------------------------------------------------------
 # Inter-phase containers
@@ -332,14 +325,6 @@ def _products_for(hs_code: str) -> list[str]:
     except Exception:  # noqa: BLE001
         pass
     return [_keyword_for(hs_code)]
-
-
-def _seller_profile_for(hs_code: str) -> str | None:
-    try:
-        from shared import catalogue
-        return catalogue.seller_profile_for(hs_code)
-    except Exception:  # noqa: BLE001
-        return None
 
 
 def _new_opportunity_id() -> str:
@@ -1136,8 +1121,7 @@ async def _phase4_seller_discovery(
         _safe_quote("tradeindia", {"hs_code": hs_code, "limit": 20})
         if configured("TRADEINDIA_API_KEY") else _noop(),
         # Indian exporters / manufacturers by web search (company-contact-finder-ai,
-        # any Apify plan) — replaces india-supplier-finder-ai, which does not exist
-        # on the account. Rows carry a checked contact; price / GSTIN come later
+        # any Apify plan). Rows carry a checked contact; price / GSTIN come later
         # from the RFQ reply and the sourcing verification.
         _safe_quote("apify_company_search", {
             "keyword": keyword, "countries": ["IN"], "role": "supplier", "max_results": 5,
@@ -1780,7 +1764,7 @@ def profit_gate_enabled() -> bool:
 
 
 _SOURCES = {"comtrade", "census", "uk_hmrc", "eurostat_comext", "alibaba_rfq", "eu_ted", "indiamart", "tradeindia",
-            "apify_export_markets", "apify_company_search", "apify_india_suppliers", "apify_us_importers"}
+            "apify_export_markets", "apify_company_search"}
 
 
 async def _profit_gate(hs_code: str, market: str, phase1: _Phase1Result, buyers: list[BuyerSignal],
@@ -2130,8 +2114,6 @@ def describe_sources() -> dict[str, Any]:
     def _mode(live: bool) -> str:
         return "live" if live else "stub"
 
-    # The retired actor slots (us-importer-finder-ai, alibaba-rfq-leads-ai,
-    # india-supplier-finder-ai) are not listed: the page shows only what can run.
     blocked: dict[str, str] = {}
 
     def _actor(connector: str, role: str, label: str, detail: str) -> dict[str, Any]:

@@ -2,7 +2,7 @@
 
 - **Recorded / stated**: import records (``annual_volume_mt`` / ``shipments_12m`` on the buyer
   signal), a quantity the buyer stated (``quantity`` in MT) or a reply's quantity (product facts).
-  ``volume_line`` → "Buys ~480 MT/yr · ships every ~6 weeks (apify_us_importers)".
+  ``volume_line`` → "Buys ~480 MT/yr · ships every ~6 weeks (census)".
 - **Order-size band** when nothing is stated: ``small`` / ``medium`` / ``large`` from company
   signals (product lines it lists, words on its site such as branches / warehouses / chain, the
   market's import value ÷ the importers found). Labelled an estimate and never used as an

@@ -1,5 +1,8 @@
 # PortLess — Apify Actors Needed for Trade Automation
 
+> **2026-12-31:** the code for `us-importer-finder-ai`, `alibaba-rfq-leads-ai` and `india-supplier-finder-ai` was removed;
+> `company-contact-finder-ai` replaced them. The current list is in `TRACKER.md`, section "Apify actors in PortLess".
+
 Date: 2026-10-22 · Updated: 2026-10-23 (§8 — what is built and wired) · Source: `needed/portless_automation_gap_analysis.md` §5.E (moved here)
 Purpose: input for the actor generator — for each data need, check whether an existing
 Apify Store actor is good enough to use as-is, or whether PortLess needs its own wrapper

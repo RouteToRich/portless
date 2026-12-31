@@ -9,8 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_HOUR = 3600
-_DAY = 24 * _HOUR
+_DAY = 24 * 3600
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -175,16 +174,13 @@ class TradeMinConfig:
             "wits_tariff":    7 * _DAY,
             "access2markets": 7 * _DAY,   # EU tariffs/NTBs (when configured)
             # PortLess-owned Apify actors — every run costs money, so cache the
-            # slow-moving ones; the Alibaba RFQ board is refreshed twice a day.
+            # slow-moving ones.
             "apify_export_markets": 7 * _DAY,
             # Agmarknet mandi prices move daily; one call per product a day.
             "mandi_prices":         1 * _DAY,
-            "apify_us_importers":   3 * _DAY,
-            "apify_india_suppliers": 7 * _DAY,
             # Buyer + supplier web search (company-contact-finder-ai): companies
             # change slowly; one search per product × market × role a week.
             "apify_company_search": 7 * _DAY,
-            "apify_alibaba_rfq":    12 * _HOUR,
         }
     )
 

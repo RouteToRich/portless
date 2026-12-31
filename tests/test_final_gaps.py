@@ -222,17 +222,9 @@ class TestApifyHelpers:
 
 
 class TestApifyInputs:
-    async def test_alibaba_needs_products(self):
-        with pytest.raises(ValueError, match="products or query"):
-            await ap.ApifyAlibabaRfqConnector().quote({})
-
     async def test_export_markets_needs_hs(self):
         with pytest.raises(ValueError, match="hs_code"):
             await ap.ApifyExportMarketConnector().quote({})
-
-    async def test_india_suppliers_needs_input(self):
-        with pytest.raises(ValueError, match="hs_code or keyword"):
-            await ap.ApifyIndiaSupplierConnector().quote({})
 
     async def test_counterparty_check_needs_parties(self):
         with pytest.raises(ValueError, match="counterparties"):
@@ -242,12 +234,6 @@ class TestApifyInputs:
         with pytest.raises(ValueError, match="emails"):
             await ap.ApifyEmailQualifierConnector().quote({})
 
-    async def test_alibaba_query_joins_products(self):
-        connector = ap.ApifyAlibabaRfqConnector()
-        with patch.object(connector, "run", new=AsyncMock(return_value=[])) as run:
-            await connector.quote({"products": ["a"], "query": "b"})
-        assert run.await_args.args[0]["products"] == ["a", "b"]
-
     async def test_comtrade_key_is_passed(self, monkeypatch):
         monkeypatch.setenv("COMTRADE_SUBSCRIPTION_KEY", "K")
         connector = ap.ApifyExportMarketConnector()
@@ -255,11 +241,6 @@ class TestApifyInputs:
             await connector.quote({"hs_code": "1", "markets": ["ES"]})
         assert run.await_args.args[0]["comtradeKey"] == "K"
 
-    async def test_supplier_state(self):
-        connector = ap.ApifyIndiaSupplierConnector()
-        with patch.object(connector, "run", new=AsyncMock(return_value=[])) as run:
-            await connector.quote({"hs_code": "1", "state": "TN"})
-        assert run.await_args.args[0]["states"] == ["TN"]
 
     async def test_counterparty_identifiers_are_passed(self):
         connector = ap.ApifyCounterpartyCheckConnector()
@@ -551,12 +532,11 @@ class TestCatalogue:
             await cat.set_catalogue([line])
 
     async def test_lookups_without_a_catalogue(self):
-        assert cat.products_for("1520") == [] and cat.seller_profile_for("1520") is None and cat.scan_defaults() is None
+        assert cat.products_for("1520") == [] and cat.scan_defaults() is None
 
     async def test_most_specific_line_wins(self):
-        await cat.set_catalogue([_line(product_id="A", hs_code="290543"), _line(product_id="B", hs_code="2905", seller_profile="general")])
+        await cat.set_catalogue([_line(product_id="A", hs_code="290543"), _line(product_id="B", hs_code="2905")])
         assert cat.line_for("290543").product_id == "A"
-        assert cat.seller_profile_for("290543") is None
         assert cat.products_for("290543") == ["glycerol"]
 
 
