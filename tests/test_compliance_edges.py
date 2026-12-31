@@ -304,9 +304,14 @@ class TestScreening:
         assert _codes_of(findings) == ["buyer_screening_unchecked"]
         assert findings[0].severity == "review"
 
-    @pytest.mark.parametrize("verdict", ["clear", "review", "block"])
+    @pytest.mark.parametrize("verdict", ["clear", "review"])
     def test_screened_party_is_not_flagged_here(self, verdict):
         assert cp.check_screening(_deal(buyer=_party(sanctions_status=verdict))) == []
+
+    @pytest.mark.parametrize("role", ["buyer", "supplier"])
+    def test_a_sanctions_hit_blocks(self, role):
+        findings = cp.check_screening(_deal(**{role: _party(role, sanctions_status="block")}))
+        assert [(f.code, f.severity) for f in findings] == [(f"{role}_sanctions_block", "block")]
 
     def test_block_mode(self, monkeypatch):
         monkeypatch.setenv("COMPLIANCE_UNCHECKED_SCREENING", " BLOCK ")

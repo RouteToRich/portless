@@ -694,7 +694,8 @@ class TestResolverPlaybooks:
             out = await agent._node_analyze({"record": self._record("QC_FAILED", {"category": "QC_FAILED"}),
                                              "analysis": None, "execution_result": {}, "error": None, "playbook": None})
         fake.assert_awaited_once()
-        assert out["analysis"].category.value == "UNKNOWN"
+        assert out["analysis"].category.value == "QC_FAILED"  # the step that failed already said what it is
+        assert out["analysis"].decision.value == "ESCALATE"
 
 
 class TestPlaybookExecution:

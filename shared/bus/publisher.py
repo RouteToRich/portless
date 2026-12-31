@@ -24,6 +24,7 @@ import asyncio
 import logging
 from collections import defaultdict
 from typing import Awaitable, Callable, Protocol
+from weakref import WeakValueDictionary
 
 from shared.domain.events import DomainEvent, EventTopic
 
@@ -44,6 +45,20 @@ class NoopPublisher:
     async def publish(self, event: DomainEvent) -> None:
         # Intentionally does nothing in the skeleton.
         return None
+
+
+_turns: WeakValueDictionary[tuple[int, str, str], asyncio.Lock] = WeakValueDictionary()
+
+
+def turn(handler: EventHandler, event: DomainEvent) -> asyncio.Lock:
+    """One event at a time per handler and deal. Most steps are announced twice (by the service that did
+    the work and by the deal's new status): the second must find what the first one made. Side by side on
+    a real database neither sees the other, and an inspection was booked twice."""
+    key = (id(asyncio.get_running_loop()), getattr(handler, "__name__", None) or type(handler).__name__, event.deal_id or event.event_id)
+    lock = _turns.get(key)
+    if lock is None:
+        lock = _turns[key] = asyncio.Lock()
+    return lock
 
 
 class InProcessEventBus:
@@ -81,8 +96,9 @@ class InProcessEventBus:
     async def _run_handler(handler: EventHandler, event: DomainEvent) -> None:
         from shared.deal_costs import deal_scope
         try:
-            with deal_scope(event.deal_id):
-                await handler(event)
+            async with turn(handler, event):
+                with deal_scope(event.deal_id):
+                    await handler(event)
         except Exception:
             logger.exception(
                 "EventBus: handler %s failed for %s (deal=%s, event_id=%s)",

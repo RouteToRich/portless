@@ -1,12 +1,16 @@
 """Every service repository: in-memory and Mongo backends obey the same contract.
 
-Mongo runs on mongomock, so nothing here touches a live database.
+Mongo runs on mongomock, so nothing here touches a live database; REAL_MONGO_URI (a throw-away server on this
+computer only) runs the same contract on the real thing.
 """
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
+from uuid import uuid4
 
 import pytest
 from mongomock_motor import AsyncMongoMockClient
@@ -41,8 +45,18 @@ EARLIER = NOW - timedelta(days=1)
 
 
 @pytest.fixture
-def db():
-    return AsyncMongoMockClient()["portless_test"]
+async def db():
+    uri = os.environ.get("REAL_MONGO_URI", "")
+    if not uri:
+        yield AsyncMongoMockClient()["portless_test"]
+        return
+    assert urlparse(uri).hostname in ("127.0.0.1", "localhost"), "only a throw-away server on this computer"
+    from motor.motor_asyncio import AsyncIOMotorClient
+    client = AsyncIOMotorClient(uri)
+    name = f"portless_contract_{uuid4().hex[:8]}"
+    yield client[name]
+    await client.drop_database(name)
+    client.close()
 
 
 @pytest.fixture

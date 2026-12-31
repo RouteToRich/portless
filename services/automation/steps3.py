@@ -25,8 +25,16 @@ async def apply_after(ctx: Ctx, after: tuple[Any, ...]) -> None:
         await steps2.add_candidates(ctx, after[1], email=after[2])
     elif kind == "board":
         await steps2.add_board(ctx)
+    elif kind == "rfq":
+        await steps2._rfq(ctx, "R", after[1].split("@")[0].upper(), after[1])
+    elif kind in ("firm_pair", "open_negotiation", "draft"):
+        from .steps_forms import fixture
+        await fixture(ctx, kind)
     elif kind == "offer":
         await steps2.make_session(ctx, "ROUND", last_offer_to_buyer=after[1], current_bid=after[1])
+    elif kind in ("maersk", "loaded", "supplier_in"):
+        from . import steps_risk3
+        await {"maersk": steps_risk3.on_maersk, "loaded": steps_risk3.loaded, "supplier_in": steps_risk3.supplier_in}[kind](ctx, *after[1:])
     elif kind == "hold":
         await _add_hold(ctx, after[1])
     elif kind == "milestone":
@@ -66,6 +74,18 @@ async def apply_after(ctx: Ctx, after: tuple[Any, ...]) -> None:
         await _record_shortfall(ctx)
     elif kind == "paid":
         await fx.add_payout(ctx.ids, after[1], after[2])
+        if len(after) > 3:
+            from services.escrow_guard.repository import get_repository
+            repo = get_repository()
+            payout = (await repo.list_payouts_by_deal(_deal_id(ctx)))[-1]
+            await repo.save_payout(payout.model_copy(update={"processed_events": [after[3]]}))
+    elif kind == "natural_gate":
+        from .steps import _gates, natural_gate
+        await natural_gate(ctx, after[1])
+        waiting = await _gates(ctx, after[1], "PENDING")
+        assert waiting, f"no {after[1]} gate"
+        if len(after) > 2:
+            assert abs(waiting[0].financial_impact_usd - after[2]) < 0.01, waiting[0].financial_impact_usd
     elif kind == "reinspect":
         await _gate_exists(ctx, "RESOLVE_EXCEPTION", payload={"deal_id": _deal_id(ctx), "playbook": "reinspect", "exception_id": f"EXC-{uuid4().hex[:6]}", "category": "QC_FAILED"})
     elif kind == "payout_gate":

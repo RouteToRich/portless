@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import logging
 
+from shared.reading import once_per_reading
+
 logger = logging.getLogger(__name__)
 
 
+@once_per_reading
 async def blocked_supplier_keys() -> set[str]:
     try:
         from services.trade_min import directory, relationships  # type: ignore[import]

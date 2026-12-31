@@ -16,12 +16,17 @@ reached the tick is skipped (``LEADER_LOCK_FAIL_OPEN=true`` runs it anyway).
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import os
 import socket
+import time
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from weakref import WeakValueDictionary
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +89,34 @@ async def acquire(name: str, ttl_seconds: float, *, now: datetime | None = None,
         logger.warning("LeaderLock: %s not acquired (%s) — %s", name, exc,
                        "running anyway (LEADER_LOCK_FAIL_OPEN)" if _fail_open() else "skipping this tick")
         return _fail_open()
+
+
+class Busy(RuntimeError):
+    """Another copy of the app is doing exactly this right now."""
+
+
+_here: WeakValueDictionary[tuple[int, str], asyncio.Lock] = WeakValueDictionary()
+
+
+@contextlib.asynccontextmanager
+async def one_at_a_time(name: str, *, wait_seconds: float = 60.0, life_seconds: float = 180.0) -> AsyncIterator[None]:
+    """Whoever comes second waits, in this process and in any other, and then sees what the first one made.
+    For an order at a provider: looking for an earlier one and placing it must be one step. A copy that
+    dies inside is waited for until ``life_seconds`` have passed."""
+    key = (id(asyncio.get_running_loop()), name)
+    lock = _here.get(key)
+    if lock is None:
+        lock = _here[key] = asyncio.Lock()
+    async with lock:
+        token, end = uuid.uuid4().hex, time.monotonic() + wait_seconds
+        while not await acquire(f"do:{name}", life_seconds, holder=token):
+            if time.monotonic() >= end:
+                raise Busy(f"{name} is being done by another copy of the app, or the lock store does not answer")
+            await asyncio.sleep(0.2)
+        try:
+            yield
+        finally:
+            await release(f"do:{name}", holder=token)
 
 
 async def once(name: str, seconds: float) -> bool:

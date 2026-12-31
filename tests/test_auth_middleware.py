@@ -150,6 +150,7 @@ def funded(monkeypatch):
         status="PENDING", amount=100.0, currency="USD",
     ))
     repo.save_hold = AsyncMock()
+    repo.get_hold = AsyncMock(side_effect=lambda _id: repo.get_hold_by_ext_ref.return_value)
     transition = AsyncMock()
     monkeypatch.setattr("services.escrow_guard.service.get_repository", lambda: repo)
     monkeypatch.setattr("services.escrow_guard.service._transition_deal", transition)

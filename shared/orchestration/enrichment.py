@@ -273,6 +273,12 @@ async def enrich_deal_parties(
 
     if blocked:
         try:
+            from services.deals.service import get_deal  # type: ignore[import]
+            from shared.orchestration import compliance
+            await compliance.hold_sanctioned(await get_deal(deal_id))
+        except Exception:  # noqa: BLE001
+            logger.exception("Enrichment: could not hold deal %s after a sanctions block", deal_id)
+        try:
             from shared.bus import get_publisher
             from shared.domain.events import DomainEvent, EventTopic
             await get_publisher().publish(DomainEvent(
@@ -327,6 +333,11 @@ def screening_verdict(deal: Any, role: str = "buyer") -> str:
 def screening_is_fresh(deal: Any, role: str = "buyer", max_age_days: int = 30) -> bool:
     p = _party(deal, role)
     checked = getattr(p, "sanctions_checked_at", None) if p is not None else None
+    if isinstance(checked, str):  # a record stored before the field was a date
+        try:
+            checked = datetime.fromisoformat(checked.replace("Z", "+00:00"))
+        except ValueError:
+            return False
     if checked is None:
         return False
     if checked.tzinfo is None:

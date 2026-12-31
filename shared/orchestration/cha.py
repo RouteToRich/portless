@@ -266,7 +266,8 @@ async def _documents(deal_id: str) -> list[str]:
     try:
         from services.docugen.service import list_deal_documents  # type: ignore[import]
         docs = await list_deal_documents(deal_id)
-        return [f"{getattr(d.doc_type, 'value', d.doc_type)} ({d.doc_id})" for d in getattr(docs, "documents", [])]
+        return [f"{getattr(d.doc_type, 'value', d.doc_type)} ({d.doc_id})" for d in getattr(docs, "documents", [])
+                if not getattr(d, "replaced_by", None)]
     except Exception:  # noqa: BLE001
         return []
 

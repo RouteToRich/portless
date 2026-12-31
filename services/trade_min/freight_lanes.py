@@ -21,6 +21,8 @@ from datetime import datetime, timedelta, timezone
 
 from pydantic import BaseModel, Field
 
+from shared.reading import once_per_reading
+
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "freight_lane_rates"
@@ -143,6 +145,7 @@ async def check_quote(market: str, usd_per_container: float, container_type: str
     return {**out, "index_usd": round(index, 2), "deviation_pct": dev, "verdict": verdict}
 
 
+@once_per_reading
 async def list_rates() -> list[LaneRate]:
     col = await _collection()
     if col is not None:

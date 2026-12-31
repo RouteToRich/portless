@@ -142,8 +142,8 @@ async def am(ctx: Ctx, persona: str) -> None:
 @step(r'the setting "([^"]+)" is "([^"]*)"')
 async def setting(ctx: Ctx, name: str, value: str) -> None:
     ctx.set_env(name, value)
-    if name == "ENV_PROFILE":
-        raise NotAutomated("Needs a backend restarted under this profile")
+    if name == "MONGO_URI" and not value:
+        ctx.extra["blank_mongo"] = True
     if name == "INSPECTION_WINDOW_TRIGGER":
         from services.escrow_guard.config import settings as escrow_settings
         ctx.patch(escrow_settings, "inspection_window_trigger", value)
@@ -185,6 +185,18 @@ def _options(suffix: str) -> dict[str, Any]:
         s = "with " + s[4:]
     rules: list[tuple[str, Any]] = [
         (r"with T1 unreleased", lambda m: {"released": []}),
+        (r"with T1 pending approval", lambda m: {"released": [], "_after": ("natural_gate", "RELEASE_ESCROW_TRANCHE")}),
+        (r"with a payout of ([\d.]+) in flight", lambda m: {"_after": ("paid", float(m.group(1)), "PROCESSING")}),
+        (r"with a payout booked COMPLETED", lambda m: {"_after": ("paid", 17325.0, "COMPLETED")}),
+        (r"with a payout completed by event \"([^\"]+)\"", lambda m: {"_after": ("paid", 17325.0, "COMPLETED", m.group(1))}),
+        (r"with ([\d.]+) released and 0 paid out", lambda m: {"released": ["T1", "T2"]}),
+        (r"with a pending \"([^\"]+)\" gate", lambda m: {"_after": ("natural_gate", m.group(1))}),
+        (r"with a pending payout gate of ([\d.]+)", lambda m: {"_after": ("natural_gate", "RELEASE_SUPPLIER_PAYOUT", float(m.group(1)))}),
+        (r"with no change", lambda m: {}),
+        (r"booked on Maersk", lambda m: {"_after": ("maersk",)}),
+        (r"with ([\d.]+) MT loaded", lambda m: {"loading": False, "_after": ("loaded", float(m.group(1)))}),
+        (r"with an Indian supplier", lambda m: {"_after": ("supplier_in", "IN")}),
+        (r"with a supplier in \"([A-Z]{2})\"", lambda m: {"_after": ("supplier_in", m.group(1))}),
         (r"waiting for loading", lambda m: {"loading": False}),
         (r"with loading recorded", lambda m: {"loading": True}),
         (r"with the window open", lambda m: {"window_open": True, "released": ["T1", "T2", "T3"]}),
@@ -214,6 +226,10 @@ def _options(suffix: str) -> dict[str, Any]:
         (r"with (\d+) buyer candidate without an e-mail", lambda m: {"_after": ("candidates", int(m.group(1)), False)}),
         (r"with buyer \"C1\" and supplier offer \"OF1\"", lambda m: {"_after": ("board",)}),
         (r"with no buyer and no offer", lambda m: {}),
+        (r"with an RFQ to \"([^\"]+)\"", lambda m: {"_after": ("rfq", m.group(1))}),
+        (r"with a firm pair", lambda m: {"_after": ("firm_pair",)}),
+        (r"with an open negotiation", lambda m: {"_after": ("open_negotiation",)}),
+        (r"with a draft waiting for approval", lambda m: {"_after": ("draft",)}),
         (r"with an offer of ([\d.]+) sent to the buyer", lambda m: {"_after": ("offer", float(m.group(1)))}),
         # The PO margin guard measures against the PI's agreed price, so the
         # buyer price must be the PI's (and the session's), not only the target.
@@ -295,8 +311,10 @@ async def deal_aged(ctx: Ctx, field: str, n: str, unit: str) -> None:
         await _age_wait(ctx, when)
     if field == "sanctions_checked_at":
         for party in deal.parties:
-            party.sanctions_checked_at = when.isoformat()
+            party.sanctions_checked_at = when
         await get_repository().save(deal)
+        from .steps7 import screening_verdict
+        await screening_verdict(ctx, "clear")  # the screening actor answers when it is asked again
         return
     await get_repository().save(deal.model_copy(update={field: when}))
 
@@ -326,6 +344,10 @@ async def pending_gate_for_deal(ctx: Ctx, action: str) -> None:
         from .steps2 import make_session
         neg = await make_session(ctx, "HITL_PENDING", agreed_price=ctx.ids["buyer_price"])
         payload = {"negotiation_id": neg, "agreed_price": ctx.ids["buyer_price"]}
+    if action == "ISSUE_PO" and _value((await _deal(ctx)).status) == "ESCROW_FUNDED":
+        await natural_gate(ctx, action)
+        ctx.ids["APPR"] = (await _gates(ctx, action, "PENDING"))[0].approval_id
+        return
     await _gate_exists(ctx, action, payload=payload)
 
 
@@ -333,6 +355,9 @@ async def pending_gate_for_deal(ctx: Ctx, action: str) -> None:
 async def connector_fails(ctx: Ctx, name: str, error: str) -> None:
     from shared.connectors import escrow as escrow_connectors, payments, qc_providers, shields
 
+    if name == "auth_gateway":
+        ctx.extra["auth_down"] = True
+        return
     if name == "smtp":
         from services.email_gateway import sender
         from services.email_gateway.sender import EmailSendError
@@ -433,10 +458,22 @@ async def sweep(ctx: Ctx, name: str) -> None:
     if name == "deal_watcher":
         from shared.orchestration import deal_watcher
         ctx.set_env("DEAL_WATCHER_ENABLED", "true")
+        from shared.mongo import collection
+        locks = collection("watcher_locks")
+        if locks is not None:  # the daily jobs an earlier case has already run
+            await locks.delete_many({"_id": {"$regex": "^once:job:"}})
         await deal_watcher.sweep_stalled_deals(now)
     elif name == "escrow_watcher":
-        from services.escrow_guard.service import check_inspection_windows, check_reconciliation
+        from services.escrow_guard.repository import get_repository as escrow_repository
+        from services.escrow_guard.service import check_inspection_windows, check_reconciliation, poll_open_escrows
         await check_inspection_windows(now)
+        mine, repo = await _hold(ctx) if "D" in ctx.ids else None, escrow_repository()
+        if mine is not None:  # read this deal's escrow on its provider, not those of the earlier cases
+            repo.list_holds = AsyncMock(return_value=[mine])
+            try:
+                await poll_open_escrows(now)
+            finally:
+                del repo.list_holds
         await check_reconciliation()
     elif name == "hitl_timeout":
         from services.hitl_approval import service as hitl
@@ -504,6 +541,11 @@ async def event_published(ctx: Ctx, topic: str, twice: str | None) -> None:
 
 @step(r'the carrier reports "([^"]+)"(?: with seal "([^"]+)")?')
 async def carrier(ctx: Ctx, milestone: str, seal: str | None) -> None:
+    if "FRT_REF" not in ctx.ids or ctx.extra.get("carrier_by_staff"):  # booked during the scenario, not seeded
+        from .steps_risk import milestone as reported
+        ctx.extra["carrier_by_staff"] = True
+        await reported(ctx, milestone)
+        return
     body: dict[str, Any] = {"ext_ref": ctx.ids["FRT_REF"], "milestone": milestone}
     if seal:
         body["seal_numbers"] = [seal]
@@ -514,6 +556,12 @@ async def carrier(ctx: Ctx, milestone: str, seal: str | None) -> None:
 
 
 async def _qc_webhook(ctx: Ctx, result: str, **extra: Any) -> None:
+    from .steps_risk import inspector_says, order_of
+    if "QC_REF" not in ctx.ids or ctx.extra.get("rebooked"):  # booked during the scenario, not seeded
+        order = await order_of(ctx, "QC")
+        ctx.ids["QC"], ctx.ids["QC_REF"] = order.tpo_id, order.ext_ref
+        await inspector_says(ctx, result, **extra)
+        return
     body: dict[str, Any] = {"ext_ref": ctx.ids["QC_REF"], "result": result, "crf_hash": "crf-qa", "report_url": "https://reports.invalid/qc.pdf", **extra}
     raw = json.dumps(body).encode("utf-8")
     await ctx.call("POST", "/shield-link/qc/webhook", content=raw, persona="anonymous",
@@ -836,7 +884,7 @@ async def journal_balanced(ctx: Ctx) -> None:
     assert journal.get("balanced", True), f"journal not balanced: {journal.get('issues')}"
 
 
-from . import steps2, steps3, steps4, steps5, steps6, steps7, steps_pages, steps_ui  # noqa: E402,F401 — registers the remaining steps
+from . import steps2, steps3, steps4, steps5, steps6, steps7, steps_forms, steps_pages, steps_flow, steps_risk, steps_risk2, steps_risk3, steps_ui  # noqa: E402,F401 — registers the remaining steps
 
 
 def _assign_test_organisations() -> None:

@@ -84,6 +84,8 @@ class EscrowGuardRepository(Protocol):
     async def list_holds(self) -> list[EscrowHoldRecord]: ...
     async def claim_tranche(self, escrow_id: str, tranche_id: str, token: str) -> bool: ...
     async def release_claim(self, escrow_id: str, tranche_id: str, token: str) -> None: ...
+    async def claim_money(self, escrow_id: str, token: str) -> bool: ...
+    async def release_money_claim(self, escrow_id: str, token: str) -> None: ...
 
     # Payouts
     async def save_payout(self, payout: PayoutRecord) -> None: ...
@@ -153,6 +155,19 @@ class InMemoryEscrowGuardRepository:
         tranches = [t.model_copy(update={"claim": None}) if t.tranche_id == tranche_id and t.claim == token else t
                     for t in hold.tranches]
         self._holds[escrow_id] = remember(hold.model_copy(update={"tranches": tranches}))
+
+    async def claim_money(self, escrow_id: str, token: str) -> bool:
+        hold = self._holds.get(escrow_id)
+        now = datetime.now(timezone.utc)
+        if hold is None or (hold.money_claim and hold.money_claim_at and now - hold.money_claim_at <= CLAIM_LIFE):
+            return False
+        self._holds[escrow_id] = remember(hold.model_copy(update={"money_claim": token, "money_claim_at": now}))
+        return True
+
+    async def release_money_claim(self, escrow_id: str, token: str) -> None:
+        hold = self._holds.get(escrow_id)
+        if hold is not None and hold.money_claim == token:
+            self._holds[escrow_id] = remember(hold.model_copy(update={"money_claim": None, "money_claim_at": None}))
 
     # -- payouts --------------------------------------------------------------
     async def save_payout(self, payout: PayoutRecord) -> None:
@@ -259,6 +274,18 @@ class MongoEscrowGuardRepository:
             {"escrow_id": escrow_id, "tranches": {"$elemMatch": {"tranche_id": tranche_id, "claim": token}}},
             {"$set": {"tranches.$.claim": None}, "$inc": {"rev": 1}},
         )
+
+    async def claim_money(self, escrow_id: str, token: str) -> bool:
+        """One atomic update: nobody else is deciding a refund or a payout of this escrow."""
+        now = datetime.now(timezone.utc)
+        res = await self._holds.update_one(
+            {"escrow_id": escrow_id, "$or": [{"money_claim": None}, {"money_claim_at": {"$lt": (now - CLAIM_LIFE).isoformat()}}]},
+            {"$set": {"money_claim": token, "money_claim_at": now.isoformat()}, "$inc": {"rev": 1}})
+        return bool(getattr(res, "modified_count", 0))
+
+    async def release_money_claim(self, escrow_id: str, token: str) -> None:
+        await self._holds.update_one({"escrow_id": escrow_id, "money_claim": token},
+                                     {"$set": {"money_claim": None, "money_claim_at": None}, "$inc": {"rev": 1}})
 
     # -- payouts --------------------------------------------------------------
     async def save_payout(self, payout: PayoutRecord) -> None:

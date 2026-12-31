@@ -167,13 +167,16 @@ def missing_agreement_info(session: NegotiationSession) -> list[str]:
 _ACCEPT_PATTERN = re.compile(
     r"\b(agreed|agree|accept(?:ed|s)?|confirmed|(?:we|i)\s+(?:hereby\s+)?confirm|"
     r"sounds good|ok(?:ay)?\s+(?:with|to)\s+(?:this|that|the)|"
-    r"go(?:ing)?\s+ahead|proceed)\b",
+    r"go(?:ing)?\s+ahead|proceed|"
+    # Spanish, French, Portuguese, Italian, German, Turkish: "we accept"
+    r"aceptamos|acceptons|aceitamos|accettiamo|wir\s+akzeptieren|kabul\s+ediyoruz)\b",
     re.IGNORECASE,
 )
 
 _NEGATION_PATTERN = re.compile(
     r"\b(not|no|never|don'?t|do not|can'?t|cannot|won'?t|will not|unable|"
-    r"disagree(?:s|d)?|reject(?:s|ed|ing)?|declin(?:e|es|ed|ing))\b",
+    r"disagree(?:s|d)?|reject(?:s|ed|ing)?|declin(?:e|es|ed|ing)|"
+    r"pas|jamais|nunca|não|nao|non|nicht|nie|değil)\b",
     re.IGNORECASE,
 )
 
@@ -183,7 +186,8 @@ _NEGATION_PATTERN = re.compile(
 _NON_COMMITTAL_PATTERN = re.compile(
     r"\b(if|unless|provided(?:\s+that)?|subject to|in case|"
     r"please confirm|kindly confirm|let (?:me|us) know|"
-    r"would (?:you|be)|could you|can you)\b",
+    r"would (?:you|be)|could you|can you|"
+    r"si|sauf|siempre que|à condition|se|wenn|falls|sofern|eğer)\b",
     re.IGNORECASE,
 )
 
@@ -241,6 +245,8 @@ def extract_usd_prices(text: str | None) -> list[float]:
     """Extract USD-denominated amounts (e.g. "$1,900", "1900$", "USD 1900")."""
     if not text:
         return []
+    from shared.price_reader import per_mt
+    text = per_mt(text, keep_unknown=True)  # "USD 1.22 per kg" is 1,220 per MT
     prices: list[float] = []
     for match in _USD_PRICE_PATTERN.finditer(text):
         raw = match.group(1) or match.group(2)
@@ -249,6 +255,18 @@ def extract_usd_prices(text: str | None) -> list[float]:
         except (TypeError, ValueError):
             continue
     return prices
+
+
+def _foreign_amounts_match(text: str, reference_price: float, tolerance: float) -> bool:
+    """"We accept AED 4,499.80 per MT" is our price in the buyer's own currency; any other amount, or a
+    currency PortLess has no rate for, is not an acceptance of it."""
+    from shared.currency import fallback_rate
+    from shared.price_reader import foreign_amounts
+    for currency, amount in foreign_amounts(text):
+        rate = fallback_rate(currency)
+        if not rate or abs(amount / rate - reference_price) > tolerance:
+            return False
+    return True
 
 
 def acceptance_price_consistent(
@@ -261,8 +279,9 @@ def acceptance_price_consistent(
     accepting) within *rel_tolerance*."""
     if not inbound_message:
         return True
-    prices = extract_usd_prices(_new_reply_text(inbound_message))
-    if not prices:
-        return True
+    new_text = _new_reply_text(inbound_message)
+    prices = extract_usd_prices(new_text)
     tolerance = max(abs(reference_price) * rel_tolerance, 0.01)
+    if not prices:
+        return _foreign_amounts_match(new_text, reference_price, tolerance)
     return all(abs(p - reference_price) <= tolerance for p in prices)

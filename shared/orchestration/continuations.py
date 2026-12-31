@@ -210,7 +210,7 @@ async def _create_gate(
     """Create a HITL approval gate (idempotent on *idempotency_key*); returns the approval.
 
     The level, the L1 timeout and the timeout default come from the autonomy
-    policy (``resolve_gate``); money-moving gates at or below the value
+    policy (``resolve_gate``); money-moving gates below the value
     threshold with ``conditions_ok`` are created at L2. ``autonomy_level``
     forces the level (the callers use it for hard L0 cases such as a
     sanctions hit) — the timeout settings still come from the policy.
@@ -862,6 +862,10 @@ async def on_deal_created(event: DomainEvent) -> None:
             return
         if check is not None:
             risk_flags += [f"compliance:{f.code}" for f in check.reviews]
+    if getattr(deal, "prearranged_by", None):
+        # Buyer and supplier are agreed: the checks above still count, but nobody is introduced or asked for a quote.
+        logger.info("Continuation: deal %s is pre-arranged, no outreach and no RFQ", deal_id)
+        return
     # Buyer outreach funnel: introduce PortLess to the identified buyers now,
     # in parallel with the supplier RFQ — the negotiation waits for a "yes".
     from shared.orchestration import outreach
@@ -1663,6 +1667,20 @@ async def _payer_facts(deal_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "payer_name": funded.get("payer_name"), "payer_country": funded.get("payer_country")}
 
 
+async def _overpaid(deal_id: str, payload: dict) -> float:
+    """What the buyer paid above the invoice. The status event of the deal carries no amounts and often
+    arrives before the escrow's own, so the escrow record is asked too."""
+    if payload.get("funded_amount") is not None and payload.get("amount") is not None:
+        return float(payload["funded_amount"]) - float(payload["amount"])
+    try:
+        from services.escrow_guard.repository import get_repository as _eg_repo  # type: ignore[import]
+        hold = await _eg_repo().get_hold_by_deal(deal_id)
+        return float(getattr(hold, "overpaid", None) or 0.0)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Continuation: escrow of %s not read for an overpayment: %s", deal_id, exc)
+        return 0.0
+
+
 async def on_escrow_funded(event: DomainEvent) -> None:
     """ESCROW_FUNDED → create the ISSUE_PO HITL gate (operator approves → PO)."""
     if not _enabled():
@@ -1696,8 +1714,7 @@ async def on_escrow_funded(event: DomainEvent) -> None:
             legs_note = " — one PO per supplier leg: " + "; ".join(
                 f"{x.company_name or x.supplier_id} {x.quantity_mt:g} MT at {x.price_usd_per_mt:,.2f}" for x in legs)
         from datetime import date, timedelta
-        payload = event.payload or {}
-        overpaid = (float(payload.get("funded_amount") or 0) - float(payload.get("amount") or 0))             if payload.get("funded_amount") is not None and payload.get("amount") is not None else 0.0
+        overpaid = await _overpaid(deal_id, event.payload or {})
         await _create_gate(
             deal_id, "ISSUE_PO",
             summary=f"Escrow funded — issue PO for deal {deal_id} at ${supplier_ask}/unit" + legs_note
@@ -1886,6 +1903,28 @@ async def _cha_pack(deal_id: str) -> None:
         logger.info("Continuation: no CHA pack for %s (%s)", deal_id, exc)
 
 
+async def _qc_facts(deal_id: str, payload: dict[str, Any], result: str) -> dict[str, Any]:
+    """The inspection behind the event. The deal's new status is announced first and names no report:
+    acted on as it is, the buyer got two e-mails, the first without report and seals."""
+    if payload.get("ext_ref"):
+        return payload
+    try:
+        from services.shield_link.repository import get_repository as _sl_repo  # type: ignore[import]
+        orders = [o for o in await _sl_repo().list_by_deal(deal_id)
+                  if o.order_type == "QC" and o.qc_result == result and (o.inspection_type or "PSI") == "PSI" and not o.leg_id]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Continuation: QC order lookup failed for %s: %s", deal_id, exc)
+        return payload
+    if not orders:
+        return payload
+    o = max(orders, key=lambda x: x.updated_at)
+    kept = o.provider_payload or {}
+    loading = dict(kept.get("result_loading") or {})
+    return {**payload, "tpo_id": o.tpo_id, "ext_ref": o.ext_ref or o.tpo_id, "provider": o.provider, "crf_hash": o.crf_hash,
+            "report_url": o.qc_report_url, "provider_order_number": o.provider_order_number, "defects": o.qc_defects,
+            "notes": kept.get("result_notes"), **loading}
+
+
 async def on_qc_passed(event: DomainEvent) -> None:
     """QC_PASSED → generate the document pack, gate tranche T2, create the
     BOOK_FREIGHT HITL gate."""
@@ -1895,7 +1934,7 @@ async def on_qc_passed(event: DomainEvent) -> None:
     deal = await _get_deal_in_status(deal_id, "QC_PASSED", "QC_PASSED→FREIGHT_GATE")
     if deal is None:
         return
-    payload = event.payload or {}
+    payload = await _qc_facts(deal_id, event.payload or {}, "PASS")
     from shared.orchestration import notifications
     await _best_effort("QC_PASSED→NOTIFY_BUYER", deal_id, notifications.notify_qc_result(deal, payload, passed=True))
     await _best_effort("QC_PASSED→DOCS", deal_id, _generate_documents(deal_id))
@@ -2043,7 +2082,7 @@ async def on_qc_failed(event: DomainEvent) -> None:
     deal = await _get_deal_in_status(deal_id, "QC_FAILED", "QC_FAILED→DISPUTE")
     if deal is None:
         return
-    payload = event.payload or {}
+    payload = await _qc_facts(deal_id, event.payload or {}, "FAIL")
     try:
         from services.deals.schemas import UpdateStatusRequest  # type: ignore[import]
         from services.deals.service import update_status  # type: ignore[import]
@@ -2090,7 +2129,7 @@ async def on_freight_booked(event: DomainEvent) -> None:
         try:
             from services.docugen.service import list_deal_documents  # type: ignore[import]
             docs = await list_deal_documents(deal_id)
-            doc_ids = [d.doc_id for d in docs.documents if d.status == "RENDERED"]
+            doc_ids = [d.doc_id for d in docs.documents if d.status == "RENDERED" and not d.replaced_by]
         except Exception as exc:  # noqa: BLE001
             logger.warning("Continuation[CUSTOMS]: document listing failed for %s: %s", deal_id, exc)
         if not doc_ids:
@@ -2156,7 +2195,7 @@ async def _customs_gate(deal, *, reason: str) -> None:
     try:
         from services.docugen.service import list_deal_documents  # type: ignore[import]
         docs = await list_deal_documents(deal_id)
-        doc_ids = [d.doc_id for d in docs.documents if d.status == "RENDERED"]
+        doc_ids = [d.doc_id for d in docs.documents if d.status == "RENDERED" and not d.replaced_by]
     except Exception as exc:  # noqa: BLE001
         logger.warning("Continuation[CUSTOMS]: document listing failed for %s: %s", deal_id, exc)
     await _create_gate(
@@ -2221,6 +2260,19 @@ async def on_transport_document_issued(event: DomainEvent) -> None:
     from shared.orchestration import notifications
     await _best_effort("BL_ISSUED→NOTIFY_BUYER", event.deal_id,
                        notifications.notify_bill_of_lading(deal, event.payload or {}))
+
+
+async def on_freight_booking_updated(event: DomainEvent) -> None:
+    """The carrier moved the goods to another ship or another arrival date → the buyer hears it from us."""
+    if not _enabled() or not (event.payload or {}).get("moved"):
+        return
+    try:
+        from services.deals.service import get_deal  # type: ignore[import]
+        deal = await get_deal(event.deal_id)
+    except Exception:  # noqa: BLE001
+        return
+    from shared.orchestration import notifications
+    await _best_effort("FREIGHT_MOVED→NOTIFY_BUYER", event.deal_id, notifications.notify_shipment_moved(deal, event.payload or {}))
 
 
 # ---------------------------------------------------------------------------
@@ -2765,6 +2817,7 @@ def register_continuations(bus) -> None:
     bus.subscribe(EventTopic.QC_FAILED, on_qc_failed)
     bus.subscribe(EventTopic.FREIGHT_BOOKED, on_freight_booked)
     bus.subscribe(EventTopic.QC_PHASE_RESULT, on_qc_phase_result)
+    bus.subscribe(EventTopic.FREIGHT_BOOKING_UPDATED, on_freight_booking_updated)
     bus.subscribe(EventTopic.TRANSPORT_DOCUMENT_ISSUED, on_transport_document_issued)
     bus.subscribe(EventTopic.CUSTOMS_CLEARED, on_customs_cleared)
     bus.subscribe(EventTopic.FREIGHT_MILESTONE, on_freight_milestone)

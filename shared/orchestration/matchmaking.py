@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field
 
 from shared import pricebook
 from shared.orchestration import landed_cost as lc
+from shared.reading import once_per_reading
 
 logger = logging.getLogger(__name__)
 
@@ -511,6 +512,12 @@ def _deal_supplier_ids(deal: Any) -> set[str]:
     return {i for i in ids if i}
 
 
+@once_per_reading
+async def _live_deals() -> list[Any]:
+    from services.deals.service import list_deals  # type: ignore[import]
+    return list(await list_deals(limit=200))
+
+
 async def offers_for(deal: Any) -> list[Any]:
     """This prospect's offers plus still-valid offers for the same HS code that came
     in on other live prospects (a supplier that quoted glycerine for Spain can
@@ -518,8 +525,7 @@ async def offers_for(deal: Any) -> list[Any]:
     now = datetime.now(timezone.utc)
     pool: list[Any] = list(getattr(deal, "supplier_offers", None) or [])
     try:
-        from services.deals.service import list_deals  # type: ignore[import]
-        for other in await list_deals(limit=200):
+        for other in await _live_deals():
             if other.deal_id == deal.deal_id or other.hs_code != deal.hs_code:
                 continue
             status = getattr(other.status, "value", other.status)

@@ -47,6 +47,7 @@ def set_collection_for_tests(col: Any) -> None:
     global _col, _resolved
     _col, _resolved = col, True
     _memory.clear()
+    _margin_alerted.clear()
 
 
 def _num(name: str, default: float) -> float:
@@ -124,6 +125,57 @@ async def check(deal_id: str) -> dict[str, Any]:
                       "applies_to_usd": round(base[kind], 2), "source": source, "over": over, "over_usd": extra})
     return {"deal_id": deal_id, "lines": lines, "over": any(l["over"] for l in lines),
             "over_usd": round(over_usd, 2), "recorded": rows}
+
+
+_margin_alerted: set[str] = set()
+
+
+async def check_margin(deal_id: str, found: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """After a statement: does the order still clear its margin floor at the fee really charged?
+    The escrow percentage of the statement is taken for every stage still to come. Below the floor
+    ``deal.exception`` (MARGIN_BREACH) once per deal, while the order can still be steered."""
+    try:
+        from services.deals.service import get_deal  # type: ignore[import]
+        from services.escrow_guard.service import get_deal_ledger  # type: ignore[import]
+        found = found or await check(deal_id)
+        if not found["over"]:
+            return None
+        ledger, deal = await get_deal_ledger(deal_id), await get_deal(deal_id)
+        principal = float(ledger.principal or 0)
+        if principal <= 0:
+            return None
+        escrow = next(ln for ln in found["lines"] if ln["kind"] == "escrow")
+        fee_pct = float(escrow["actual_pct"] or escrow["assumed_pct"])
+        others = sum(v for k, v in ledger.portless_costs.items() if k != "escrow_fee_above_estimate")
+        views = []
+        if ledger.supplier_owed:
+            views.append((principal * (1 - fee_pct / 100) - ledger.supplier_owed - others) / principal * 100)
+        if getattr(deal, "est_margin_pct", None) is not None:
+            views.append(float(deal.est_margin_pct) - max(0.0, fee_pct - escrow["assumed_pct"]))
+        floor = getattr(deal, "margin_floor_pct", None)
+        if floor is None:
+            from shared.orchestration import landed_cost
+            floor = landed_cost.default_margin_floor_pct()
+        if not views or min(views) >= float(floor):
+            return None
+        out = {"margin_estimate_pct": round(min(views), 2), "margin_floor_pct": float(floor), "escrow_fee_pct": fee_pct}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("FeeCheck: margin of %s not checked after the statement: %s", deal_id, exc)
+        return None
+    if deal_id in _margin_alerted:
+        return out
+    _margin_alerted.add(deal_id)
+    from shared import leader_lock
+    if await leader_lock.once(f"fee_margin:{deal_id}", 60 * 86400.0):
+        from shared.bus import get_publisher
+        from shared.domain.events import DomainEvent, EventTopic
+        await get_publisher().publish(DomainEvent(topic=EventTopic.DEAL_EXCEPTION, deal_id=deal_id, payload={
+            "source": "fee_check", "stage": "FEES:margin_below_floor", "category": "MARGIN_BREACH",
+            "error": (f"with the fees really charged the margin is about {out['margin_estimate_pct']:.2f} %, below the floor "
+                      f"of {out['margin_floor_pct']:.2f} % (escrow fee {fee_pct:g} %)"),
+            "action_required": "ask_the_provider_about_the_fee_and_review_the_margin", **out,
+        }))
+    return out
 
 
 async def over_all() -> list[dict[str, Any]]:

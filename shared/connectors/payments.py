@@ -293,6 +293,8 @@ class PayoneerConnector(Connector):
                 f"{self._base_url}/payments/{ext_ref}",
                 headers={"Authorization": f"Bearer {token}"},
             )
+            if resp.status_code == 404:  # Payoneer has no such payment: an answer, not an outage
+                return {"ext_ref": ext_ref, "status": "NOT_FOUND"}
             if resp.status_code not in range(200, 300):
                 raise ConnectorError(f"Payoneer status failed: HTTP {resp.status_code}")
             return resp.json()

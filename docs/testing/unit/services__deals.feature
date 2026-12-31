@@ -282,7 +282,7 @@ Feature: services/deals — unit tests
       Given within patch('services.deals.service.get_deal', new=AsyncMock(return_value=_deal('IN_TRANSIT'))), patch('services.docugen.service.list_deal_documents', new=AsyncMock(return_value=docs)), patch('services.hitl_approval.service.create_approval', new=gate), patch('shared.orchestration.notifications.notify_freight_booked', new=notify)
       And gate = AsyncMock()
       And notify = AsyncMock()
-      And docs = SimpleNamespace(documents=[SimpleNamespace(doc_id='DOC-CI', status='RENDERED'), SimpleNamespace(doc_id='DOC-X', status='FAILED')])
+      And docs = SimpleNamespace(documents=[SimpleNamespace(doc_id='DOC-CI', status='RENDERED', replaced_by=None), SimpleNamespace(doc_id='DOC-X', status='FAILED', repla…
       And … 1 more setup step(s)
       When await c.on_freight_booked(DomainEvent(topic=EventTopic.FREIGHT_BOOKED, deal_id='DEAL-1', payload={'provider': 'cogoport', 'ext_ref': 'FR-1', 'vessel': 'MV X', …
       Then req.action == 'FILE_CUSTOMS'

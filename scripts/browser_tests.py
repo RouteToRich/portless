@@ -24,7 +24,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-NOT_AUTOMATED_MAX = 56
+NOT_AUTOMATED_MAX = 0
 CASE_LIMIT_MINUTES = 15
 
 

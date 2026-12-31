@@ -119,12 +119,19 @@ class _Book:
             self._worth[deal_id] = float(pi.total_value) if pi else round(price * quantity, 2) if price and quantity else None
         return self._worth[deal_id]
 
+    async def weigh(self, deal_ids: Any) -> None:
+        """Read what these are worth side by side, before a list goes through them one by one."""
+        from shared.reading import side_by_side
+        await side_by_side(self.worth, sorted({d for d in deal_ids if d}))
+
 
 async def _approvals(book: _Book, now: datetime) -> list[Item]:
     from services.hitl_approval.repository import get_repository  # type: ignore[import]
     from shared.orchestration.autonomy_policy import _BY_ACTION
     out = []
-    for a in await get_repository().list_by_status("PENDING"):
+    waiting = await get_repository().list_by_status("PENDING")
+    await book.weigh(a.deal_id for a in waiting if not a.financial_impact_usd)
+    for a in waiting:
         answer, why = suggest(a)
         cls = _BY_ACTION.get(a.action)
         out.append(Item(
@@ -158,7 +165,9 @@ async def _problems(book: _Book, now: datetime) -> list[Item]:
     pending = {a.approval_id for a in await approvals().list_by_status("PENDING")}
     out = []
     for state in ("UNRESOLVABLE", "ESCALATED", "OPEN"):
-        for r in await get_repository().list_by_status(ExceptionStatus(state)):
+        found = await get_repository().list_by_status(ExceptionStatus(state))
+        await book.weigh(r.deal_id for r in found)
+        for r in found:
             fresh = state == "OPEN" and now - (_aware(r.raised_at) or now) < timedelta(hours=1)  # being worked on
             if r.approval_id in pending or fresh or r.approval_id and state == "ESCALATED":
                 continue  # its approval is on the list, or was answered
@@ -174,7 +183,9 @@ async def _problems(book: _Book, now: datetime) -> list[Item]:
 async def _prospects(book: _Book, now: datetime) -> list[Item]:
     from shared.orchestration import prospect_desk
     out = []
-    for r in await prospect_desk.desk(list(book.deals.values())):
+    rows = await prospect_desk.desk(list(book.deals.values()))
+    await book.weigh(r.deal_id for r in rows if not r.parked and r.waiting_on == "us")
+    for r in rows:
         if r.parked or r.waiting_on != "us" or not r.actions or r.actions[0].owner != "us" or r.actions[0].kind in ("wait", "confirm", "send_offer"):
             continue  # confirm and send_offer have their own approval
         out.append(Item(id=r.deal_id, kind="prospect", deal_id=r.deal_id, title=f"Prospect HS {r.hs_code} to {r.market or '?'}",
@@ -230,8 +241,10 @@ async def _papers(book: _Book, now: datetime) -> list[Item]:
     """Papers of ships at sea: the insurer told before it leaves, the bill of lading with the buyer before it arrives."""
     from shared.orchestration import bill_of_lading
     out = []
-    for deal in [d for d in book.deals.values() if _status(d.status) in ("IN_TRANSIT", "CLEARED")]:
-        for n in await bill_of_lading.open_papers(deal, now):
+    from shared.reading import side_by_side
+    sailing = [d for d in book.deals.values() if _status(d.status) in ("IN_TRANSIT", "CLEARED")]
+    for deal, papers in zip(sailing, await side_by_side(lambda d: bill_of_lading.open_papers(d, now), sailing), strict=True):
+        for n in papers:
             out.append(Item(id=f"{deal.deal_id}:{n['paper']}", kind="paper", deal_id=deal.deal_id, title=n["title"], why=n["why"],
                             money_usd=await book.worth(deal.deal_id), answer="do" if n["ready"] else "look", suggestion=n["do"],
                             path=f"/deals/{deal.deal_id}"))

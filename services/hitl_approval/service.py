@@ -109,6 +109,34 @@ class ComplianceBlockedError(Exception):
         )
 
 
+class DealMovedOn(Exception):
+    """The gate asks for a step of an order that was cancelled, refunded or disputed since."""
+
+    def __init__(self, approval_id: str, action: str, status: str) -> None:
+        super().__init__(f"Approval {approval_id!r} ({action}) cannot be approved: the deal is now {status}. "
+                         "Reject this gate, or resolve the deal first.")
+
+
+_ORDER_STEPS = frozenset({"ISSUE_PO", "RELEASE_ESCROW_TRANCHE", "RELEASE_SUPPLIER_PAYOUT", "CONFIRM_BUYER_ACCEPTANCE",
+                          "BOOK_FREIGHT", "FILE_CUSTOMS"})
+
+
+async def _refuse_if_deal_moved_on(record: Any) -> None:
+    """A step of the order asked for before the deal was cancelled, refunded or disputed: the gate
+    stays open and nothing is started. A deal that cannot be read is left to the step's own check."""
+    if record.action not in _ORDER_STEPS:
+        return
+    try:
+        from services.deals.repository import get_repository as deals
+        deal = await deals().get(record.deal_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("HitlApproval: deal %s not read before approving: %s", record.deal_id, exc)
+        return
+    status = str(getattr(getattr(deal, "status", None), "value", getattr(deal, "status", "")) or "")
+    if status in ("CANCELLED", "REFUNDED", "DISPUTE"):
+        raise DealMovedOn(record.approval_id, record.action, status)
+
+
 class NotMoneyApprover(Exception):
     """A money-moving gate was approved by a staff member who is not a money approver."""
 
@@ -450,10 +478,12 @@ async def resolve_approval(
         raise NotMoneyApprover(approval_id, record.action, req.resolved_by)
     if req.decision == "APPROVE":
         await kill_switch.assert_running(f"Approving {record.action}")
-    if req.decision == "APPROVE" and record.action in compliance.MONEY_RELEASE_ACTIONS:
+    if req.decision == "APPROVE" and record.action in compliance.HELD_ACTIONS:
         blocks = await compliance.open_blocks(record.deal_id)
         if blocks:
             raise ComplianceBlockedError(approval_id, blocks)
+    if req.decision == "APPROVE":
+        await _refuse_if_deal_moved_on(record)
 
     now = datetime.now(timezone.utc)
     new_status = "APPROVED" if req.decision == "APPROVE" else "REJECTED"
@@ -605,7 +635,7 @@ async def retry_callback(approval_id: str, by: str) -> ApprovalResponse:
     if not may_approve(record.action, by, record.risk_flags):
         raise NotMoneyApprover(approval_id, record.action, by)
     await kill_switch.assert_running(f"Running {record.action} again")
-    if record.action in compliance.MONEY_RELEASE_ACTIONS:
+    if record.action in compliance.HELD_ACTIONS:
         blocks = await compliance.open_blocks(record.deal_id)
         if blocks:
             raise ComplianceBlockedError(approval_id, blocks)
@@ -644,7 +674,8 @@ async def withdraw_pending(deal_id: str, actions: set[str] | frozenset[str], rea
             "status": "REJECTED", "decision": "REJECT", "resolved_by": "system:superseded",
             "resolved_at": now, "resolution_note": reason, "updated_at": now,
         })
-        await repo.save(updated)
+        if not await repo.save_if_pending(updated, len(record.approvals)):
+            continue  # a person decided at this very moment: that decision stands
         await notify("approval_resolved", ApprovalResponse.from_record(updated).model_dump(mode="json"))
         await _emit(EventTopic.APPROVAL_RESOLVED, deal_id, {
             "approval_id": record.approval_id, "action": record.action, "decision": "REJECT",

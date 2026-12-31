@@ -35,6 +35,7 @@ from .schemas import (
     ChaFilingRequest,
     DealOrdersResponse,
     DealQcResponse,
+    QcNotReadyRequest,
     QcReadinessRequest,
     QcRescheduleRequest,
     QcStatusUpdateRequest,
@@ -211,6 +212,25 @@ async def api_reschedule_qc(
         out = await reschedule_qc(tpo_id, req)
         from shared.audit_log import staff_relay
         await staff_relay(user, "qc.rescheduled", getattr(out, "deal_id", None), tpo_id=tpo_id, request=req)
+        return out
+    except TpoNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InvalidDealState as exc:
+        raise HTTPException(422, detail=str(exc))
+    except ConnectorCallError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
+@router.post("/qc/{tpo_id}/not-ready")
+async def api_qc_not_ready(
+    tpo_id: str, req: QcNotReadyRequest, user: AuthUser = Depends(require_portless),
+) -> dict[str, Any]:
+    """The inspector came and the goods were not ready: the visit's fee stays in the deal's costs, the
+    supplier is asked for a new date (or ``new_ready_date`` books the next visit at once)."""
+    try:
+        out = await qc_lifecycle.goods_not_ready(tpo_id, req)
+        from shared.audit_log import staff_relay
+        await staff_relay(user, "qc.goods_not_ready", out.get("deal_id"), tpo_id=tpo_id, request=req)
         return out
     except TpoNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))

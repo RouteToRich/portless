@@ -43,7 +43,7 @@ def compare_escrow(hold: Any, view: dict[str, Any]) -> list[dict[str, Any]]:
         ours = getattr(hold, "funded_amount", None)
         if theirs is not None and (ours is None or abs(float(theirs) - float(ours)) > _TOLERANCE):
             diffs.append({"kind": "funded_amount", "provider": float(theirs), "portless": ours,
-                          "detail": f"provider holds {float(theirs):,.2f}, PortLess shows {ours if ours is not None else 'nothing'}"})
+                          "detail": f"provider received {float(theirs):,.2f}, PortLess shows {ours if ours is not None else 'nothing'}"})
     elif getattr(hold, "status", None) in ("FUNDED", "RELEASED") and view.get("funded") is False:
         diffs.append({"kind": "funded_amount", "provider": 0.0, "portless": getattr(hold, "funded_amount", None),
                       "detail": "PortLess shows the escrow funded; the provider does not"})
@@ -66,6 +66,9 @@ def compare_payout(payout: Any, body: dict[str, Any]) -> list[dict[str, Any]]:
     if theirs in ("COMPLETED", "PAID", "DONE") and ours != "COMPLETED":
         return [{"kind": "payout_completed_not_booked", "payout_id": payout.payout_id,
                  "detail": f"payout rail completed {payout.payout_id}; PortLess shows {ours}"}]
+    if theirs == "NOT_FOUND":
+        return [{"kind": "payout_unknown_at_provider", "payout_id": payout.payout_id,
+                 "detail": f"PortLess shows {payout.payout_id} {ours.lower()}; the payout rail has no such payment"}]
     if theirs in ("FAILED", "CANCELLED", "RETURNED") and ours == "COMPLETED":
         return [{"kind": "payout_booked_but_failed", "payout_id": payout.payout_id,
                  "detail": f"PortLess booked {payout.payout_id} completed; the rail says {theirs}"}]

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from shared.domain.events import EventTopic
@@ -133,6 +133,7 @@ async def sync_shipment(tpo: ThirdPartyOrderRecord, *, source: str = "poll") -> 
             document = None  # draft not produced yet
     ebl_status = (document or {}).get("transportDocumentStatus") or tpo.ebl_status
     containers = _containers(booking, events, tpo.containers, seals)
+    wrong_boxes = await _check_draft(tpo.deal_id, document)
     vessel_event = next((e for e in reversed(events) if e.get("vessel")), {})
     update: dict[str, Any] = {
         "booking_status": status,
@@ -155,12 +156,13 @@ async def sync_shipment(tpo: ThirdPartyOrderRecord, *, source: str = "poll") -> 
     updated = tpo.model_copy(update=update)
     await repo.save(updated)
 
-    if status != tpo.booking_status:
+    moved = status == "CONFIRMED" and tpo.booking_status == "CONFIRMED" and _moved(tpo, updated)
+    if status != tpo.booking_status or moved:
         await sl._emit(EventTopic.FREIGHT_BOOKING_UPDATED, tpo.deal_id, {
             "tpo_id": tpo.tpo_id, "provider": tpo.provider, "ext_ref": tpo.ext_ref, "booking_status": status,
             "previous_status": tpo.booking_status, "vessel": updated.vessel, "voyage": updated.voyage,
             "etd": updated.etd, "eta": updated.eta, "containers": [c["equipment_reference"] for c in containers],
-            "source": source,
+            "source": source, "moved": moved, "previous_vessel": tpo.vessel, "previous_eta": tpo.eta,
         })
         if status in ("REJECTED", "CANCELLED"):
             await sl._emit(EventTopic.DEAL_EXCEPTION, tpo.deal_id, {
@@ -180,7 +182,7 @@ async def sync_shipment(tpo: ThirdPartyOrderRecord, *, source: str = "poll") -> 
     if status == "CONFIRMED" and tdr and not updated.vgm_status:
         gates.append(await _gate_vgm(updated, loading))
     if ebl_status == "DRAFT":
-        gates.append(await _gate_bl(updated))
+        gates.append(await _gate_bl(updated, wrong_boxes))
 
     applied = None
     milestones = [e["milestone"] for e in events if e.get("milestone") in _MILESTONE_TO_DEAL]
@@ -255,20 +257,67 @@ async def _gate_vgm(tpo: ThirdPartyOrderRecord, loading: Any) -> str | None:
     return "SUBMIT_VGM"
 
 
-async def _gate_bl(tpo: ThirdPartyOrderRecord) -> str | None:
+def _moved(before: ThirdPartyOrderRecord, after: ThirdPartyOrderRecord) -> bool:
+    """The carrier put the goods on another ship, or the arrival moved by two days or more."""
+    if before.vessel and after.vessel and before.vessel != after.vessel:
+        return True
+    try:
+        return abs((date.fromisoformat(str(after.eta)[:10]) - date.fromisoformat(str(before.eta)[:10])).days) >= 2
+    except ValueError:
+        return False
+
+
+async def _check_draft(deal_id: str, document: dict[str, Any] | None) -> list[str]:
+    """Containers and seals on the carrier's bill of lading against the inspector's loading record.
+    A box that was never loaded holds the deal until the carrier corrects the draft."""
+    from shared.orchestration import compliance
+    boxes, seals = [], []
+    for row in (document or {}).get("utilizedTransportEquipments") or []:
+        ref = (row.get("equipment") or {}).get("equipmentReference") or row.get("equipmentReference")
+        if ref:
+            boxes.append(str(ref))
+        seals += [str(s.get("number") or "") for s in row.get("seals") or [] if isinstance(s, dict)]
+    try:
+        if seals:
+            await compliance.check_seal(deal_id, seals)
+        return await compliance.check_containers(deal_id, boxes) if boxes else []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Freight: bill of lading of deal %s not compared with the loading record: %s", deal_id, exc)
+        return []
+
+
+async def _gate_bl(tpo: ThirdPartyOrderRecord, wrong_boxes: list[str] | None = None) -> str | None:
     from shared.orchestration.continuations import _create_gate
     await _create_gate(
         tpo.deal_id, "APPROVE_TRANSPORT_DOCUMENT",
         summary=(f"{tpo.provider.title()} draft bill of lading {tpo.transport_document_reference} is ready "
                  f"({tpo.vessel or 'vessel tbc'} {tpo.voyage or ''}, {len(tpo.containers)} container(s)) — "
-                 "check shipper, consignee, cargo and seals, then approve so the carrier issues it"),
+                 "check shipper, consignee, cargo and seals, then approve so the carrier issues it"
+                 + (f". It names container(s) the inspector did not load: {', '.join(wrong_boxes)}. Ask the carrier to correct it"
+                    if wrong_boxes else "")),
         financial_impact_usd=None,
         callback_payload={"deal_id": tpo.deal_id, "tpo_id": tpo.tpo_id,
                           "transport_document_reference": tpo.transport_document_reference},
         idempotency_key=f"auto-bl-gate-{tpo.deal_id}-{tpo.transport_document_reference}",
-        risk_flags=["legal_document"],
+        risk_flags=["legal_document"] + (["container_mismatch"] if wrong_boxes else []),
     )
+    if wrong_boxes:
+        await _warn_open_bl_gate(tpo.deal_id, wrong_boxes)
     return "APPROVE_TRANSPORT_DOCUMENT"
+
+
+async def _warn_open_bl_gate(deal_id: str, wrong_boxes: list[str]) -> None:
+    """The carrier changed its draft after the approval was opened: the open request must say so,
+    or a person approves what was right yesterday."""
+    from services.hitl_approval.repository import get_repository as approvals  # type: ignore[import]
+    for gate in await approvals().list_by_deal(deal_id):
+        if gate.action != "APPROVE_TRANSPORT_DOCUMENT" or gate.status != "PENDING" or "container_mismatch" in gate.risk_flags:
+            continue
+        await approvals().save_if_pending(gate.model_copy(update={
+            "risk_flags": [*gate.risk_flags, "container_mismatch"],
+            "summary": f"{gate.summary}. The draft now names container(s) the inspector did not load: "
+                       f"{', '.join(wrong_boxes)}. Ask the carrier to correct it",
+        }), len(gate.approvals))
 
 
 async def submit_vgm(tpo_id: str, containers: list[dict[str, Any]]) -> dict[str, Any]:

@@ -66,6 +66,11 @@ verified before its first payout.
 - **Documents check**: paste the text of a certificate / invoice / draft B/L to compare it with
   the deal (`POST /deals/{id}/documents/check`).
 
+- **The inspector came for nothing**: record it (`POST /shield-link/qc/{tpo}/not-ready`, with the fee and a new
+  date if known). The visit stays in the costs and the next one is booked for the new date.
+- **An approval says the deal moved on** (cancelled, refunded, disputed): reject it, or resolve the deal first.
+- **The buyer paid too much**: a refund of only the excess is waiting for your approval; the order goes on.
+
 **Never** release money outside its approval; if something looks wrong, pause with the Kill
 Switch first (see `RUNBOOKS.md`).
 

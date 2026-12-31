@@ -157,12 +157,13 @@ async def test_supplier_reply_never_accepts_pi(wiring):
 
 
 @pytest.mark.asyncio
-async def test_failed_session_stays_unmatched(wiring):
+async def test_reply_on_a_failed_negotiation_goes_to_a_person(wiring):
     await wiring.neg.save_session(_session(status="FAILED"))
     await wiring.email.save(_outbound_to_buyer())
     result = await process_inbound(_raw("We accept."))
-    assert result.status == InboundEmailStatus.UNMATCHED
-    wiring.create_approval.assert_not_awaited()
+    assert result.status == InboundEmailStatus.NEEDS_OPERATOR
+    assert wiring.create_approval.await_args.args[0].action == "PARSE_INBOUND_EMAIL"
+    wiring.run_round.assert_not_awaited()
 
 
 @pytest.mark.asyncio

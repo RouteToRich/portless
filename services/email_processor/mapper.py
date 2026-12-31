@@ -334,6 +334,14 @@ async def map_email(
                 sender_check=check,
             )
 
+    # ── The thread of a negotiation that already ended ─────────────────────
+    named = [_parse_neg_id_from_header(h) for h in (in_reply_to, *references) if h] + ([m.group(1)] if m else [])
+    for neg_id in named:
+        if neg_id and await _session_status(neg_id) in _TERMINAL_STATUSES:
+            party, check = await _resolve_party(neg_id, from_address, [_parse_email_id_from_header(in_reply_to or "")], party_override)
+            return MappingResult(confidence=MappingConfidence.UNMATCHED, closed_negotiation_id=neg_id, party=party,
+                                 sender_check=check, reason=f"Negotiation {neg_id} has already ended")
+
     # ── No match ───────────────────────────────────────────────────────────
     return MappingResult(
         confidence=MappingConfidence.UNMATCHED,

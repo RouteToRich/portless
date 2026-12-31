@@ -120,9 +120,10 @@ async def llm_low(ctx: Ctx) -> None:
     _scripted_drafts(ctx, price=500.0)
 
 
-@step(r"the draft to the buyer contains the supplier's (name|address|domain)")
+@step(r"the draft to the buyer contains the supplier's (name|address|domain|price)")
 async def draft_leak(ctx: Ctx, what: str) -> None:
-    leak = {"name": ctx.ids["supplier_company"], "address": ctx.ids["supplier_mail"], "domain": ctx.ids["supplier_mail"].split("@")[1]}[what]
+    leak = {"name": ctx.ids["supplier_company"], "address": ctx.ids["supplier_mail"], "domain": ctx.ids["supplier_mail"].split("@")[1],
+            "price": f"at USD {ctx.ids['supplier_price']:,.2f} per MT"}[what]
     _scripted_drafts(ctx, message=f"Dear team, our supplier {leak} is ready. Best regards, PortLess Trade Operations")
 
 
@@ -184,6 +185,13 @@ async def approved_draft(ctx: Ctx, condition: str) -> None:
         await get_repository().save(deal)
         await make_session(ctx, "ROUND", seller_email=ctx.ids["buyer_mail"])
         await _draft_record(ctx, to=ctx.ids["buyer_mail"])
+    elif condition == "the party replied after the draft was written":
+        await _draft_record(ctx, to=ctx.ids["buyer_mail"])
+        await _reply(ctx, ctx.ids["buyer_mail"], f"Re: offer [NEG:{ctx.ids['N']}]", "Please hold, we are checking with our bank.")
+    elif condition == "the session has failed":
+        await _draft_record(ctx, to=ctx.ids["buyer_mail"])
+        from agents.negotiation_agent.repository import get_repository as sessions
+        await sessions().save_session((await _session(ctx)).model_copy(update={"status": "FAILED"}))
     else:
         raise NotAutomated(f"Draft condition not automated: {condition}")
 
@@ -546,7 +554,9 @@ async def pair_no_price(ctx: Ctx) -> None:
 @step(r'pair "C1" × "OF1" has the condition "([^"]+)"')
 async def pair_condition(ctx: Ctx, condition: str) -> None:
     rules = {"supplier failed GST verification": {"offer": {"verification_failed": True, "gst_verified": False}},
-             "buyer quantity below the supplier's MOQ": {"offer": {"moq_mt": 500.0}}}
+             "buyer quantity below the supplier's MOQ": {"offer": {"moq_mt": 500.0}},
+             "supplier capacity cannot meet the window": {"requirement": {"delivery_by_days": 30}, "offer": {"capacity_mt_per_month": 2.0}},
+             "conflicting grades": {"requirement": {"grade": "crude degummed oil"}, "offer": {"grade": "refined oil"}}}
     if condition not in rules:
         raise NotAutomated(f"Pair condition not automated: {condition}")
     await _save_board(ctx, **rules[condition])

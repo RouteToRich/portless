@@ -145,11 +145,20 @@ class TestApprovalGate:
         approval_id = await _gate(action)
         assert (await hitl.resolve_approval(approval_id, _decision())).status == "APPROVED"
 
-    @pytest.mark.parametrize("action", ["ISSUE_PO", "BOOK_FREIGHT", "FILE_CUSTOMS", "RESOLVE_EXCEPTION"])
+    @pytest.mark.parametrize("action", ["RESOLVE_EXCEPTION", "SUBMIT_VGM"])
     async def test_other_gates_can_still_be_approved(self, action, callback):
         await _holds("seal_mismatch")
         approval_id = await _gate(action)
         assert (await hitl.resolve_approval(approval_id, _decision())).status == "APPROVED"
+
+    @pytest.mark.parametrize("action", ["ISSUE_PO", "BOOK_FREIGHT", "FILE_CUSTOMS", "APPROVE_TRANSPORT_DOCUMENT"])
+    async def test_the_next_order_waits_too(self, action, callback):
+        """Goods that may not leave the country are not ordered, booked or declared."""
+        await _holds("seal_mismatch")
+        approval_id = await _gate(action)
+        with pytest.raises(hitl.ComplianceBlockedError):
+            await hitl.resolve_approval(approval_id, _decision())
+        assert (await hitl.get_approval(approval_id)).status == "PENDING"
 
     async def test_reject_is_always_possible(self, callback):
         await _holds("seal_mismatch")

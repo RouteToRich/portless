@@ -71,7 +71,8 @@ class Console:
         self.page: Any = None
         self.persona: str | None = None
         self.mocks: list[dict[str, Any]] = []
-        self.auth = {"refresh": "ok", "login": "ok"}
+        self.auth: dict[str, Any] = {"refresh": "ok", "login": "ok"}
+        self.spent: set[str | None] = set()  # tokens already exchanged for a new one
         self.calls: list[str] = []
         self.bodies: list[tuple[str, str, str]] = []
         self.downloads: list[Any] = []
@@ -149,6 +150,11 @@ class Console:
         if method not in ("GET", "HEAD"):
             self.bodies.append((method, path, req.post_data or ""))
         mock = self._mock_for(method, path)
+        if path.startswith("/hitl-approval/stream") and not mock:
+            # The in-process client only answers finished replies, and this one never ends: the page gets what
+            # the deployed (serverless) backend sends, "ask every ten seconds instead".
+            await route.fulfill(status=200, body="event: poll\ndata: 10\n\n", content_type="text/event-stream")
+            return
         if mock and mock.get("delay"):
             await asyncio.sleep(mock["delay"])
         if mock and mock.get("status"):
@@ -177,12 +183,18 @@ class Console:
     async def _auth(self, route: Any, path: str) -> None:
         self.calls.append(f"AUTH {path}")
         if "refresh" in path:
+            await asyncio.sleep(self.auth.get("delay") or 0)
             if self.auth["refresh"] == "network":
                 await route.abort("connectionfailed")
                 return
             if self.auth["refresh"] == "refused":
                 await route.fulfill(status=401, body=json.dumps({"detail": "refresh refused"}), content_type="application/json")
                 return
+            sent = route.request.headers.get("authorization")
+            if self.auth.get("rotate") and sent in self.spent:  # auth-service exchanges each token once
+                await route.fulfill(status=401, body=json.dumps({"detail": "token already exchanged"}), content_type="application/json")
+                return
+            self.spent.add(sent)
             await route.fulfill(status=200, body=json.dumps({"access_token": fake_jwt(self.persona or "qa")}),
                                 content_type="application/json")
             return

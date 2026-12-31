@@ -337,6 +337,12 @@ async def _email_booking_desk(connector: Any, tpo_id: str, deal_id: str, booking
         return {"outcome": "failed", "to": to, "detail": str(exc)}
 
 
+def _one_order(req: Any, kind: str) -> Any:
+    """Looking for an earlier order and placing this one is one step, also across copies of the app."""
+    from shared import leader_lock
+    return leader_lock.one_at_a_time(f"order:{getattr(req, 'idempotency_key', None) or f'{req.deal_id}:{kind}'}")
+
+
 async def _earlier_order(key: str) -> ThirdPartyOrderRecord | None:
     """The order already made under this key. One that failed, or that the server left without an
     answer, does not count: it keeps its record under another key and the action can be run again."""
@@ -358,7 +364,8 @@ async def book_qc(req: QcBookingRequest, *, reinspection: bool = False,
     recomputed whatever the outcome — booked, refused or failed."""
     from shared.orchestration import qc_status
     try:
-        return await _book_qc(req, reinspection=reinspection, previous=previous)
+        async with _one_order(req, f"qc:{(req.inspection_type or 'PSI').upper()}:{req.leg_id or ''}"):
+            return await _book_qc(req, reinspection=reinspection, previous=previous)
     finally:
         await qc_status.sync(req.deal_id)
 
@@ -669,6 +676,12 @@ async def quote_freight(req: FreightQuoteRequest) -> FreightQuoteResponse:
 # ---------------------------------------------------------------------------
 
 async def book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
+    """Book the container (see ``_book_freight``), one booking at a time per order."""
+    async with _one_order(req, "freight"):
+        return await _book_freight(req)
+
+
+async def _book_freight(req: FreightBookingRequest) -> ThirdPartyOrderResponse:
     """Book a freight container with the configured provider.
 
     Pre-condition: deal must be in ``QC_PASSED`` state.
@@ -1130,6 +1143,12 @@ async def poll_tracking(deal_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 async def file_cha(req: ChaFilingRequest) -> ThirdPartyOrderResponse:
+    """File at customs (see ``_file_cha``), one filing at a time per order."""
+    async with _one_order(req, "customs"):
+        return await _file_cha(req)
+
+
+async def _file_cha(req: ChaFilingRequest) -> ThirdPartyOrderResponse:
     """Submit customs docs to ICEGATE via registered CHA.
 
     Only for goods that passed QC and have not finished their journey

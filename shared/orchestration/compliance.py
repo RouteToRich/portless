@@ -621,7 +621,28 @@ def check_screening(deal) -> list[Finding]:
         if verdict == "unchecked" and mode in ("review", "block"):
             out.append(Finding(code=f"{role}_screening_unchecked", severity=mode,  # type: ignore[arg-type]
                                message=f"{role} {getattr(p, 'legal_name', '?')} was never sanctions-screened"))
+        elif verdict == "block":
+            out.append(_sanctioned(role, p))
     return out
+
+
+def _sanctioned(role: str, party: Any) -> Finding:
+    reason = getattr(party, "sanctions_reason", None)
+    return Finding(code=f"{role}_sanctions_block", severity="block",
+                   message=f"{role} {getattr(party, 'legal_name', '?')} is on a sanctions list" + (f": {reason}" if reason else ""))
+
+
+async def hold_sanctioned(deal) -> list[str]:
+    """A screening of a running deal came back "block": from now on no order is placed and no money
+    leaves (refunds stay open). Returns the holds added."""
+    if not enabled():
+        return []
+    found = [f for f in check_screening(deal) if f.severity == "block" and f.code.endswith("_sanctions_block")]
+    if found:
+        rec = await get_record(deal.deal_id)
+        rec.holds = sorted(set(rec.holds) | {f.code for f in found})
+        await save_record(rec)
+    return [f.code for f in found]
 
 
 def check_related_parties(deal) -> Finding | None:
@@ -798,7 +819,10 @@ async def check_trade(
     if dest:
         findings.append(dest)
     findings += check_party_countries(deal)
-    if stage != "deal_created":
+    if stage == "deal_created":
+        # A denied exporter is stopped before the first e-mail; a list nobody loaded waits for the later check.
+        findings += [f for f in await _dgft_list_findings(deal) if f.severity == "block"]
+    else:
         findings += check_screening(deal)
         rel = check_related_parties(deal)
         if rel:
@@ -827,12 +851,12 @@ async def check_trade(
 
 def _trade_holds(holds: list[str]) -> set[str]:
     """Trade-check holds are recomputed on every trade check; others stay."""
-    keep_prefixes = ("shipment_", "loading_", "seal_", "payer_")
+    keep_prefixes = ("shipment_", "loading_", "seal_", "container_", "payer_")
     return {h for h in holds if not h.startswith(keep_prefixes)}
 
 
 _BLOCK_CODES = frozenset({
-    "loading_not_verified", "seal_mismatch", "shipment_hs_mismatch", "supplier_dgft_denied", "destination_blocked_tier",
+    "loading_not_verified", "seal_mismatch", "container_mismatch", "shipment_hs_mismatch", "buyer_sanctions_block", "supplier_sanctions_block", "supplier_dgft_denied", "destination_blocked_tier",
     *(f"hs_{status}" for status, severity in _STATUS_SEVERITY.items() if severity == "block"),
 })
 
@@ -871,6 +895,10 @@ async def accept_findings(deal_id: str, codes: list[str], *, by: str | None = No
 MONEY_RELEASE_ACTIONS = frozenset({
     "RELEASE_ESCROW_TRANCHE", "RELEASE_SUPPLIER_PAYOUT", "CONFIRM_BUYER_ACCEPTANCE",
 })
+ORDER_ACTIONS = frozenset({"ISSUE_PO", "BOOK_FREIGHT", "FILE_CUSTOMS", "APPROVE_TRANSPORT_DOCUMENT"})
+"""Orders and papers that would commit PortLess to a trade the law stopped."""
+
+HELD_ACTIONS = MONEY_RELEASE_ACTIONS | ORDER_ACTIONS
 """Gates that cannot be approved while a block-level hold is open."""
 
 STORE_UNAVAILABLE_BLOCK = "compliance_store_unavailable"
@@ -1066,7 +1094,8 @@ async def check_shipment(deal) -> CheckResult:
         for kind in (await export_certs.status(deal))["missing"]:
             if kind in export_certs.AFTER_BOOKING:
                 continue
-            findings.append(Finding(code=f"shipment_cert_{kind}", severity="review",
+            # Basmati may not leave India without APEDA's contract registration: nobody can accept that away.
+            findings.append(Finding(code=f"shipment_cert_{kind}", severity="block" if kind == "apeda_rcac" else "review",
                                     message=f"{export_certs.KINDS[kind]} not recorded — record its number before the "
                                             "shipment sails (POST /deals/{id}/export-certificates)"))
     for f in findings:
@@ -1085,6 +1114,21 @@ async def recheck_shipment(deal) -> None:
     """A paper was recorded: the shipment check that asked for it forgets the question."""
     if (await get_record(deal.deal_id)).shipment is not None:
         await check_shipment(deal)
+
+
+async def check_containers(deal_id: str, numbers: list[str]) -> list[str]:
+    """Containers on the bill of lading that the inspector did not load. The hold goes once a
+    corrected draft names only the loaded ones."""
+    named = {n.strip().upper() for n in numbers if n and n.strip()}
+    rec = await get_record(deal_id)
+    loaded = {c.strip().upper() for c in rec.loading.container_numbers} if rec.loading else set()
+    wrong = sorted(named - loaded) if loaded else []
+    if bool(wrong) != ("container_mismatch" in rec.holds):
+        rec.holds = sorted((set(rec.holds) - {"container_mismatch"}) | ({"container_mismatch"} if wrong else set()))
+        await save_record(rec)
+        if wrong:
+            logger.error("Compliance: deal %s - bill of lading names %s, inspector loaded %s", deal_id, wrong, sorted(loaded))
+    return wrong
 
 
 async def check_seal(deal_id: str, bl_seal_numbers: list[str]) -> Finding | None:

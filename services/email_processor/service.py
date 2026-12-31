@@ -54,6 +54,9 @@ _PRICE_PATTERNS = [
 _INR_CONTEXT = re.compile(r"[₹]|\b(?:INR|inr|Rs\.?|rupees?)\b")
 
 
+_DOLLAR_OR_RUPEE = re.compile(r"[₹$]|\b(?:USD|INR|Rs|rupees?|dollars?)\b", re.IGNORECASE)
+
+
 def _looks_like_inr(body: str, match: re.Match[str]) -> bool:
     """True if a rupee marker sits within a few chars of the matched number."""
     start, end = match.span(1)
@@ -112,7 +115,7 @@ _COUNTER_CONTEXT = re.compile(
 )
 
 
-async def _extract_price(body: str, ignore_price: float | None = None) -> float | None:
+async def _extract_price(body: str, ignore_price: float | None = None, quantity_mt: float | None = None) -> float | None:
     """Extract the counter price from an email body, normalised to USD.
 
     Every price in the new part of the reply is a candidate (quoted history is
@@ -133,6 +136,14 @@ async def _extract_price(body: str, ignore_price: float | None = None) -> float 
         text = body
     if "[PRICE:" in body:  # the manual endpoint's marker is authoritative
         text = body
+    else:
+        # per kg / quintal / lb, a total for the lot, European thousands → per metric ton;
+        # another currency → left out, so a person reads it (shared/price_reader.py)
+        from shared import price_reader
+        foreign = price_reader.names_foreign_currency(text)
+        text = price_reader.per_mt(text, quantity_mt=quantity_mt)
+        if foreign and not _DOLLAR_OR_RUPEE.search(text):
+            return None
 
     rate: float | None = None
     found: dict[int, tuple[float, bool]] = {}  # number start → (USD value, counter context)
@@ -169,6 +180,20 @@ async def _extract_price(body: str, ignore_price: float | None = None) -> float 
 # Main processing entry point
 # ---------------------------------------------------------------------------
 
+MAX_BODY_CHARS = 100_000
+
+
+def _shortened(raw: InboundRawEmail) -> InboundRawEmail:
+    """A database record holds 16 MB, and nobody writes a 100,000-character reply: the rest is pasted
+    data. The newest text stands at the top of a mail, so the start is kept."""
+    if len(raw.body_text or "") <= MAX_BODY_CHARS and len(raw.body_html or "") <= MAX_BODY_CHARS:
+        return raw
+    text = raw.body_text or ""
+    if len(text) > MAX_BODY_CHARS:
+        text = text[:MAX_BODY_CHARS] + f"\n[... shortened by PortLess: the mail had {len(raw.body_text):,} characters]"
+    return raw.model_copy(update={"body_text": text, "body_html": (raw.body_html or "")[:MAX_BODY_CHARS]})
+
+
 async def process_inbound(
     raw: InboundRawEmail,
     negotiation_id_override: str | None = None,
@@ -177,6 +202,7 @@ async def process_inbound(
 ) -> ProcessingResult:
     """Process one inbound email end-to-end, then remember it in knowledge-service
     (RAG) with the deal and party the mapping found."""
+    raw = _shortened(raw)
     result = await _process_inbound(raw, negotiation_id_override, party_override, counter_price_override)
     if result.message != "Duplicate — already processed":
         try:
@@ -362,6 +388,9 @@ async def _process_inbound(
     if getattr(mapping, "rfq_id", None) and not mapping.negotiation_id:
         return await _handle_rfq_reply(record, raw, mapping, counter_price_override)
 
+    if not mapping.negotiation_id and mapping.closed_negotiation_id:
+        return await _closed_negotiation_reply(record, mapping)
+
     if not mapping.negotiation_id:
         record = record.model_copy(update={
             "status": InboundEmailStatus.UNMATCHED,
@@ -405,6 +434,9 @@ async def _process_inbound(
     # ever answered with a supplier's words, or vice versa).
     if mapping.party not in ("buyer", "supplier") or mapping.sender_check not in ("verified", "operator"):
         return await _hold_unverified_sender(record, mapping)
+    copied = await _other_side_copied(mapping, raw)
+    if copied:
+        return await _hold_shared_thread(record, mapping, copied)
 
     # Record inbound email in negotiation agent's own email_history audit log
     try:
@@ -437,16 +469,18 @@ async def _process_inbound(
         return await _handle_post_agreement_reply(record, raw, mapping)
 
     # ── Extract counter-price ──────────────────────────────────────────────
-    our_last_offer = None
+    our_last_offer = lot_mt = None
     try:
         from agents.negotiation_agent.repository import get_repository as _neg_repo  # type: ignore[import]
         _session = await _neg_repo().get_session(mapping.negotiation_id)
         if _session is not None:
+            lot_mt = _session.quantity_mt
             our_last_offer = (_session.last_offer_to_buyer if mapping.party == "buyer"
                               else _session.last_offer_to_supplier)
     except Exception as exc:  # noqa: BLE001
         logger.debug("last-offer lookup (non-fatal): %s", exc)
-    price = counter_price_override or await _extract_price(raw.body_text, ignore_price=our_last_offer)
+    price = counter_price_override or await _extract_price(
+        raw.body_text, ignore_price=our_last_offer, quantity_mt=lot_mt)
     if price is None:
         price = await _price_of_bare_acceptance(mapping.negotiation_id, mapping.party, raw.body_text)
 
@@ -570,6 +604,9 @@ async def _price_of_bare_acceptance(negotiation_id: str, party: str, body: str) 
         from shared.prompt_injection import looks_like_injection
         if looks_like_injection(body):
             return None  # instructions aimed at the model: an operator reads it
+        from agents.negotiation_agent.guards import acceptance_price_consistent  # type: ignore[import]
+        if not acceptance_price_consistent(body, float(offered)):
+            return None  # it names another amount (e.g. in the buyer's own currency): a person reads it
         verdict = await classify_inbound_intent(party, body, offered)
         intent = verdict["intent"]
         accepted = is_explicit_acceptance(body) if intent == _INTENT_UNAVAILABLE else intent == "ACCEPT"
@@ -652,6 +689,80 @@ async def _hold_unverified_sender(record: InboundEmailRecord, mapping) -> Proces
         negotiation_id=mapping.negotiation_id,
         message=error,
     )
+
+
+async def _closed_negotiation_reply(record: InboundEmailRecord, mapping) -> ProcessingResult:
+    """A reply on a negotiation that already ended. It reopens nothing by itself, but a buyer who
+    comes back is worth a person's look, so it never disappears in the unmatched mail."""
+    from agents.negotiation_agent.repository import get_repository as neg_repo  # type: ignore[import]
+    session = await neg_repo().get_session(mapping.closed_negotiation_id)
+    note = f"the negotiation {mapping.closed_negotiation_id} has already ended ({session.status if session else 'unknown'})"
+    record = record.model_copy(update={"negotiation_id": mapping.closed_negotiation_id, "deal_id": session.deal_id if session else None,
+                                       "party": mapping.party})
+    hitl_id = await _create_price_hitl(
+        record,
+        summary=(f"{record.from_address} wrote although {note}. Nothing was reopened. If there is still a trade in it, "
+                 f"start a new prospect or answer by hand. Preview: {record.body_text[:200]}"),
+        risk_flags=["negotiation_closed"] + ([] if mapping.sender_check == "verified" else ["sender_not_verified"]))
+    record = record.model_copy(update={"status": InboundEmailStatus.NEEDS_OPERATOR, "error": note, "hitl_approval_id": hitl_id,
+                                       "updated_at": datetime.now(timezone.utc)})
+    await get_repository().save(record)
+    return ProcessingResult(inbound_id=record.inbound_id, status=InboundEmailStatus.NEEDS_OPERATOR, message=note)
+
+
+def _copied_addresses(raw: InboundRawEmail) -> list[str]:
+    """Every address in To / Cc of the e-mail, from an IMAP / Mailgun header map or a raw header block."""
+    from email.parser import HeaderParser
+    from email.utils import getaddresses
+    values = [raw.to_address or ""]
+    for name, value in (raw.raw_headers or {}).items():
+        if name.strip().lower() in ("cc", "to"):
+            values.append(str(value))
+        elif name == "raw_block":
+            block = HeaderParser().parsestr(str(value))
+            values += [*(block.get_all("Cc") or []), *(block.get_all("To") or [])]
+    return [address.lower() for _, address in getaddresses(values) if "@" in address]
+
+
+async def _other_side_copied(mapping, raw: InboundRawEmail) -> str | None:
+    """The address of the OTHER side when the sender copied it: the two now know each other."""
+    addresses = _copied_addresses(raw)
+    if len(addresses) < 2 and not (raw.raw_headers or {}):
+        return None
+    try:
+        from agents.negotiation_agent.email_safety import OTHER, owner_of, party_addresses  # type: ignore[import]
+        from agents.negotiation_agent.repository import get_repository as neg_repo  # type: ignore[import]
+        session = await neg_repo().get_session(mapping.negotiation_id)
+        if session is None:
+            return None
+        deal = None
+        try:
+            from services.deals.service import get_deal  # type: ignore[import]
+            deal = await get_deal(session.deal_id)
+        except Exception:  # noqa: BLE001 — the session's own addresses still count
+            deal = None
+        known = party_addresses(session, deal)
+        return next((a for a in addresses if owner_of(a, known) == OTHER.get(mapping.party)), None)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Copied addresses on negotiation %s not checked: %s", mapping.negotiation_id, exc)
+        return None
+
+
+async def _hold_shared_thread(record: InboundEmailRecord, mapping, copied: str) -> ProcessingResult:
+    """The buyer copied the supplier (or the other way round). An automatic answer would go to a
+    thread both sides read, so nothing is drafted until a person has read it."""
+    other = "supplier" if mapping.party == "buyer" else "buyer"
+    note = f"the {mapping.party} copied the {other} ({copied}) on its reply"
+    hitl_id = await _create_price_hitl(
+        record,
+        summary=(f"Reply from {record.from_address}: {note}, so both sides may now know each other. Nothing was "
+                 f"answered. Read it and write to each side separately. Preview: {record.body_text[:200]}"),
+        risk_flags=["other_party_copied", "counterparty_leak"])
+    record = record.model_copy(update={"status": InboundEmailStatus.NEEDS_OPERATOR, "error": note, "hitl_approval_id": hitl_id,
+                                       "updated_at": datetime.now(timezone.utc)})
+    await get_repository().save(record)
+    return ProcessingResult(inbound_id=record.inbound_id, status=InboundEmailStatus.NEEDS_OPERATOR,
+                            negotiation_id=mapping.negotiation_id, message=note)
 
 
 # ---------------------------------------------------------------------------
@@ -774,7 +885,8 @@ async def _handle_rfq_reply(
     })
     await repo.save(record)
 
-    price = counter_price_override or await _extract_price(raw.body_text)
+    price = counter_price_override or await _extract_price(
+        raw.body_text, quantity_mt=getattr(rfq, "quantity_mt", None) if deal_id else None)
     if price is None and deal_id is not None:
         # "We confirm the price stands" in answer to our reconfirmation request.
         try:
@@ -1029,9 +1141,20 @@ async def _handle_post_agreement_reply(
 _DISPUTE_PATTERN = re.compile(
     r"\b(damaged|dispute|reject(?:ed|ing)? the (?:goods|shipment|cargo)|short[- ]?shipment|"
     r"quality (?:issue|problem|complaint)|not (?:acceptable|as per|according to)|"
-    r"wrong (?:goods|product|grade)|claim)\b",
+    r"wrong (?:goods|product|grade)|claims?|damages?|broken|torn|leak(?:ed|ing|s)?|spoil(?:ed|t)|mou?ld(?:y)?|"
+    r"wet|contaminated|infested|missing|short(?:age)?|defects?|defective|off[- ]spec)\b",
     re.IGNORECASE,
 )
+_NO_PROBLEM = re.compile(
+    r"\b(?:no|not|nothing|none|never|without(?: any)?|free (?:of|from))\b(?:\s+(?:any|is|was|were|are|been|bags?|a|found|visible|or))*"
+    r"\s+(?:damaged?|damages|broken|torn|claims?|missing|shortages?|defects?|defective|leaks?|leaking|wet|spoiled|mou?ldy?)"
+    r"(?:\s+(?:or|and|,)\s+(?:damaged?|broken|torn|missing|wet|defective|leaking))*\b", re.IGNORECASE)
+
+
+def _reports_a_problem(text: str) -> bool:
+    """The buyer's own words (not the quoted mail) name something wrong with the goods."""
+    from agents.negotiation_agent.guards import _new_reply_text
+    return bool(_DISPUTE_PATTERN.search(_NO_PROBLEM.sub(" ", _new_reply_text(text or "") or (text or ""))))
 
 
 async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmail, accepted: bool):
@@ -1052,7 +1175,7 @@ async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmai
         return None
     final_amount = round(sum((t.amount or 0.0) for t in pending_final), 2)
 
-    if _DISPUTE_PATTERN.search(raw.body_text or ""):
+    if _reports_a_problem(raw.body_text or ""):
         try:
             from services.escrow_guard.schemas import DisputeEscrowRequest  # type: ignore[import]
             from services.escrow_guard.service import dispute_escrow  # type: ignore[import]
@@ -1083,8 +1206,10 @@ async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmai
     try:
         from services.hitl_approval.service import create_approval  # type: ignore[import]
         from services.hitl_approval.schemas import CreateApprovalRequest  # type: ignore[import]
+        from services.escrow_guard.service import not_delivered_flags
         from shared.orchestration.autonomy_policy import resolve_gate
-        spec = resolve_gate("CONFIRM_BUYER_ACCEPTANCE", amount=final_amount, conditions_ok=True)
+        early = not_delivered_flags(hold)
+        spec = resolve_gate("CONFIRM_BUYER_ACCEPTANCE", amount=final_amount, conditions_ok=not early)
         approval = await create_approval(CreateApprovalRequest(
             deal_id=record.deal_id or "",
             action="CONFIRM_BUYER_ACCEPTANCE",
@@ -1092,8 +1217,8 @@ async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmai
                      f"tranche {final_amount:,.2f} {hold.currency} of escrow {hold.escrow_id}. "
                      f"Preview: {record.body_text[:200]}"),
             financial_impact_usd=final_amount,
-            risk_flags=["money_movement", "buyer_acceptance_detected"],
-            autonomy_level=spec.level,
+            risk_flags=["money_movement", "buyer_acceptance_detected", *early],
+            autonomy_level="L0" if early else spec.level,
             expires_at=spec.expires_at_iso(),
             default_on_timeout=spec.default_on_timeout,
             callback_payload={
@@ -1143,6 +1268,8 @@ async def _pi_price_mismatch(body: str, pi) -> float | None:
     references = [r for r in (unit, total) if r > 0]
     if not references:
         return None
+    from shared import price_reader
+    text = price_reader.per_mt(text, quantity_mt=float(getattr(pi, "quantity_mt", 0) or 0) or None, keep_unknown=True)
 
     rate: float | None = None
     seen: set[int] = set()

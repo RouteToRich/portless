@@ -45,7 +45,7 @@ make up    # docker compose up --build
 make down
 
 # Tests
-pytest -q                                 # full suite (6846 pass, ~3 min in 6 parallel parts)
+pytest -q                                 # full suite (6939 pass, ~3 min in 6 parallel parts)
 pytest -q --cov=agents --cov=services --cov=shared --cov=app --cov-branch --cov-report=term  # 92.0% line + branch without services/automation; money modules + safety.py + 2026-11-19 modules at 100% (2026-11-19)
 pytest tests/test_health.py -q            # smoke: every service boots + /health 200
 pytest -m smoke -q                        # markers by file (tests/markers.py): smoke · money · unit · integration · slow · regression
@@ -228,6 +228,12 @@ pytest tests/test_bill_of_lading.py       # who hands over the original bill of 
 pytest tests/test_india_lists.py          # Home Ministry warning lists read daily, name match -> review, DGFT look-up per exporter code
 pytest tests/test_security.py             # every route for strangers and company users, path tricks, PDF bombs, HTML in names, mail headers, spreadsheet formulas
 pytest tests/test_samples.py              # every document and e-mail equals its stored sample (tests/samples); UPDATE_SAMPLES=1 writes them again: read the difference before you commit
+pytest tests/test_real_db.py              # what only a real database shows: twin events, two copies of the app, driver Futures, lists; the scripts below
+pytest tests/test_money_faults.py         # two refunds / payouts / fundings at once, wrong currency, overpayment, money for a closed order, steps of a closed order
+pytest tests/test_price_reader.py         # prices per kg / quintal / lb, totals, European thousands, other currencies → per MT (shared/price_reader.py)
+python -X utf8 scripts/catalogue_tests.py --memory 4      # the whole Gherkin catalogue (or throw-away mongodb://127.0.0.1 addresses; CI job "real-database")
+python -X utf8 scripts/real_db_checks.py mongodb://127.0.0.1:27017   # 4 copies of the app on one throw-away MongoDB: races, lost connection, crash, 300 deals, restore
+python -X utf8 scripts/restore_check.py env:RESTORED_URI --against env:LIVE_URI   # a restored backup against the live database, read only
 pytest tests/test_browser_tests.py        # the script and workflow behind the browser cases
 python -X utf8 scripts/browser_tests.py   # every @ui case in Chromium against ../portless-ui/dist-qa, no database or key (CI job "browser" in both repositories)
 pytest -k "test_name" -q                  # single test by name
@@ -389,6 +395,8 @@ Each service implements a `Protocol` with two concrete backends:
 `init_repository()` selects at startup; `get_repository()` returns the active instance.
 
 **Concurrent saves** (`shared/record_merge.py`): stored records that two jobs can save at once extend `Remembering` (escrow, deal, payout, inspection / freight / customs order, approval, negotiation, compliance, supplier commitment, PI, PO, RFQ, quote, document, e-mails, exception). A record remembers how it looked when read; `save_document` (Mongo) / `merged` (in memory) write only the changed fields, merge lists and nested parts with what was saved meanwhile, never move a finished state (`FINAL`) back from an older copy, and take results named in `WHOLE` as one piece. Repositories read with `load(Model, doc)`. Always start from a record the repository returned; a freshly built one is written whole. Never add a bare `replace_one` for such a record.
+
+**Two at once** (several copies of the app run on Vercel): look-up and order at a provider are one step inside `leader_lock.one_at_a_time(name)`; a refund or payout is decided inside `escrow_guard.service._money_claim`; every bus takes one event at a time per handler and deal (`shared/bus/publisher.turn`), because most steps are announced twice (service event + deal status). Fire-and-forget Mongo calls use `asyncio.ensure_future`, **never `create_task`** (Motor answers with a Future; mongomock hides it). A list over many deals reads inside `shared.reading.one_reading()` with `side_by_side`. HITL `HELD_ACTIONS` (money + PO / freight / customs / B/L) wait while a compliance block is open; a step of a cancelled, refunded or disputed order answers 409 (`DealMovedOn`). `POST /shield-link/qc/{tpo}/not-ready` books a wasted inspector visit. A PI is valid until the end of its last day in India; a re-issued shipping paper marks the older one `replaced_by`.
 
 **Crash-safety pattern:** all create operations write a `PENDING` record to the repository *before* calling the external connector. A crash during the connector call leaves an audit trace rather than a silent hole.
 

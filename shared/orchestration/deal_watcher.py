@@ -250,7 +250,7 @@ async def _sweep_facility_address(deal: Any, now: datetime, counts: dict[str, in
             deal.deal_id, "PO_ISSUED:facility_address_missing",
             f"supplier has not sent its facility address {(now - since).days} day(s) after the request and "
             f"{_reminder_max()} reminder(s); the inspection cannot be booked",
-            {"status": "PO_ISSUED", "since": since.isoformat(), "known_address": known,
+            {"status": "PO_ISSUED", "since": since.isoformat(), "known_address": known, "category": "QC_FAILED",
              "action": "get the address by phone and set it with PATCH /deals/{id}/parties/supplier"},
         ):
             counts["exceptions"] += 1
@@ -282,6 +282,13 @@ async def _sweep_dispatch_ready(deal: Any, now: datetime, counts: dict[str, int]
             hours=24 + qc_schedule.report_grace_hours())
         if now < due:
             return
+        if await _emit_exception(
+            deal.deal_id, f"SUPPLIER_DISPATCH_READY:report_overdue:{order.tpo_id}",
+            f"{str(order.provider).upper()} inspection of {inspection.isoformat()}: no report {(now.date() - inspection).days} days later",
+            {"status": "SUPPLIER_DISPATCH_READY", "category": "QC_FAILED", "tpo_id": order.tpo_id,
+             "action_required": "ask_the_inspector_for_the_report_or_move_the_inspection"},
+        ):
+            counts["exceptions"] += 1
     await _sweep_supplier_wait(
         deal, "SUPPLIER_DISPATCH_READY", now, counts, every_var="DEAL_QC_READINESS_REMINDER_AFTER_HOURS",
         every_default=72.0, kind="inspection_overdue", notify=notifications.notify_qc_readiness_reminder,
@@ -293,7 +300,7 @@ async def _sweep_in_transit(deal: Any, now: datetime, counts: dict[str, int]) ->
     A carrier booking (Maersk) is read through its own API every
     ``FREIGHT_POLL_MINUTES``; a forwarder booking uses the tracking actor."""
     if await _carrier_sync(deal, counts):
-        await _sweep_generic(deal, "IN_TRANSIT", now, counts)
+        await _sweep_transit_silence(deal, now, counts)
         return
     every = _hours("TRACKING_POLL_HOURS", 12.0)
     last = _last_tracking_poll.get(deal.deal_id)
@@ -301,7 +308,7 @@ async def _sweep_in_transit(deal: Any, now: datetime, counts: dict[str, int]) ->
         _last_tracking_poll[deal.deal_id] = now
         from shared import leader_lock
         if not await leader_lock.once(f"tracking:{deal.deal_id}", every * 3600.0 * 0.95):
-            await _sweep_generic(deal, "IN_TRANSIT", now, counts)
+            await _sweep_transit_silence(deal, now, counts)
             return
         try:
             from services.shield_link.service import poll_tracking  # type: ignore[import]
@@ -311,7 +318,42 @@ async def _sweep_in_transit(deal: Any, now: datetime, counts: dict[str, int]) ->
                 logger.info("DealWatcher: tracking → %s for deal %s", result.get("milestone"), deal.deal_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("DealWatcher: tracking poll failed for %s: %s", deal.deal_id, exc)
-    await _sweep_generic(deal, "IN_TRANSIT", now, counts)
+    await _sweep_transit_silence(deal, now, counts)
+
+
+async def _sweep_transit_silence(deal: Any, now: datetime, counts: dict[str, int]) -> None:
+    """A ship at sea sends nothing for weeks, and that is fine until its arrival date. Silence before
+    the departure, or after the arrival date, for longer than the stall SLA is a freight delay."""
+    from shared.orchestration import qc_schedule
+    order = None
+    try:
+        from services.shield_link.repository import get_repository as sl_repo  # type: ignore[import]
+        orders = [o for o in await sl_repo().list_by_deal(deal.deal_id)
+                  if o.order_type == "FREIGHT" and o.status not in ("CANCELLED", "FAILED")]
+        order = max(orders, key=lambda o: o.created_at) if orders else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("DealWatcher: freight orders of %s not read: %s", deal.deal_id, exc)
+    since = _aware(deal.updated_at)
+    if since is None:
+        return
+    if order is not None:
+        eta = qc_schedule.to_date(order.eta)
+        if order.last_milestone == "DEPARTED" and eta is not None and now.date() <= eta + timedelta(days=2):
+            return  # at sea, not late
+        heard = [_aware(order.last_milestone_at)]
+        for event in order.tracking_events or []:
+            try:
+                heard.append(_aware(datetime.fromisoformat(str(event.get("at") or "").replace("Z", "+00:00"))))
+            except ValueError:
+                continue
+        since = max([since, *(h for h in heard if h is not None)])
+    sla = _hours("DEAL_STALL_SLA_HOURS", 168.0)
+    if now - since >= timedelta(hours=sla) and await _emit_exception(
+        deal.deal_id, "IN_TRANSIT:stalled",
+        f"no news from the carrier for {(now - since).days} day(s)" + (f" (booking {order.ext_ref})" if order is not None else ""),
+        {"status": "IN_TRANSIT", "since": since.isoformat(), "category": "FREIGHT_DELAY"},
+    ):
+        counts["exceptions"] += 1
 
 
 async def _carrier_sync(deal: Any, counts: dict[str, int]) -> bool:
@@ -598,6 +640,15 @@ async def sweep_stalled_deals(now: datetime | None = None, *, data_jobs: bool = 
                 counts[f"standing_orders_{key}"] = value
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: standing orders failed: %s", exc)
+
+    # Export proceeds past RBI's time limit (realisation.py).
+    try:
+        from shared.orchestration import realisation
+        overdue = await _once("realisation_overdue", _DAY, realisation.raise_overdue)
+        if overdue:
+            counts["realisation_overdue"] = overdue
+    except Exception as exc:  # noqa: BLE001
+        logger.error("DealWatcher: export proceeds not checked: %s", exc)
 
     # Requests from the public page nobody confirmed, or refused, are deleted (buyer_requests.py).
     try:

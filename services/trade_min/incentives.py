@@ -19,6 +19,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from shared.reading import once_per_reading
+
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "export_incentives"
@@ -102,6 +104,7 @@ async def set_entry(entry: ExportIncentive) -> ExportIncentive:
     return entry
 
 
+@once_per_reading
 async def list_entries() -> list[ExportIncentive]:
     col = await _collection()
     if col is not None:

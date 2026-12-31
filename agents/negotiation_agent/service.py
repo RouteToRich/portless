@@ -1507,6 +1507,7 @@ async def finalize_agreement(
     session.updated_at = datetime.now(timezone.utc)
     await repo.save_session(session)
 
+    await _drop_open_drafts(session)
     if session.agreed_price:
         await _compute_realized_cms(session, repo)
     await _sync_deal_status(session)
@@ -1526,6 +1527,22 @@ async def finalize_agreement(
         "Negotiation %s finalized as AGREED at %s (operator-confirmed)",
         negotiation_id, session.agreed_price,
     )
+
+
+async def _drop_open_drafts(session: NegotiationSession) -> None:
+    """The price is agreed: a draft still waiting for approval offers another one. Close it, so
+    nobody sends it by mistake and it does not wait on the daily list for ever. Never raises."""
+    reason = "the price was agreed before this draft was sent"
+    try:
+        from services.hitl_approval.service import withdraw_pending  # type: ignore[import]
+        await withdraw_pending(session.deal_id, {"SEND_NEGOTIATION_EMAIL"}, reason)
+        emails = get_email_repository()
+        for draft in await emails.list_by_negotiation(session.negotiation_id):
+            if draft.status in (EmailStatus.DRAFT, EmailStatus.PENDING_APPROVAL) and draft.kind == "negotiation" and not draft.notice_kind:
+                await emails.save(draft.model_copy(update={
+                    "status": EmailStatus.REJECTED, "block_reason": reason, "updated_at": datetime.now(timezone.utc)}))
+    except Exception:  # noqa: BLE001
+        logger.warning("Open drafts of negotiation %s could not be closed", session.negotiation_id, exc_info=True)
 
 
 async def _provision_counterparty_orgs(session: NegotiationSession) -> None:

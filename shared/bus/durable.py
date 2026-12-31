@@ -22,7 +22,7 @@ from typing import Any
 
 from shared.domain.events import DomainEvent, EventTopic
 
-from .publisher import EventHandler, InProcessEventBus
+from .publisher import EventHandler, InProcessEventBus, turn
 
 logger = logging.getLogger(__name__)
 
@@ -99,8 +99,9 @@ class MongoEventBus(InProcessEventBus):
         self._running.add(key)
         mark = replaying.set(again)
         try:
-            with deal_scope(event.deal_id):
-                await handler(event)
+            async with turn(handler, event):
+                with deal_scope(event.deal_id):
+                    await handler(event)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Outbox: handler %s failed for %s (deal=%s, event_id=%s)",
                              name, event.topic.value, event.deal_id, event.event_id)

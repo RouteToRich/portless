@@ -80,8 +80,27 @@ async def _cb_release_supplier_payout(deal_id: str, payload: dict[str, Any]) -> 
     from services.escrow_guard.schemas import PayoutRequest  # type: ignore[import]
     allowed = {"deal_id", "payee_id", "amount", "currency", "description", "idempotency_key",
                "kind", "total_owed"}
-    result = await request_payout(PayoutRequest(**{k: v for k, v in payload.items() if k in allowed}))
+    from services.escrow_guard.service import InvalidDealState, MoneyDecisionInProgress  # type: ignore[import]
+    try:
+        result = await request_payout(PayoutRequest(**{k: v for k, v in payload.items() if k in allowed}))
+    except MoneyDecisionInProgress:
+        raise
+    except InvalidDealState:
+        await _ask_payout_again(deal_id)
+        raise
     return {"payout_id": result.payout_id, "status": result.status, "kind": result.kind}
+
+
+async def _ask_payout_again(deal_id: str) -> None:
+    """The approved amount is not payable any more (another payout went first): ask for what is."""
+    try:
+        from services.deals.service import get_deal  # type: ignore[import]
+        from shared.orchestration.continuations import _supplier_payout_gate
+        deal = await get_deal(deal_id)
+        if str(getattr(deal.status, "value", deal.status)) == "CLEARED":
+            await _supplier_payout_gate(deal, "PAYOUT_REFUSED")
+    except Exception as exc:  # noqa: BLE001 - the refusal itself is what the caller must hear
+        logger.warning("HITL: new payout gate for deal %s not opened: %s", deal_id, exc)
 
 
 async def _cb_file_customs(deal_id: str, payload: dict[str, Any]) -> dict | None:
@@ -393,7 +412,8 @@ async def _cb_refund_escrow(deal_id: str, payload: dict[str, Any]) -> dict | Non
     from services.escrow_guard.schemas import RefundRequest  # type: ignore[import]
     from services.escrow_guard.service import refund  # type: ignore[import]
 
-    result = await refund(payload["escrow_id"], RefundRequest(reason=payload.get("reason") or ""))
+    result = await refund(payload["escrow_id"], RefundRequest(
+        reason=payload.get("reason") or "", excess_only=bool(payload.get("excess_only"))))
     return {"escrow_id": payload["escrow_id"], "refunded_total": result.refunded_total, "status": result.status}
 
 

@@ -49,9 +49,23 @@ async def _wait_path(page: Any, want: str, negate: bool = False) -> None:
     raise AssertionError(f"on {_path(page)!r}, expected {'not ' if negate else ''}{want!r}")
 
 
-async def _visible(locator: Any) -> bool:
+async def _visible(locator: Any, timeout: int = 0) -> bool:
     try:
-        await locator.first.wait_for(state="visible", timeout=_TIMEOUT)
+        await locator.first.wait_for(state="visible", timeout=timeout or _TIMEOUT)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _gone(page: Any, locator: Any) -> bool:
+    """Not on the page once everything it asked for has arrived. One look too early would find a button
+    the next answer takes away, or miss one it brings."""
+    try:
+        await page.wait_for_load_state("networkidle", timeout=3000)
+    except Exception:  # noqa: BLE001 - a page that keeps asking is judged as it stands
+        pass
+    try:
+        await locator.first.wait_for(state="hidden", timeout=_TIMEOUT)
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -277,7 +291,7 @@ async def button_state(ctx: Ctx, console: Any, name: str, state: str) -> None:
     page = console.page
     btn = page.get_by_role("button", name=re.compile(re.escape(name), re.I))
     if state == "hidden":
-        assert not await btn.count() or not await btn.first.is_visible(), f"button {name!r} is shown"
+        assert await _gone(page, btn), f"button {name!r} is shown"
         return
     assert await _visible(btn), f"no button {name!r}"
     if state == "enabled":
@@ -296,7 +310,7 @@ def _toasts(page: Any) -> Any:
 async def toast_says(ctx: Ctx, console: Any, text: str) -> None:
     page = console.page
     loc = _toasts(page).filter(has_text=re.compile(re.escape(_text(ctx, text)), re.I))
-    assert await _visible(loc), f"no toast saying {text!r}; toasts: {await _toasts(page).all_inner_texts()}"
+    assert await _visible(loc, 3 * _TIMEOUT), f"no toast saying {text!r}; toasts: {await _toasts(page).all_inner_texts()}"
 
 
 @ui(r"a toast is shown")
@@ -361,7 +375,7 @@ async def deal_escrow_state(ctx: Ctx, alias: str, state: str) -> None:
 @ui(r'the button "([^"]+)" is not shown')
 async def button_not_shown(ctx: Ctx, console: Any, name: str) -> None:
     btn = console.page.get_by_role("button", name=re.compile(re.escape(name), re.I))
-    assert not await btn.count() or not await btn.first.is_visible(), f"button {name!r} is shown"
+    assert await _gone(console.page, btn), f"button {name!r} is shown"
 
 
 @ui(r'I click "([^"]+)" with an empty reason')

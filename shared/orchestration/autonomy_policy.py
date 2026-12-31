@@ -396,7 +396,7 @@ def resolve_gate(
     """Everything a caller needs to create the approval for *action*.
 
     ``amount`` (USD) and ``conditions_ok`` only matter for money-moving actions:
-    at or below the value threshold, with the preconditions met, the gate is
+    below the value threshold, with the preconditions met, the gate is
     created at L2 even though the money ceiling would otherwise cap it at L1.
     """
     level, source = _resolve_level_with_source(action, deal)
@@ -404,7 +404,7 @@ def resolve_gate(
     applied = False
     if (
         threshold is not None and amount is not None and conditions_ok
-        and 0 < float(amount) <= threshold and _LEVEL_RANK[level] < _LEVEL_RANK["L2"]
+        and 0 < float(amount) < threshold and _LEVEL_RANK[level] < _LEVEL_RANK["L2"]
     ):
         level, source, applied = "L2", "value_threshold", True
         logger.info(

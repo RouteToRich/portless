@@ -89,6 +89,11 @@ class EscrowHoldRecord(Remembering):
     overpaid: float | None = None
     """``funded_amount − amount`` when the buyer paid more than the PI (DEF-15): the PO gate
     carries ``escrow_overpaid`` and an operator returns the excess through the provider."""
+    excess_refunded: float = 0.0
+    """The part of ``funded_amount`` above the PI that went back to the buyer; the order itself keeps its money."""
+    money_claim: str | None = None
+    money_claim_at: datetime | None = None
+    """Held for the moment one refund or payout is decided, so two of them never count the same money."""
     released_at: datetime | None = None
     settled_at: datetime | None = None
     """Set when every tranche has left the escrow (money side of the trade closed)."""
@@ -245,6 +250,8 @@ class DisputeEscrowRequest(BaseModel):
 class RefundRequest(BaseModel):
     """Refund the undisbursed balance to the buyer (dispute / failure path)."""
     reason: str = ""
+    excess_only: bool = False
+    """Only what the buyer paid above the PI goes back; the order goes on."""
     approval_id: str | None = None
     """The approved REFUND_ESCROW gate this call carries out (HTTP retry only)."""
     requested_by: str | None = None

@@ -58,8 +58,9 @@ def add(*, now: datetime | None = None, **amounts: float) -> None:
     if col is None:
         return
     try:
-        task = asyncio.get_running_loop().create_task(
-            col.update_one({"_id": day}, {"$inc": inc, "$set": {"day": day}}, upsert=True))
+        asyncio.get_running_loop()
+        # ensure_future, not create_task: the real driver answers with a Future, the test double with a coroutine
+        task = asyncio.ensure_future(col.update_one({"_id": day}, {"$inc": inc, "$set": {"day": day}}, upsert=True))
         _tasks.add(task)
         task.add_done_callback(lambda t: (_tasks.discard(t), t.cancelled() or t.exception()))
     except RuntimeError:

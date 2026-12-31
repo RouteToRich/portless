@@ -243,7 +243,12 @@ def main() -> int:
     parser.add_argument("--replay-run", default="", help="play the journeys again with the counterparty replies "
                         "recorded by this earlier run (deterministic re-run of a failing journey)")
     args = parser.parse_args()
+    guard = prepare(args.run_id)
+    return asyncio.run(_run(args, guard))
 
+
+def prepare(run_id: str) -> NetworkGuard:
+    """The process is made safe and its settings are those of the catalogue, before the app is imported."""
     assert_isolated()
     guard = NetworkGuard()
     guard.install()
@@ -266,9 +271,9 @@ def main() -> int:
     os.environ.setdefault("DEALMAKER_STORAGE_DIR", str(work / "dealmaker"))
     os.environ.setdefault("DOCUGEN_STORAGE_DIR", str(work / "docugen"))
     os.chdir(work)  # a relative env_file=".env" finds nothing here
-    logging.basicConfig(level=getattr(logging, os.getenv("AUTOMATION_LOG_LEVEL", "WARNING").upper(), logging.WARNING), filename=str(work / f"{args.run_id}.log"), filemode="w",
+    logging.basicConfig(level=getattr(logging, os.getenv("AUTOMATION_LOG_LEVEL", "WARNING").upper(), logging.WARNING), filename=str(work / f"{run_id}.log"), filemode="w",
                         format="%(levelname)s %(name)s: %(message)s", encoding="utf-8")
-    return asyncio.run(_run(args, guard))
+    return guard
 
 
 if __name__ == "__main__":

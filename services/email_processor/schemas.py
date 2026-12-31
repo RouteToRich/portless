@@ -102,6 +102,8 @@ class InboundRawEmail(BaseModel):
 
 class MappingResult(BaseModel):
     negotiation_id: str | None = None
+    closed_negotiation_id: str | None = None
+    """The e-mail answers a negotiation that already ended (FAILED / ESCALATED): a person reads it."""
     rfq_id: str | None = None
     """Set when the e-mail is a supplier's reply to an ``[RFQ:<id>]`` request
     (sourcing stage) rather than a negotiation round."""

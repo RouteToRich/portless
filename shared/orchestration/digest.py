@@ -164,6 +164,8 @@ async def build_digest(now: datetime | None = None) -> dict[str, Any]:
             items += [{"exception_id": r.exception_id, "deal_id": r.deal_id, "status": st,
                        "category": r.category.value if r.category else None,
                        "age_hours": _hours_since(r.raised_at, now)} for r in recs]
+            out["reconciliation_breaks"] = sorted(set(out.get("reconciliation_breaks") or []) | {
+                r.deal_id for r in recs if str((getattr(r, "context", None) or {}).get("stage") or "").startswith("RECONCILIATION:")})
         out["exceptions"] = {"open_total": sum(counts.values()), "by_status": counts,
                              "items": sorted(items, key=lambda i: -(i["age_hours"] or 0))[:20]}
     except Exception as exc:  # noqa: BLE001
@@ -383,6 +385,10 @@ def render_digest_text(d: dict[str, Any]) -> str:
         lines.append(f"REGULATORY NOTICES ({len(hits)}): " + "; ".join(
             f"{h.get('source')}: {h.get('title', '')[:80]} → {', '.join(h.get('hs_codes') or h.get('products') or [])}"
             for h in hits[:5]))
+    breaks = d.get("reconciliation_breaks") or []
+    if breaks:
+        lines.append(f"! RECONCILIATION BREAKS ({len(breaks)} deal(s), our books against the provider's): " + ", ".join(breaks[:8])
+                     + (f" and {len(breaks) - 8} more" if len(breaks) > 8 else ""))
     fo = d.get("fees_over") or []
     if fo:
         lines.append(f"FEES ABOVE THE PRICE ({len(fo)} deal(s)): " + ", ".join(

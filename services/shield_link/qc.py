@@ -45,6 +45,7 @@ from shared.domain.events import EventTopic
 from .repository import get_repository
 from .schemas import (
     DealQcResponse,
+    QcNotReadyRequest,
     QcOrderView,
     QcRescheduleRequest,
     QcStatusUpdateRequest,
@@ -249,9 +250,11 @@ async def _apply_update(
         return {"status": "ok", "result": "PENDING", "deal_id": tpo.deal_id, "documents": len(docs)}
 
     update.update({"status": "COMPLETED" if result == "PASS" else "FAILED", "qc_completed_at": now})
+    loading = loading or {}
+    # kept on the order: the deal's new status is announced before the result itself, without these facts
+    update["provider_payload"] = {**(tpo.provider_payload or {}), "result_loading": loading, "result_notes": notes}
     updated = tpo.model_copy(update=update)
     await repo.save(updated)
-    loading = loading or {}
     ext_ref = tpo.ext_ref or tpo.tpo_id
     if (tpo.inspection_type or "PSI") != "PSI":
         # DUPRO / PEO: a phase result — the deal stays where it is; the PSI
@@ -486,3 +489,29 @@ async def reschedule(tpo_id: str, req: QcRescheduleRequest) -> Any:
         deal_id=tpo.deal_id, provider=tpo.provider, goods_ready_date=new_date.isoformat() if new_date else None,
         inspection_date=req.inspection_date, idempotency_key=f"qc-reschedule-{tpo.tpo_id}-{req.inspection_date}",
     ), reinspection=True, previous=tpo)
+
+
+async def goods_not_ready(tpo_id: str, req: QcNotReadyRequest) -> dict[str, Any]:
+    """The inspector came and could not inspect. The visit is still paid (``wasted_visit`` keeps its fee
+    in the deal's costs), the supplier says when the goods are ready, and that date books the next visit."""
+    from shared.orchestration import qc_schedule, supplier_commitment
+
+    from .service import InvalidDealState
+    tpo = await _find(tpo_id)
+    if tpo.qc_result in ("PASS", "FAIL") or tpo.status in _TERMINAL:
+        raise InvalidDealState(tpo.deal_id, f"QC order {tpo.status}", "an open inspection booking")
+    ready = qc_schedule.to_date(req.new_ready_date) if req.new_ready_date else None
+    if req.new_ready_date and ready is None:
+        raise InvalidDealState(tpo.deal_id, f"new_ready_date {req.new_ready_date!r}", "a date (YYYY-MM-DD)")
+    payload = {**(tpo.provider_payload or {}), "wasted_visit": True}
+    if req.fee_usd is not None:
+        payload["fee_usd"] = req.fee_usd
+    await get_repository().save(tpo.model_copy(update={
+        "status": "CANCELLED", "provider_status": CANCELLED, "provider_payload": payload, "updated_at": _now(),
+        "status_history": _history(tpo, CANCELLED, "goods_not_ready", notes=req.notes),
+    }))
+    booked = await supplier_commitment.goods_were_not_ready(tpo.deal_id, tpo.tpo_id, ready)
+    from shared.orchestration import qc_status
+    await qc_status.sync(tpo.deal_id)
+    return {"status": "booked" if booked is not None else "waiting_for_the_date", "deal_id": tpo.deal_id, "tpo_id": tpo.tpo_id,
+            "new_tpo_id": getattr(booked, "tpo_id", None), "inspection_date": getattr(booked, "inspection_date", None)}

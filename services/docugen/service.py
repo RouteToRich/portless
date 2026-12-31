@@ -304,7 +304,7 @@ def _freight_split(f: dict, total_value: float) -> tuple[float | None, float | N
 
 async def _invoice_ref(deal_id: str) -> str | None:
     docs = await get_repository().list_by_deal(deal_id)
-    cis = [d for d in docs if d.doc_type == DocumentType.COMMERCIAL_INVOICE and d.status == "RENDERED"]
+    cis = [d for d in docs if d.doc_type == DocumentType.COMMERCIAL_INVOICE and d.status == "RENDERED" and not d.replaced_by]
     return cis[-1].doc_id if cis else None
 
 
@@ -544,6 +544,20 @@ _TEMPLATE_MAP: dict[DocumentType, str] = {k: v[0] for k, v in _SPECS.items()}
 # Public API
 # ---------------------------------------------------------------------------
 
+_ONE_PER_SHIPMENT = (DocumentType.COMMERCIAL_INVOICE, DocumentType.PACKING_LIST, DocumentType.CERTIFICATE_OF_ORIGIN,
+                     DocumentType.SDF, DocumentType.SHIPPING_BILL)
+
+
+async def _replace_older(new: DocumentRecord) -> None:
+    """Customs and the bank must see one invoice per shipment: the one issued last."""
+    if new.doc_type not in _ONE_PER_SHIPMENT:
+        return
+    repo = get_repository()
+    for old in await repo.list_by_deal(new.deal_id):
+        if old.doc_type == new.doc_type and old.doc_id != new.doc_id and old.status == "RENDERED" and not old.replaced_by:
+            await repo.save(old.model_copy(update={"replaced_by": new.doc_id}))
+
+
 async def generate_document(req: GenerateDocumentRequest) -> DocumentResponse:
     """Render a trade document from a Jinja2 template and persist the record.
 
@@ -616,6 +630,7 @@ async def generate_document(req: GenerateDocumentRequest) -> DocumentResponse:
             "draft_reasons": draft_reasons,
         })
         await repo.save(rendered)
+        await _replace_older(rendered)
 
     except Exception as exc:
         failed = pending.model_copy(update={"status": "FAILED"})

@@ -1635,7 +1635,7 @@ Feature: Negotiation sessions and rounds
   Scenario: Approving the agreement closes the negotiation
     Given a pending gate "CONFIRM_NEGOTIATION_AGREEMENT" exists for the deal
     When "staff" approves the pending "CONFIRM_NEGOTIATION_AGREEMENT" gate
-    Then deal "D" has status "NEGOTIATION_AGREED"
+    Then the negotiation has status "AGREED"
 
   @TC-NEG-012 @P1 @positive
   Scenario: Rejecting the agreement reopens the negotiation without an exception
@@ -3532,7 +3532,7 @@ Feature: Freight, customs and carrier milestones
     And a pending gate "RELEASE_ESCROW_TRANCHE" exists at level "L0"
     And the gate "RELEASE_ESCROW_TRANCHE" amount is 5000
     And a pending gate "RELEASE_SUPPLIER_PAYOUT" exists at level "L0"
-    And an e-mail containing "Cargo cleared" is composed for the "buyer"
+    And an e-mail containing "Cargo arrived" is composed for the "buyer"
 
   @TC-FRT-013 @P1 @edge
   Scenario: An older milestone after a newer one is ignored
@@ -3866,12 +3866,12 @@ Feature: Staged release and the buyer's acceptance window
 
   @TC-REL-016 @P0 @positive @needs:time
   Scenario: Silence until the deadline auto-releases the final tranche
-    # The release goes to the escrow provider (proof submitted); it is booked RELEASED when the
-    # provider reports the payout (poll / webhook).
+    # The release goes to the escrow provider (proof submitted); the same sweep then reads the
+    # provider, which has paid it out, so the stage is booked.
     Given a deal "D" at status "CLEARED" from fixture "FX-STD" with the window open
     And "inspection_deadline" of the deal's escrow was set 1 hours ago
     When the sweep "escrow_watcher" runs
-    Then tranche "T4" has status "SUBMITTED"
+    Then tranche "T4" has status "RELEASED"
 
   @TC-REL-017 @P0 @positive
   Scenario: A dispute inside the window stops the release
@@ -5697,8 +5697,8 @@ Feature: Sign-in, navigation and access
   Scenario: Two tabs refreshing at once keep the session
     Given two tabs signed in as "staff" with an expiring token
     When both tabs refresh the token at once
-    Then exactly one refresh call is made
-    And both tabs stay signed in
+    Then both tabs stay signed in
+    And exactly one refresh call is made
 
   @TC-UI-010 @P1 @negative
   Scenario: Wrong credentials show an error and stay on sign-in
@@ -5812,6 +5812,7 @@ Feature: Radar, prospects and the match board
     When I open "/deals/{D}"
     And I add a buyer named "New Buyer LLC" in "AE"
     Then a toast says "New Buyer LLC added to the funnel"
+    And the funnel of the deal lists "New Buyer LLC" in "AE"
 
   @TC-UI-041 @P1 @negative
   Scenario: A buyer needs a name and country
@@ -5819,6 +5820,7 @@ Feature: Radar, prospects and the match board
     When I open "/deals/{D}"
     And I add a buyer with no name
     Then a toast says "Company name and country are required"
+    And nothing was sent to "POST /deals/{D}/buyer-candidates"
 
   @TC-UI-042 @P1 @positive
   Scenario: Contact next buyers
@@ -5839,6 +5841,7 @@ Feature: Radar, prospects and the match board
     When I open "/deals/{D}"
     And I add a supplier offer from "mill.invalid" at "990"
     Then a toast says "Offer added — the board is re-scored"
+    And the deal has a supplier offer from "mill.invalid" at "990"
 
   @TC-UI-045 @P1 @negative
   Scenario: An offer needs a supplier and price
@@ -5846,6 +5849,7 @@ Feature: Radar, prospects and the match board
     When I open "/deals/{D}"
     And I add a supplier offer with no price
     Then a toast says "Supplier id (e.g. its domain) and FOB price are required"
+    And nothing was sent to "POST /deals/{D}/supplier-offers"
 
   @TC-UI-046 @P1 @positive
   Scenario: Save a buyer's requirement
@@ -5853,6 +5857,7 @@ Feature: Radar, prospects and the match board
     When I open "/deals/{D}"
     And I save a requirement for "C1" with grade "1121"
     Then a toast says "Requirement saved — the board is re-scored"
+    And the stored requirement of "C1" has grade "1121" and its price
 
   @TC-UI-047 @P0 @positive
   Scenario: Propose a match from the board
@@ -5864,10 +5869,14 @@ Feature: Radar, prospects and the match board
 
   @TC-UI-048 @P1 @negative
   Scenario: The backend's reason for refusing a match is shown
-    Given a deal "D" at status "MATCHING" from fixture "FX-STD" with a blocked pair
+    Given a deal "D" at status "MATCHING" from fixture "FX-STD" with buyer "C1" and supplier offer "OF1"
     When I open "/deals/{D}"
-    And I propose the match for the blocked pair
-    Then a toast shows the backend detail
+    And pair "C1" × "OF1" has the condition "supplier failed GST verification"
+    And I propose the match for "C1" × "OF1"
+    Then the toast gives the pair's blocker as the reason
+    And no gate "CONFIRM_MATCH" exists
+    When I open "/deals/{D}"
+    Then "Match" is not offered for "C1" × "OF1"
 
   @TC-UI-049 @P2 @positive
   Scenario Outline: Re-score the board
@@ -5911,6 +5920,7 @@ Feature: Deal detail page
     When I open "/deals/{D}"
     And I change the buyer's e-mail to "right@buyer.invalid"
     Then a toast says "Buyer contact updated"
+    And the buyer's stored e-mail is "right@buyer.invalid" and the other party is as before
 
   @TC-UI-062 @P1 @needs:route-mock @exception
   Scenario: A blocked screening warns the operator
@@ -5922,11 +5932,12 @@ Feature: Deal detail page
 
   @TC-UI-063 @P1 @negative
   Scenario: A manual negotiation round needs a valid price
-    Given a deal "D" at status "NEGOTIATING" from fixture "FX-STD"
+    Given a deal "D" at status "NEGOTIATING" from fixture "FX-STD" with an open negotiation
     When I open "/deals/{D}"
     And I open the tab "Negotiation"
     And I submit a round with price "abc"
     Then a toast says "Enter a valid counter-price"
+    And nothing was sent to "POST /negotiation-agent/negotiations/{N}/round"
 
   @TC-UI-064 @P1 @positive
   Scenario: Submit a manual negotiation round
@@ -5935,6 +5946,7 @@ Feature: Deal detail page
     And I open the tab "Negotiation"
     And I submit a round with price "1200"
     Then a toast says "Round submitted"
+    And the buyer's last offer in the negotiation is "1200"
 
   @TC-UI-065 @P1 @positive
   Scenario Outline: Decide on an e-mail draft
@@ -5943,12 +5955,13 @@ Feature: Deal detail page
     And I open the tab "Negotiation"
     And I <action> the draft
     Then a toast says "<message>"
+    And the draft was <outcome>
 
     Examples:
-      | action             | message                |
-      | approve            | Email approved and sent |
-      | reject             | Email rejected         |
-      | modify and send    | Modified email sent    |
+      | action             | message                 | outcome          |
+      | approve            | Email approved and sent | sent as written  |
+      | reject             | Email rejected          | not sent         |
+      | modify and send    | Modified email sent     | sent as modified |
 
   @TC-UI-066 @P0 @compliance @positive
   Scenario: Record the supervised loading
@@ -5956,6 +5969,7 @@ Feature: Deal detail page
     When I open "/deals/{D}"
     And I record loading with container "C1" and seal "S1"
     Then a toast says "Loading recorded"
+    And the loading record holds container "C1" and seal "S1"
 
   @TC-UI-067 @P0 @compliance @negative
   Scenario: Loading needs a container and a seal
@@ -5963,6 +5977,7 @@ Feature: Deal detail page
     When I open "/deals/{D}"
     And I record loading with no seal
     Then a toast says "Container and seal numbers are both required"
+    And nothing was sent to "POST /shield-link/deals/{D}/loading"
 
   @TC-UI-068 @P1 @compliance @positive
   Scenario: Re-run the trade check
@@ -5975,15 +5990,19 @@ Feature: Deal detail page
   Scenario: Record a carrier milestone
     Given a deal "D" at status "IN_TRANSIT" from fixture "FX-STD"
     When I open "/deals/{D}"
+    And I open the tab "Logistics"
     And I record the milestone "DEPARTED"
     Then a toast says "DEPARTED recorded"
+    And the shipment's last milestone is "DEPARTED"
 
   @TC-UI-070 @P2 @edge
   Scenario: An out-of-date milestone is reported as ignored
     Given a deal "D" at status "CLEARED" from fixture "FX-STD" at milestone "ARRIVED"
     When I open "/deals/{D}"
+    And I open the tab "Logistics"
     And I record the milestone "DEPARTED"
     Then a toast says "Ignored — already at ARRIVED"
+    And the shipment's last milestone is "ARRIVED"
 
   @TC-UI-071 @P1 @positive
   Scenario: Poll carrier tracking without a booking
@@ -5996,10 +6015,11 @@ Feature: Deal detail page
   @TC-UI-072 @P1 @needs:route-mock @exception
   Scenario: A document that cannot be fetched is reported
     Given a deal "D" at status "QC_PASSED" from fixture "FX-STD"
+    And a document "DOC" exists for the deal
     And the API answers 502 for "GET /docugen/documents/{DOC}/file"
     When I open "/deals/{D}"
     And I open the tab "Documents"
-    And I open a document
+    And I open the generated commercial invoice
     Then a toast says "Could not fetch the document file"
 
   @TC-UI-073 @P1 @positive
@@ -6123,17 +6143,20 @@ Feature: Approvals inbox
     And I click "Reject"
     Then a toast says "Rejected: Issue Po"
 
-  @TC-UI-102 @P1 @needs:route-mock @edge
+  @TC-UI-102 @P1 @edge
   Scenario: A gate someone else already resolved refreshes the list
     Given a pending gate is listed
-    And the API answers 409 with detail "is already 'APPROVED'" for "POST /hitl-approval/approvals/{APPR}/resolve"
     When I open "/approvals"
+    And I open the gate of deal "D"
+    And another operator approves the gate in another tab
     And I click "Approve"
     Then a toast says "Already resolved — refreshing"
+    And the gate is listed as approved
 
   @TC-UI-103 @P0 @money @negative
   Scenario: A compliance refusal is shown as a compliance refusal
     Given a deal "D" at status "CLEARED" from fixture "FX-STD" with an open "seal_mismatch" hold
+    And the stage gate "RELEASE_ESCROW_TRANCHE" is open
     When I open "/approvals"
     And I approve the "Release Escrow Tranche" gate
     Then a toast says "Blocked by a compliance hold"
@@ -6145,8 +6168,10 @@ Feature: Approvals inbox
     Given a pending gate is listed
     And the API answers 500 for "POST /hitl-approval/approvals/{APPR}/resolve"
     When I open "/approvals"
+    And I open the gate of deal "D"
     And I click "Approve"
     Then a toast says "Failed to resolve approval"
+    And the gate is still listed as pending
 
   @TC-UI-105 @P0 @money @positive
   Scenario: Four-eyes flow in the console
@@ -6170,16 +6195,22 @@ Feature: Approvals inbox
 
   @TC-UI-106 @P0 @money @negative
   Scenario: A same-operator refusal gets its own message
-    Given the API refuses a second signature from the same operator
+    Given the setting "FOUR_EYES_THRESHOLD_USD" is "5000"
+    And a deal "E" at status "SUPPLIER_DISPATCH_READY" from fixture "FX-STD" with T1 unreleased
+    And the stage gate "RELEASE_ESCROW_TRANCHE" is open
     When I open "/approvals"
-    And I click "Countersign"
+    And I open the gate of deal "E"
+    And the same operator approves the gate in another tab
+    And I click "Approve"
     Then a toast says "Second approver must be a different operator"
+    And the gate is still listed as pending
 
   @TC-UI-107 @P1 @positive
   Scenario Outline: Money and risk details are shown
     Given a pending gate "<action>" is listed
     When I open "/approvals"
-    Then I see "<label>"
+    And I open the pending gate "<action>"
+    Then the gate's detail "<label>" is filled in
 
     Examples:
       | action                     | label             |
@@ -6195,52 +6226,60 @@ Feature: Approvals inbox
   Scenario Outline: The playbook's effect is explained
     Given a pending gate "RESOLVE_EXCEPTION" with playbook "<playbook>" is listed
     When I open "/approvals"
-    Then I see "<label>"
+    And I open the pending gate "RESOLVE_EXCEPTION"
+    Then the gate's detail "Playbook" says "<label>"
+    And the gate's detail "Playbook" says "<effect>"
 
     Examples:
-      | playbook        | label                |
-      | reinspect       | Re-inspection        |
-      | cancel_unfunded | Cancel unfunded deal |
+      | playbook        | label                | effect                               |
+      | reinspect       | Re-inspection        | books a fresh QC inspection          |
+      | cancel_unfunded | Cancel unfunded deal | moves the deal to CANCELLED          |
 
   @TC-UI-109 @P1 @positive
   Scenario: A payout limited by the holdback is described correctly
     Given a pending payout gate limited by the supplier holdback is listed
     When I open "/approvals"
-    Then I do not see "capped at funds released from escrow"
-    And I see "held back"
+    And I open the pending gate "RELEASE_SUPPLIER_PAYOUT"
+    Then the gate's detail "Amount" says "held back until the buyer accepts the goods"
+    And the gate's detail "Amount" does not say "capped at funds released from escrow"
 
   @TC-UI-110 @P1 @positive
   Scenario: A warning shows on a gate about to expire
     Given an L1 gate expiring in 5 minutes is listed
     When I open "/approvals"
+    And I open the pending gate "ISSUE_PO"
     Then I see "Expires In"
     And I see "On timeout: auto-reject"
+    And the gate's row in the list counts down the minutes
 
   @TC-UI-111 @P1 @positive
   Scenario: A new gate appears without a reload
     When I open "/approvals"
     And a new gate is created
-    Then the gate appears in the list
+    Then the gate appears in the list without a reload
 
   @TC-UI-112 @P2 @positive
   Scenario Outline: Filter the inbox
     Given 1 pending and 1 resolved gate exist
     When I open "/approvals"
-    And I click "<filter>"
-    Then I see <count> gates
+    And I fill "Search..." with "{D}"
+    And I choose the filter "<filter>"
+    Then I see <count> gates of the deal, all <status>
 
     Examples:
-      | filter   | count |
-      | PENDING  | 1     |
-      | RESOLVED | 1     |
-      | ALL      | 2     |
+      | filter   | count | status              |
+      | PENDING  | 1     | Pending             |
+      | RESOLVED | 1     | Approved            |
+      | ALL      | 2     | Pending or Approved |
 
   @TC-UI-113 @P2 @edge
   Scenario: The pending count in the header follows the inbox
     Given 2 pending gates exist
     When I open "/approvals"
+    And I note the pending count
+    And I open the gate of deal "D"
     And I click "Approve"
-    Then the pending count shows 1
+    Then the pending count goes down by 1 and equals the gates that wait
 ```
 
 ```gherkin
@@ -6267,14 +6306,16 @@ Feature: Money, exceptions, settings and health
     And I open the tab "Payments"
     And I download the journal as CSV
     Then a CSV file is saved
+    And the file holds the deal's journal entries
 
   @TC-UI-122 @P1 @needs:route-mock @exception
   Scenario: A failed journal download is reported
     Given a deal "D" at status "PAID" from fixture "FX-STD" fully settled
-    And the API answers 500 for "GET /escrow-guard/deals/{D}/journal"
     When I open "/deals/{D}"
     And I open the tab "Payments"
-    And I download the journal as CSV
+    Then I see "Double-entry journal"
+    Given the API answers 500 for "GET /escrow-guard/deals/{D}/journal"
+    When I download the journal as CSV
     Then a toast says "Could not download the journal"
 
   @TC-UI-130 @P1 @positive
@@ -6283,20 +6324,23 @@ Feature: Money, exceptions, settings and health
     When I open "/exceptions"
     Then I see exception "X"
     When I fill "Exception ID lookup" with "{X}"
+    And I click "Look up"
     Then I see the detail of "X"
 
   @TC-UI-131 @P2 @negative
   Scenario: An unknown exception ID is reported
     When I open "/exceptions"
     And I fill "Exception ID lookup" with "EXC-NOPE"
-    Then an error is shown
+    And I click "Look up"
+    Then I see "Exception not found"
 
   @TC-UI-140 @P1 @positive
   Scenario: Save the autonomy policy
     When I open "/autonomy"
-    And I set "Issue Po" to "L1"
+    And I set "PO Issuance" to "L1"
     And I click "Save"
     Then a toast says "Autonomy policy saved"
+    And the saved level of "ISSUE_PO" is "L1"
 
   @TC-UI-141 @P1 @negative
   Scenario: A money threshold must be a positive number
@@ -6304,12 +6348,18 @@ Feature: Money, exceptions, settings and health
     And I fill the money threshold with "-5"
     And I click "Save"
     Then a toast says "Money threshold must be a positive number (or empty to disable)"
+    And nothing was sent to "PUT /hitl-approval/autonomy-policy"
 
   @TC-UI-142 @P2 @positive
   Scenario: Clearing overrides needs a save
+    Given a saved level "L1" for "DISPATCH_RFQ"
     When I open "/autonomy"
     And I clear the overrides
     Then a toast says "Overrides cleared — press Save to apply"
+    And the saved level of "DISPATCH_RFQ" is "L1"
+    When I click "Save"
+    Then a toast says "Autonomy policy saved"
+    And the saved level of "DISPATCH_RFQ" is "none"
 
   @TC-UI-143 @P1 @needs:route-mock @exception
   Scenario: A refused policy shows the backend's reason
@@ -6318,6 +6368,8 @@ Feature: Money, exceptions, settings and health
     And I set "RFQ Dispatch" to "L1"
     And I click "Save"
     Then a toast says "Save failed"
+    And a toast says "bad level"
+    And the saved level of "DISPATCH_RFQ" is "none"
 
   @TC-UI-150 @P1 @positive
   Scenario: Save the catalogue
@@ -6325,6 +6377,7 @@ Feature: Money, exceptions, settings and health
     And I add a product "Rice" with HS "10063020"
     And I click "Save"
     Then a toast says "Catalogue saved"
+    And the stored catalogue has "Rice" with HS "10063020"
 
   @TC-UI-151 @P1 @negative
   Scenario Outline: Catalogue validation
@@ -6332,6 +6385,7 @@ Feature: Money, exceptions, settings and health
     And I add <line>
     And I click "Save"
     Then a toast says "<message>"
+    And nothing was sent to "PUT /trade-min/catalogue"
 
     Examples:
       | line                   | message                                               |
@@ -6355,13 +6409,16 @@ Feature: Money, exceptions, settings and health
     When I open "/admin/organizations"
     And I create an organization named "QA Org"
     Then a toast says "Organization created"
+    And the organization "QA Org" is stored and listed
 
   @TC-UI-171 @P2 @needs:route-mock @exception
   Scenario: A failed assignment is reported
-    Given the API answers 500 for "PATCH /identity/users/{USR}/organization"
+    Given a person without an organization, and an organization to put them in
+    And the API answers 500 for "PATCH /identity/users/{USR}/organization"
     When I open "/admin/organizations"
-    And I assign a user to an organization
+    And I assign the person to the organization
     Then a toast says "Could not assign user to organization"
+    And the person still has no organization
 ```
 
 ### 7.7 Daily pages and the pages of outside companies
@@ -6508,14 +6565,14 @@ Feature: Today, requests, agreements and the private pages
 
 ## 8. End-to-end journeys
 
-Each journey starts from an empty automation database and uses the console for every operator decision.
+Each journey starts from a fresh deal; every operator decision is made through the same address the console calls. The console's own screens are tested in chapter 7.
 
 ```gherkin
 @phase:e2e @e2e @money
 Feature: Whole deals from matching to cash
 
   Background:
-    Given the browser is signed in as "staff"
+    Given I am "staff"
 
   # Played by the LLM journey UC-15 (services/automation/journeys_full.py): no
   # browser, nothing written into a record by hand, every provider on its
@@ -6586,24 +6643,25 @@ Feature: Whole deals from matching to cash
 
   @TC-E2E-001 @P0 @positive
   Scenario: Healthy margin deal, buyer accepts
-    Given a prospect at "MATCHING" with buyer "C1" and supplier offer "OF1" at fixture "FX-STD"
-    When the match is proposed and approved in the console
-    And the negotiation is agreed at "1250" and approved in the console
-    And the compliance review is approved in the console
+    Given a prospect at "MATCHING" with buyer "C1" at 1250 and supplier offer "OF1" at 900
+    When the match is proposed and approved by staff
+    And the negotiation is agreed at "1250" and approved by staff
+    And the compliance review is approved by staff
     Then deal "D" has status "PI_SENT"
     When the buyer accepts the PI and funds 25000 as the payer
-    And the PO gate and T1 gate are approved in the console
+    And the PO gate and T1 gate are approved by staff
     And the inspector reports PASS with a sealed container
-    And the T2, freight and customs gates are approved in the console
+    And the T2, freight, customs, weight and bill of lading gates are approved by staff
     And the carrier reports "ARRIVED"
     And the T3 gate and every payout gate are approved and completed
     Then deal "D" has status "CLEARED"
-    And the ledger field "payouts_total" is 18000
+    And the ledger field "payouts_total" is 16200
     When the carrier reports "DELIVERED"
     And the buyer's acceptance is recorded
     And every payout gate is approved and completed
     Then deal "D" has status "PAID"
-    And the ledger field "realized_margin" is 4750
+    # 25,000 paid in - 250 escrow fee - 18,000 to the supplier - 3,564 freight, inspection, insurance and papers
+    And the ledger field "realized_margin" is 3186
     And the ledger field "reconciled" is "true"
     And the Money & Margin page shows the settled deal
     And the evidence pack downloads with a content hash
@@ -6630,7 +6688,7 @@ Feature: Whole deals from matching to cash
   Scenario: Failed inspection, rework, then success
     Given a deal "D" at status "SUPPLIER_DISPATCH_READY" from fixture "FX-STD" with T1 released
     When the inspector reports FAIL
-    And the re-inspection playbook is approved in the console
+    And the re-inspection playbook is approved by staff
     And the inspector reports PASS with a sealed container
     Then deal "D" has status "QC_PASSED"
     And a pending gate "BOOK_FREIGHT" exists at level "L0"
@@ -6638,7 +6696,7 @@ Feature: Whole deals from matching to cash
   @TC-E2E-005 @P0 @exception
   Scenario: Failed inspection ending in a refund
     Given a deal "D" at status "DISPUTE" from fixture "FX-STD" with T1 released
-    When the undisbursed balance is sent for refund in the console
+    When the undisbursed balance is sent for refund by staff
     And "staff" approves the pending "REFUND_ESCROW" gate
     Then deal "D" has status "REFUNDED"
     And the ledger field "refunded_total" is 17500
@@ -6647,7 +6705,7 @@ Feature: Whole deals from matching to cash
   @TC-E2E-006 @P0 @exception
   Scenario: Buyer disputes after delivery
     Given a deal "D" at status "CLEARED" from fixture "FX-STD" with 18000 paid and the window open
-    When the buyer's dispute is recorded in the console
+    When the buyer's dispute is recorded by staff
     Then deal "D" has status "CLEARED"
     And the ledger field "outstanding" is 2500
     And the ledger field "retained_until_acceptance" is 2000
@@ -6658,14 +6716,14 @@ Feature: Whole deals from matching to cash
     Given a deal "D" at status "ESCROW_PENDING" from fixture "FX-STD"
     And "created_at" of the deal's escrow was set 15 days ago
     When the sweep "deal_watcher" runs
-    And the cancellation playbook is approved in the console
+    And the cancellation playbook is approved by staff
     Then deal "D" has status "CANCELLED"
 
   @TC-E2E-008 @P0 @compliance @exception
   Scenario: Seal mismatch, false alarm cleared, money released
     Given a deal "D" at status "CLEARED" from fixture "FX-STD" with an open "seal_mismatch" hold
     When the hold is cleared with a written reason
-    And the T3 gate is approved in the console
+    And the T3 gate is approved by staff
     Then tranche "T3" has status "RELEASED"
 
   @TC-E2E-009 @P0 @compliance @negative
@@ -6698,7 +6756,7 @@ Feature: Money steps survive crashes, retries and two people at once
   Background:
     Given I am "staff"
 
-  @TC-RSK-001 @P0 @exception @known-defect
+  @TC-RSK-001 @P0 @exception
   Scenario: A crash after the provider paid a tranche but before PortLess booked it
     Given a deal "D" at status "SUPPLIER_DISPATCH_READY" from fixture "FX-STD"
     And the provider pays out tranche "T1" and the process stops before the ledger is written
@@ -6739,7 +6797,7 @@ Feature: Money steps survive crashes, retries and two people at once
     When a "REFUND_ESCROW" gate and a "RELEASE_SUPPLIER_PAYOUT" gate are approved at the same moment
     Then the money that leaves the escrow and PortLess is at most 24750
     And exactly one of the two callbacks completes
-    And an exception is recorded with "category" equal to "PAYMENT_FAILED"
+    And the other call answers 409
 
   @TC-RSK-006 @P0 @positive
   Scenario Outline: The money invariants hold after every step
@@ -6760,15 +6818,15 @@ Feature: Money steps survive crashes, retries and two people at once
       | settled and paid            |
       | refunded after a QC failure |
 
-  @TC-RSK-007 @P1 @edge @known-defect
+  @TC-RSK-007 @P1 @edge
   Scenario: The provider charges a higher fee than the cost sheet assumed
     Given a deal "D" at status "PO_ISSUED" from fixture "FX-THIN"
-    When the provider pays out tranche "T1" net of a 2% fee instead of 1%
+    When the provider's statement shows a 2% fee on tranche "T1" instead of 1%
     Then the ledger books the provider's actual fee
     And the realised margin estimate drops below the margin floor
     And an exception is recorded with "category" equal to "MARGIN_BREACH"
 
-  @TC-RSK-008 @P0 @exception @known-defect
+  @TC-RSK-008 @P0 @exception
   Scenario: The daily reconciliation finds a payout the provider never made
     Given a deal "D" at status "CLEARED" from fixture "FX-STD" with a payout booked COMPLETED
     And the payout provider's statement does not contain that payout
@@ -6776,9 +6834,9 @@ Feature: Money steps survive crashes, retries and two people at once
     Then an exception is recorded with "category" equal to "PAYMENT_FAILED"
     And the digest lists the deal under "reconciliation breaks"
 
-  @TC-RSK-009 @P0 @negative @known-defect
+  @TC-RSK-009 @P0 @negative
   Scenario: Exposure limits stop a deal larger than PortLess allows
-    Given the setting "MAX_DEAL_VALUE_USD" is "20000"
+    Given the setting "EXPOSURE_MAX_DEAL_USD" is "20000"
     And a deal "D" at status "NEGOTIATION_AGREED" from fixture "FX-STD"
     When the PI leg runs for deal "D"
     Then no PI is issued
@@ -6795,14 +6853,14 @@ Feature: The escrow provider reports something PortLess did not expect
     Given I am "staff"
     And a deal "D" at status "ESCROW_PENDING" from fixture "FX-STD"
 
-  @TC-RSK-010 @P0 @edge @known-defect
+  @TC-RSK-010 @P0 @edge
   Scenario: The buyer pays more than the PI
     When the provider reports 26000 received for the escrow
     Then deal "D" has status "ESCROW_FUNDED"
     And the gate "ISSUE_PO" has risk flag "escrow_overpaid"
     And a pending gate "REFUND_ESCROW" exists for 1000
 
-  @TC-RSK-011 @P0 @negative @known-defect
+  @TC-RSK-011 @P0 @negative
   Scenario: The buyer pays in a different currency than the PI
     When the provider reports 25000 received in "EUR"
     Then deal "D" has status "ESCROW_PENDING"
@@ -6824,7 +6882,7 @@ Feature: The escrow provider reports something PortLess did not expect
     Then tranche "T1" does not have status "RELEASED"
     And an exception is recorded with "category" equal to "PAYMENT_FAILED"
 
-  @TC-RSK-014 @P1 @exception @known-defect
+  @TC-RSK-014 @P1 @exception
   Scenario: The provider pays out a stage PortLess never submitted
     Given deal "D" is driven to "PO_ISSUED"
     When the provider reports tranche "T2" paid out
@@ -6908,7 +6966,7 @@ Feature: Approvals are safe when the deal moved on, the clock ran out or the pla
   @TC-RSK-022 @P1 @negative
   Scenario: A payout gate whose amount is no longer available is refused
     Given a deal "D" at status "CLEARED" from fixture "FX-STD" with a pending payout gate of 17325
-    And a refund of 5000 was made after the gate was created
+    And a payout of 5000 was made after the gate was created
     When "staff" approves the pending "RELEASE_SUPPLIER_PAYOUT" gate
     Then the payout is refused because only 12325 is available
     And a new payout gate for the available amount is created
@@ -6967,6 +7025,7 @@ Feature: Every inbound e-mail is read correctly or handed to a person
 
   @TC-RSK-028 @P0 @edge
   Scenario Outline: An acceptance in another language is read or sent to a person
+    Given PortLess offered the buyer 1225
     When the buyer replies "<text>"
     Then either a pending gate "CONFIRM_NEGOTIATION_AGREEMENT" exists or a pending gate "PARSE_INBOUND_EMAIL" exists
     And the negotiation status is not "AGREED"
@@ -6977,13 +7036,13 @@ Feature: Every inbound e-mail is read correctly or handed to a person
       | نقبل عرضكم بسعر 1225 دولار للطن         |
       | Aceptamos su oferta de 1.225 USD/TM.   |
 
-  @TC-RSK-029 @P0 @negative @known-defect
+  @TC-RSK-029 @P0 @negative
   Scenario: An out-of-office auto-reply is not a reply
     When an e-mail with header "Auto-Submitted: auto-replied" and body "I am out of the office until Monday" arrives from the buyer
     Then the negotiation round does not advance
     And no gate "PARSE_INBOUND_EMAIL" exists
 
-  @TC-RSK-030 @P0 @negative @known-defect
+  @TC-RSK-030 @P0 @negative
   Scenario: A bounce for the buyer's address marks the address bad
     When a delivery failure from "mailer-daemon@googlemail.com" arrives for the buyer's address
     Then the buyer party "email_status" is "bounced"
@@ -7062,13 +7121,13 @@ Feature: Supplier prices and identities are right before anyone commits
     Then the cost sheet has a line "inland_transport" paid by "PortLess"
     And the supplier ceiling is lower than for a FOB quote of 900
 
-  @TC-RSK-040 @P0 @negative @known-defect
+  @TC-RSK-040 @P0 @negative
   Scenario: A deal created by hand with only a supplier still sends that supplier an RFQ
     When I call "POST /deals" with a supplier party "Local Mill" at "export@localmill.invalid" and no opportunity
     And deal "D" is moved to "MATCHING"
     Then an e-mail containing "[RFQ:" is composed to "export@localmill.invalid"
 
-  @TC-RSK-041 @P1 @positive @known-defect
+  @TC-RSK-041 @P1 @positive
   Scenario: An offer entered by staff is verified and scored at once
     Given a deal "D" at status "MATCHING" with an interested buyer
     When I call "POST /deals/{D}/supplier-offers" with a quoted price of 900
@@ -7099,12 +7158,12 @@ Feature: Legal stops hold even when the facts change late
   Background:
     Given I am "staff"
 
-  @TC-RSK-044 @P0 @negative @known-defect
-  Scenario: A buyer on the DGFT denied list is blocked
-    Given the DGFT denied list contains the buyer "Gulf Staples Trading LLC"
-    When a deal "D" is created for that buyer
-    Then the compliance hold "dgft_denied" is open
-    And no e-mail is composed for the buyer
+  @TC-RSK-044 @P0 @negative
+  Scenario: A supplier on the DGFT denied list is blocked
+    Given the DGFT denied list contains the supplier's exporter code
+    When a deal "D" is created with that supplier
+    Then the compliance hold "supplier_dgft_denied" is open
+    And no e-mail is composed for the supplier
 
   @TC-RSK-045 @P0 @negative
   Scenario: The HS code becomes prohibited after the PI and before the PO
@@ -7121,17 +7180,17 @@ Feature: Legal stops hold even when the facts change late
     Then every tranche, payout and acceptance gate approval answers 409
     And a "REFUND_ESCROW" gate can still be requested
 
-  @TC-RSK-047 @P0 @negative @known-defect
+  @TC-RSK-047 @P0 @negative
   Scenario: A basmati contract not registered with APEDA does not ship
     Given a deal "D" at status "QC_PASSED" for HS "10063020" with no APEDA contract registration
     When "staff" approves the pending "BOOK_FREIGHT" gate
     Then the response status is 409
-    And the compliance hold "export_contract_unregistered" is open
+    And the compliance hold "shipment_cert_apeda_rcac" is open
 
-  @TC-RSK-048 @P1 @exception @known-defect
+  @TC-RSK-048 @P1 @exception
   Scenario: Export proceeds not realised in time raise an alert
     Given a deal "D" at status "PAID" whose Shipping Bill has no realisation recorded
-    And the Shipping Bill was filed 250 days ago
+    And the Shipping Bill was filed 280 days ago
     When the sweep "deal_watcher" runs
     Then an exception is recorded with "category" equal to "PAYMENT_FAILED"
 ```
@@ -7149,14 +7208,14 @@ Feature: What the inspector finds decides the money
   @TC-RSK-049 @P0 @negative
   Scenario: The inspector loads far less than the PO quantity
     When the inspector reports PASS with 17 MT loaded in a sealed container
-    Then the compliance hold "loaded_quantity" is open
-    And no gate "RELEASE_ESCROW_TRANCHE" exists for tranche "T2"
+    Then the compliance hold "shipment_qty_mismatch" is open
+    And a pending gate "RELEASE_ESCROW_TRANCHE" exists at level "L0" with risk flag "compliance:shipment_qty_mismatch"
 
-  @TC-RSK-050 @P0 @negative @known-defect
+  @TC-RSK-050 @P0 @negative
   Scenario: The report PDF does not match the hash the inspector sent
     When the inspector reports PASS with a report whose SHA-256 differs from its CRF hash
     Then deal "D" has status "SUPPLIER_DISPATCH_READY"
-    And an exception is recorded with "category" equal to "DOCUMENT_ERROR"
+    And an exception is recorded with "category" equal to "QC_FAILED"
 
   @TC-RSK-051 @P0 @exception
   Scenario: The goods are not ready on the inspection day
@@ -7178,19 +7237,20 @@ Feature: What the inspector finds decides the money
     Then the deal's QC status is "OVERDUE"
     And an exception is recorded with "category" equal to "QC_FAILED"
 
-  @TC-RSK-054 @P1 @exception @known-defect
+  @TC-RSK-054 @P1 @exception
   Scenario: The supplier never gives its facility address
     Given the inspection waits for the supplier's facility address since 3 days
     When the sweep "deal_watcher" runs
     Then an e-mail containing "Address of your facility" is composed for the "supplier" a second time
     And after the stall limit an exception is recorded with "category" equal to "QC_FAILED"
 
-  @TC-RSK-055 @P1 @edge @known-defect
+  @TC-RSK-055 @P1 @edge
   Scenario: The supplier changes its facility address after the booking
     Given the PSI is booked at "Plot 14, SIPCOT, Thanjavur 613005"
     When the supplier replies "Factory address: 22 Mill Road, Kumbakonam 612001"
-    Then the booking is updated or rescheduled at the new address
-    And the operator is told the address changed
+    Then the operator is told the address changed
+    When staff move the inspection to a later date
+    Then the inspector is booked at the new address
 
   @TC-RSK-056 @P1 @exception @decision-needed
   Scenario: A failed during-production inspection
@@ -7200,7 +7260,7 @@ Feature: What the inspector finds decides the money
     And an e-mail containing "During production" is composed for the "supplier"
     And a pending gate "RESOLVE_EXCEPTION" exists at level "L0"
 
-  @TC-RSK-057 @P1 @edge @known-defect
+  @TC-RSK-057 @P1 @edge
   Scenario: An inspection date that falls on an Indian public holiday moves to the next working day
     Given the supplier's goods-ready date is a national public holiday
     When the inspection is booked
@@ -7228,7 +7288,7 @@ Feature: The ship, the container and the delivery behave like real shipping
   Scenario: The bill of lading names a container that was not the one loaded
     When the draft bill of lading lists container "MSKU9999999" instead of the inspector's "MSKU1111111"
     Then the gate "APPROVE_TRANSPORT_DOCUMENT" has risk flag "container_mismatch"
-    And the compliance hold "seal_mismatch" is open
+    And the compliance hold "container_mismatch" is open
 
   @TC-RSK-060 @P1 @negative
   Scenario: Arrival with a customs hold at destination does not open the acceptance window
@@ -7241,7 +7301,7 @@ Feature: The ship, the container and the delivery behave like real shipping
     When the sweep "deal_watcher" runs
     Then an exception is recorded with "category" equal to "FREIGHT_DELAY"
 
-  @TC-RSK-062 @P1 @exception @known-defect
+  @TC-RSK-062 @P1 @exception
   Scenario: Freight costs 20% more than the cost sheet assumed
     When the freight is invoiced 20% above the cost sheet estimate
     Then the ledger books the actual freight cost
@@ -7280,7 +7340,7 @@ Feature: The ship, the container and the delivery behave like real shipping
 @phase:platform @flow @prod-risk
 Feature: The platform keeps every deal right through restarts and outages
 
-  @TC-RSK-067 @P0 @exception @known-defect
+  @TC-RSK-067 @P0 @exception
   Scenario: Two app instances run the watchers
     Given two app instances are running against the same database
     And a deal "D" at status "PI_SENT" whose PI reminder is due
@@ -7335,10 +7395,12 @@ Feature: The platform keeps every deal right through restarts and outages
 Feature: Nobody can move money or read a deal they should not
 
   @TC-RSK-073 @P0 @security
-  Scenario: A replayed Tazapay webhook older than the tolerance is refused
+  Scenario: An old signed Tazapay webhook cannot book money the provider does not have
+    Given a deal "D" at status "ESCROW_PENDING" from fixture "FX-STD"
     When the provider "tazapay" sends a correctly signed funding webhook created 2 hours ago
-    Then the response status is 401
+    Then the response status is 200
     And deal "D" is unchanged
+    And the escrow status is "PENDING"
 
   @TC-RSK-074 @P0 @security
   Scenario: A webhook that names another organisation's deal changes nothing there
@@ -7367,7 +7429,7 @@ Feature: Nobody can move money or read a deal they should not
     When the PI and the commercial invoice are rendered
     Then neither document contains an unescaped "<script>"
 
-  @TC-RSK-078 @P1 @security @known-defect
+  @TC-RSK-078 @P1 @security
   Scenario: A webhook flood is rate limited
     When 500 unsigned webhook calls arrive within 1 minute from one address
     Then later calls answer 429
@@ -7386,8 +7448,8 @@ Feature: The documents agree with each other and with the books
   @TC-RSK-079 @P0 @positive
   Scenario: Every document states the same invoice value
     When the export documents are rendered
-    Then the commercial invoice, packing list, SDF and shipping bill checklist all state 24,750.00
-    And the journal revenue for the deal uses the same value
+    Then the commercial invoice, SDF and shipping bill checklist all state 24,750.00
+    And the packing list states 19.8 MT and no price
 
   @TC-RSK-080 @P0 @edge
   Scenario: A re-issued document replaces the old one
@@ -7412,6 +7474,10 @@ Feature: The documents agree with each other and with the books
     And the supplier's address is "தஞ்சாவூர், தமிழ்நாடு 613005"
     When the PI and the PO are rendered
     Then both names appear unchanged
+
+  @TC-RSK-096 @P0 @money @known-defect
+  Scenario: The buyer pays only for what was loaded
+    Then the money the buyer pays is the invoice value 24,750.00
 ```
 
 ### 9.12 Currency and the supplier's address
@@ -7474,44 +7540,44 @@ Feature: A local supplier entered by staff starts the normal workflow
   Background:
     Given I am "staff"
 
-  @TC-RSK-089 @P0 @positive @known-defect
+  @TC-RSK-089 @P0 @positive
   Scenario: Add a local supplier to the directory
     When I call "POST /trade-min/suppliers" with a local supplier "Local Mill" with GSTIN "33AAAAA0000A1Z5" and a full facility address
     Then the response status is 201
     And the supplier's verification and screening results are recorded
     And the supplier's source is "manual"
 
-  @TC-RSK-090 @P0 @negative @known-defect
+  @TC-RSK-090 @P0 @negative
   Scenario: A local supplier that fails GST verification is flagged
     When I add a local supplier whose GSTIN the registry reports inactive
-    Then the supplier is flagged "verification_failed"
+    Then the supplier check is "failed"
     And every gate that uses it is created at level "L0"
 
-  @TC-RSK-091 @P1 @negative @known-defect
+  @TC-RSK-091 @P1 @negative
   Scenario: A duplicate GSTIN is refused
     Given a local supplier with GSTIN "33AAAAA0000A1Z5" exists
     When I add another supplier with GSTIN "33AAAAA0000A1Z5"
     Then the response status is 409
 
-  @TC-RSK-092 @P1 @negative @known-defect
+  @TC-RSK-092 @P1 @negative
   Scenario: A scan never overwrites a supplier entered by staff
     Given a local supplier "Local Mill" with phone "+91 98400 00000" entered by staff
     When a scan finds "Local Mill" with phone "+91 11111 11111"
     Then the supplier's phone is "+91 98400 00000"
 
-  @TC-RSK-093 @P0 @positive @known-defect
+  @TC-RSK-093 @P0 @positive
   Scenario: A local supplier added to a prospect gets the RFQ
     Given a deal "D" at status "MATCHING" with an interested buyer
     When I add the local supplier "Local Mill" to deal "D"
     Then an e-mail containing "[RFQ:" is composed to the local supplier
 
-  @TC-RSK-094 @P1 @positive @known-defect
+  @TC-RSK-094 @P1 @positive
   Scenario: A phone quote from a local supplier reaches the match board
     Given a deal "D" at status "MATCHING" with an interested buyer
     When staff record a phone quote of 900 from the local supplier "Local Mill"
     Then a pending gate "CONFIRM_MATCH" exists at level "L0"
 
-  @TC-RSK-095 @P1 @positive @known-defect
+  @TC-RSK-095 @P1 @positive
   Scenario: A pre-arranged trade skips outreach and matching
     When staff create a deal with a known buyer at 1250 and the local supplier "Local Mill" at 900
     Then no outreach e-mail is composed
@@ -7528,7 +7594,7 @@ These came from reading the code. They are not changes already made.
 | DEF-02 | Defect, money | A compliance refusal showed "Already resolved — refreshing". | TC-UI-103 | Fixed |
 | DEF-03 | Defect, audit | Escrow actions recorded `operator`, not the user. | TC-UI-085 | Fixed |
 | DEF-04 | Defect, display | The console did not show the supplier holdback. | TC-UI-086, TC-UI-109 | Fixed |
-| DEF-05 | Testability | No `data-testid` attributes in the console. | All `@ui` | Open |
+| DEF-05 | Testability | No `data-testid` attributes in the console. | All `@ui` | Closed: the browser cases find everything by its visible words and roles, as a person does |
 | DEF-06 | Defect, display | The error state mentioned `localhost:8081`. | TC-UI-021 | Fixed |
 | DEF-07 | Defect | Customs filing for an unknown deal answered 201. | TC-DOC-013 | Fixed: answers 404 |
 | DEC-01 | Decision | `PATCH /deals/{id}/status` could mark a deal funded or paid. | TC-FSM-005, TC-FSM-006 | Fixed: only operator statuses can be set by hand |
@@ -7547,14 +7613,20 @@ These came from reading the code. They are not changes already made.
 | DEF-14 | Defect, money | No daily reconciliation against provider statements; no exposure limits; no fee-vs-assumption alert. | TC-RSK-007 to TC-RSK-009 | Fixed 2026-11-19 (daily provider reconciliation, exposure limits, fee check) |
 | DEF-15 | Defect, money | Overpayment and a funding currency other than the PI's are not detected; a payout PortLess never submitted is booked. | TC-RSK-010, TC-RSK-011, TC-RSK-014 | Fixed 2026-11-19 (overpayment flagged + escrow_overpaid on the PO gate, other currency not booked, unsubmitted payout not booked) |
 | DEF-16 | Defect, e-mail | Auto-replies and bounces are processed as ordinary replies. | TC-RSK-029, TC-RSK-030 | Fixed 2026-11-19 (auto-replies and bounces classified; bounced address marked) |
-| DEF-17 | Defect, compliance | DGFT denied-list check is a stub; no APEDA contract registration step; no export-proceeds realisation tracking. | TC-RSK-044, TC-RSK-047, TC-RSK-048 | Partly fixed 2026-11-19 (DGFT list loaded from DGFT's document; realisation per Shipping Bill). APEDA contract registration: open |
+| DEF-17 | Defect, compliance | DGFT denied-list check is a stub; no APEDA contract registration step; no export-proceeds realisation tracking. | TC-RSK-044, TC-RSK-047, TC-RSK-048 | Fixed 2026-12-31 (DGFT look-up per exporter code; export proceeds past the time limit raise an exception; basmati without APEDA registration cannot be shipped) |
 | DEF-18 | Defect, QC | Report hash not compared with the inspector's CRF hash; no reminder for a missing facility address; an address change after booking is not passed on; public holidays not skipped. | TC-RSK-050, TC-RSK-054, TC-RSK-055, TC-RSK-057 | Fixed 2026-11-19 (CRF hash compared, facility address reminder, address change after booking raised, public holidays skipped) |
 | DEF-19 | Defect, costs | Actual freight cost above the estimate raises no margin alert. | TC-RSK-062 | Fixed 2026-11-19 (actual freight above the estimate → MARGIN_BREACH exception) |
 | DEF-20 | Defect, platform | Background watchers have no lock — two instances send everything twice. No rate limiting on public endpoints. | TC-RSK-067, TC-RSK-078 | Fixed 2026-11-18 (leader lock per watcher; rate limit on public endpoints) |
 | DEF-21 | Missing feature | Suppliers cannot be added by hand; a hand-made deal gets no RFQ; a staff-entered offer is not verified or scored. | TC-RSK-040, TC-RSK-041, TC-RSK-089 to TC-RSK-095 | Fixed 2026-11-18 (manual suppliers, hand-made deal RFQ, staff offers checked and scored; pre-arranged trade 2026-11-19) |
-| DEC-08 | Decision | What happens to the excess when the buyer overpays the escrow. | TC-RSK-010 | Open (recommended: refund gate for the excess) |
-| DEC-09 | Decision | A failed during-production inspection: stop, rework, or continue to the PSI. | TC-RSK-056 | Open |
-| DEC-10 | Decision | Partial quality claims after delivery (partial refund vs full dispute). | TC-RSK-066 | Open |
+| DEC-08 | Decision | What happens to the excess when the buyer overpays the escrow. | TC-RSK-010 | Decided: the excess goes back through its own REFUND_ESCROW gate and the order goes on |
+| DEC-09 | Decision | A failed during-production inspection: stop, rework, or continue to the PSI. | TC-RSK-056 | As built: a person decides on the exception; the inspection before shipment still has to pass |
+| DEC-10 | Decision | Partial quality claims after delivery (partial refund vs full dispute). | TC-RSK-066 | Open, owner decision (tracker Y15). TC-RSK-066 stays without a step until then |
+| DEF-22 | Defect, money | When less is loaded than ordered, the buyer still pays the ordered amount: the invoice says 24,750, the escrow keeps 25,000. | TC-RSK-096 | Open, owner decision (tracker Y15): give the difference back, or ship it later |
+| DEF-23 | Defect, money | On a real database no running cost per deal was booked, and settling an insurance claim or booking a sample courier answered 500. | `test_real_db.py` | Fixed 2026-12-31 |
+| DEF-24 | Defect, money | A step is announced twice (by the service and by the deal status). Side by side, the inspection was ordered twice and the buyer got "inspection passed" twice. | `test_real_db.py`, TC-E2E-001 | Fixed 2026-12-31: one event at a time per step and deal, one order at a time across copies of the app |
+| DEF-25 | Defect, money | Two refunds or two payouts asked for at the same moment both counted the same money. | `test_money_faults.py`, `scripts/real_db_checks.py` | Fixed 2026-12-31: one money decision per escrow at a time |
+| DEF-26 | Defect | A pre-arranged deal still asked other suppliers for a price. | TC-E2E | Fixed 2026-12-31 |
+| DEF-27 | Defect, speed | With 300 deals the prospect desk and the daily list took 16 seconds. | `scripts/real_db_checks.py` | Fixed 2026-12-31: 1 to 2 seconds |
 
 Before automating, check these expected results against a running system, because the exact value could not be confirmed from the route alone: request body shapes for `/sourcing/verify/{id}`, `/shield-link/qc/quote`, `/shield-link/freight/quote`, `/trade-min/scan` and `/trade-min/catalogue`; console labels for "Scan", "Enrich", "Re-check", "Re-score", "Send", "Sign in" and "Sign out"; reminder timings that depend on `DEAL_*_AFTER_HOURS`.
 

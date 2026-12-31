@@ -31,6 +31,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from shared.reading import once_per_reading
+
 logger = logging.getLogger(__name__)
 
 Side = Literal["supplier", "buyer"]
@@ -122,6 +124,7 @@ async def record(obs: PriceObservation) -> PriceObservation | None:
     return obs
 
 
+@once_per_reading
 async def observations(hs_code: str, side: Side | None = None, *, limit: int = 500) -> list[PriceObservation]:
     query: dict[str, Any] = {"hs_code": str(hs_code)}
     if side:
@@ -212,6 +215,7 @@ def estimate_from(
     return est
 
 
+@once_per_reading
 async def public_priors(hs_code: str, market: str | None) -> dict[str, Any]:
     """Comtrade anchors from the newest scan of this corridor: buyer side = what the
     market pays per MT; supplier side = India's export unit value."""

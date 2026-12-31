@@ -20,6 +20,7 @@ address is dead — the funnel should move on, not wait a week for an answer tha
 from __future__ import annotations
 
 import re
+from typing import Any
 
 _BOUNCE_SUBJECT = re.compile(r"undeliver|delivery status notification|mail delivery (?:failed|failure)|returned mail|"
                              r"delivery has failed|failure notice|could not be delivered", re.I)
@@ -77,9 +78,27 @@ def failed_recipient(*, headers: dict[str, str] | None = None, body: str = "", o
     return None
 
 
+async def _party_bounced(deal: Any, party: Any, address: str, reason: str) -> None:
+    from services.deals.service import update_party  # type: ignore[import]
+    role = str(getattr(party.role, "value", party.role)).lower()
+    already = getattr(party, "email_status", None) == "bounced"
+    await update_party(deal.deal_id, role, {"email_status": "bounced"}, source=None)
+    status = str(getattr(deal.status, "value", deal.status))
+    if already or role not in ("buyer", "supplier") or status in ("PAID", "CANCELLED", "REFUNDED", "NEGOTIATION_FAILED"):
+        return
+    from shared.bus import get_publisher
+    from shared.domain.events import DomainEvent, EventTopic
+    await get_publisher().publish(DomainEvent(topic=EventTopic.DEAL_EXCEPTION, deal_id=deal.deal_id, payload={
+        "source": "email_processor", "stage": f"EMAIL:{role}_bounced", "category": "CONNECTOR_ERROR",
+        "error": f"our e-mail to the {role} ({address}) came back: {reason[:200]}", "party": role,
+        "action_required": "find_another_address_for_the_company"}))
+
+
 async def mark_bounced(address: str, reason: str) -> int:
-    """Every outreach candidate at this address: ``send_error`` + ``email_status=bounced`` (the
-    funnel stops writing to it). Returns how many candidates were marked. Never raises."""
+    """Every outreach candidate and every deal party at this address: ``email_status=bounced`` (the
+    funnel stops writing to it). A live deal whose own buyer or supplier cannot be reached raises an
+    exception, because nothing we send arrives until somebody finds another address. Returns how many
+    records were marked. Never raises."""
     if not address:
         return 0
     marked = 0
@@ -93,6 +112,10 @@ async def mark_bounced(address: str, reason: str) -> int:
                         "send_error": f"bounced: {reason[:200]}", "email_status": "bounced",
                     })
                     marked += 1
+            for p in getattr(deal, "parties", None) or []:
+                if (getattr(p, "email", None) or "").strip().lower() == address.lower():
+                    marked += 1
+                    await _party_bounced(deal, p, address, reason)
     except Exception:  # noqa: BLE001
         return marked
     return marked

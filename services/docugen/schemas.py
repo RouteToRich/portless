@@ -65,6 +65,10 @@ class DocumentRecord(Remembering):
     # Raw template context snapshot (for audit / re-render)
     context_snapshot: dict[str, Any] = Field(default_factory=dict)
 
+    # A newer document of the same kind took this one's place (the loaded quantity was corrected);
+    # it is kept for the records and never handed to customs, a bank or the buyer again
+    replaced_by: str | None = None
+
     # A required fact was missing: the document carries a DRAFT banner and must not be used
     draft: bool = False
     draft_reasons: list[str] = Field(default_factory=list)
@@ -157,6 +161,7 @@ class DocumentResponse(BaseModel):
     rendered_at: datetime | None = None
     draft: bool = False
     draft_reasons: list[str] = Field(default_factory=list)
+    replaced_by: str | None = None
 
     @classmethod
     def from_record(cls, r: DocumentRecord) -> "DocumentResponse":
@@ -171,6 +176,7 @@ class DocumentResponse(BaseModel):
             rendered_at=r.rendered_at,
             draft=r.draft,
             draft_reasons=list(r.draft_reasons),
+            replaced_by=r.replaced_by,
         )
 
 

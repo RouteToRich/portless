@@ -93,6 +93,29 @@ async def for_deal(deal_id: str, today: date | None = None) -> dict[str, Any]:
     return out
 
 
+async def raise_overdue(today: date | None = None) -> int:
+    """One exception per Shipping Bill whose export proceeds passed RBI's time limit: the bank reports
+    it, and the export incentive has to be paid back. Called daily by the deal watcher."""
+    from shared import leader_lock
+    from shared.bus import get_publisher
+    from shared.domain.events import DomainEvent, EventTopic
+    raised = 0
+    for item in await open_items(today):
+        if item["status"] != "overdue":
+            continue
+        bill = item.get("shipping_bill_number") or "?"
+        if not await leader_lock.once(f"realisation:{item['deal_id']}:{bill}", 30 * 86400.0):
+            continue
+        await get_publisher().publish(DomainEvent(topic=EventTopic.DEAL_EXCEPTION, deal_id=item["deal_id"], payload={
+            "source": "deal_watcher", "stage": "REALISATION:overdue", "category": "PAYMENT_FAILED",
+            "error": (f"export proceeds of Shipping Bill {bill} are not realised: {item['outstanding']:,.2f} {item['currency']} "
+                      f"open, the time limit was {item['deadline']}"),
+            "shipping_bill": bill, "outstanding": item["outstanding"], "deadline": item["deadline"],
+            "action_required": "realise_the_proceeds_or_ask_the_bank_for_an_extension"}))
+        raised += 1
+    return raised
+
+
 async def open_items(today: date | None = None) -> list[dict[str, Any]]:
     """Every Shipping Bill not fully realised, most urgent first."""
     rows: list[dict[str, Any]] = []

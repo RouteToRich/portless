@@ -505,8 +505,8 @@ class TestShipmentLegs:
         gate = AsyncMock()
         notify = AsyncMock()
         docs = SimpleNamespace(documents=[
-            SimpleNamespace(doc_id="DOC-CI", status="RENDERED"),
-            SimpleNamespace(doc_id="DOC-X", status="FAILED"),
+            SimpleNamespace(doc_id="DOC-CI", status="RENDERED", replaced_by=None),
+            SimpleNamespace(doc_id="DOC-X", status="FAILED", replaced_by=None),
         ])
         with (
             patch("services.deals.service.get_deal", new=AsyncMock(return_value=_deal("IN_TRANSIT"))),

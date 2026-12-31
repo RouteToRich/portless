@@ -379,7 +379,7 @@ async def issue_pi(req: IssuePiRequest) -> PiResponse:
     now = datetime.now(timezone.utc)
     pi_id = _new_pi_id()
     total_value = req.agreed_price * req.quantity_mt
-    expires_at = now + timedelta(days=req.validity_days)
+    expires_at = valid_until(now, req.validity_days)
 
     # ── Render template ───────────────────────────────────────────────────
     packing_spec = await _packing_of(req.deal_id)
@@ -495,6 +495,15 @@ async def accept_pi(pi_id: str, req: AcceptPiRequest) -> PiResponse:
     return PiResponse.from_record(updated)
 
 
+_INDIA = timezone(timedelta(hours=5, minutes=30))
+
+
+def valid_until(issued: datetime, days: int) -> datetime:
+    """The end of the last day in India: the document prints a date, and the buyer may accept on all of it."""
+    last = (issued.astimezone(_INDIA) + timedelta(days=days)).replace(hour=23, minute=59, second=59, microsecond=0)
+    return last.astimezone(timezone.utc)
+
+
 async def extend_pi(pi_id: str, req: ExtendPiRequest, by: str) -> PiResponse:
     """Give an unaccepted PI a new validity (staff decision, audited on the
     record). The document is rendered again so it states the new date."""
@@ -506,7 +515,7 @@ async def extend_pi(pi_id: str, req: ExtendPiRequest, by: str) -> PiResponse:
         raise PiStateError(pi_id, pi.status, "SENT")
 
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(days=req.validity_days)
+    expires_at = valid_until(now, req.validity_days)
     pi = pi.model_copy(update={"validity_days": req.validity_days})
     updated = pi.model_copy(update={
         "expires_at": expires_at,

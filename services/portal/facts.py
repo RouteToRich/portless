@@ -49,7 +49,7 @@ async def _documents(deal_id: str, titles: dict[str, str]) -> list[dict[str, str
     from services.docugen.service import list_deal_documents  # type: ignore[import]
     rows = (await list_deal_documents(deal_id)).documents
     return [{"id": d.doc_id, "title": titles[text_of(d.doc_type)], "date": day(d.rendered_at or d.created_at)}
-            for d in rows if text_of(d.doc_type) in titles and d.status == "RENDERED" and not d.draft]
+            for d in rows if text_of(d.doc_type) in titles and d.status == "RENDERED" and not d.draft and not d.replaced_by]
 
 
 def _inspections(orders: list[Any], leg_id: str | None) -> list[dict[str, str]]:

@@ -227,6 +227,19 @@ def _infer_category(record: ExceptionRecord) -> str:
     return ""
 
 
+def _named_category(record: ExceptionRecord) -> ExceptionCategory:
+    """What the code that raised it already said, for when no model can classify it."""
+    try:
+        return ExceptionCategory(_infer_category(record))
+    except ValueError:
+        return ExceptionCategory.UNKNOWN
+
+
+def _said(record: ExceptionRecord) -> str:
+    ctx = record.context or {}
+    return str(ctx.get("error") or ctx.get("reason") or record.raw_detail or "").strip()[:300]
+
+
 def _age_days(record: ExceptionRecord) -> float | None:
     since = (record.context or {}).get("since")
     if not since:
@@ -257,6 +270,15 @@ async def _deterministic_analysis(record: ExceptionRecord) -> tuple[AgentAnalysi
     if cat == "QC_FAILED":
         from shared.orchestration.playbooks import reinspection_allowed, reinspection_max
         allowed, failed = await reinspection_allowed(deal)
+        if failed == 0 and ctx.get("action_required") and _said(record):
+            # The inspection did not fail: its report is late, unreadable or was never booked.
+            return _mk(
+                ExceptionCategory.QC_FAILED, ExceptionSeverity.HIGH,
+                f"Inspection of deal {deal}: {_said(record)[:200]}",
+                "The inspection has no usable result.",
+                [str(ctx["action_required"]).replace("_", " ").capitalize()],
+                RemediationDecision.ESCALATE, "Nothing was found wrong with the goods; a person asks the inspector or the supplier.", 24,
+            ), {"playbook": None}
         if allowed:
             return _mk(
                 ExceptionCategory.QC_FAILED, ExceptionSeverity.HIGH,
@@ -289,6 +311,18 @@ async def _deterministic_analysis(record: ExceptionRecord) -> tuple[AgentAnalysi
                 ["Send the buyer the exact missing amount and the same checkout link",
                  "The PO is held until the escrow is fully funded"],
                 RemediationDecision.AUTO_FIX, "A reminder moves no money.", 48,
+            ), {"playbook": None}
+        what = str(ctx.get("error") or ctx.get("reason") or "")
+        if what and not stage.startswith(("ESCROW_PENDING", "PI_SENT", "PI_ACCEPTED")) and not ctx.get("since"):
+            # Wrong currency, a payout the provider does not know, a refused release document, money
+            # for a closed order: nothing here solves itself, and it must never pass for "not paid yet".
+            todo = str(ctx.get("action_required") or "check_with_the_provider").replace("_", " ")
+            return _mk(
+                ExceptionCategory.PAYMENT_FAILED, ExceptionSeverity.HIGH,
+                f"Payment problem on deal {deal}: {what.replace('_', ' ')[:200]}",
+                "The money at the provider and PortLess's books, or the order they belong to, do not match.",
+                [todo.capitalize()],
+                RemediationDecision.ESCALATE, "Money that does not match needs a person.", 24,
             ), {"playbook": None}
         age = _age_days(record)
         grace = funding_grace_days()
@@ -330,6 +364,12 @@ async def _deterministic_analysis(record: ExceptionRecord) -> tuple[AgentAnalysi
 
     if cat in ("DOCUMENT_ERROR", "CONNECTOR_ERROR"):
         category = ExceptionCategory(cat)
+        if cat == "CONNECTOR_ERROR" and ctx.get("action_required") and _said(record):
+            return _mk(
+                category, ExceptionSeverity.HIGH, f"Deal {deal}: {_said(record)[:200]}", "It does not repair itself.",
+                [str(ctx["action_required"]).replace("_", " ").capitalize()],
+                RemediationDecision.ESCALATE, "Somebody has to act before the deal goes on.", 24,
+            ), {"playbook": None}
         return _mk(
             category, ExceptionSeverity.LOW,
             f"{cat.replace('_', ' ').title()} on deal {deal} — automatic retry",
@@ -423,11 +463,12 @@ async def _node_analyze(state: AgentState) -> dict[str, Any]:
 
     except (LLMExhaustedException, LLMConfigurationError) as exc:
         logger.error("LLM unavailable for exception %s: %s", record.exception_id, exc)
-        # Fallback: conservative ESCALATE with UNKNOWN category
+        # Fallback: conservative ESCALATE; the category and the words of the code that raised it are kept
         analysis = AgentAnalysis(
-            category=ExceptionCategory.UNKNOWN,
+            category=_named_category(record),
             severity=ExceptionSeverity.HIGH,
-            summary=f"Exception on deal {record.deal_id} — LLM unavailable, manual review required.",
+            summary=f"Exception on deal {record.deal_id} — LLM unavailable, manual review required."
+                    + (f" {_said(record)}" if _said(record) else ""),
             root_cause="LLM gateway unavailable; cannot determine root cause automatically.",
             remediation_steps=[
                 "Review exception context manually.",
@@ -448,9 +489,10 @@ async def _node_analyze(state: AgentState) -> dict[str, Any]:
             exc,
         )
         analysis = AgentAnalysis(
-            category=ExceptionCategory.UNKNOWN,
+            category=_named_category(record),
             severity=ExceptionSeverity.HIGH,
-            summary=f"Exception on deal {record.deal_id} — parse error, escalating.",
+            summary=f"Exception on deal {record.deal_id} — parse error, escalating."
+                    + (f" {_said(record)}" if _said(record) else ""),
             root_cause=f"LLM response could not be parsed: {exc}",
             remediation_steps=["Manual review required."],
             decision=RemediationDecision.ESCALATE,

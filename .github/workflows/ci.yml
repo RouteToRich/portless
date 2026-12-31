@@ -69,6 +69,41 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
+  real-database:
+    # The whole test catalogue, several copies of the app at once, a lost connection, a crash in the middle of
+    # a payment and a restore, on throw-away MongoDB servers: nothing real is touched and no key is needed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      db1: {image: "mongo:7", ports: ["27111:27017"]}
+      db2: {image: "mongo:7", ports: ["27112:27017"]}
+      db3: {image: "mongo:7", ports: ["27113:27017"]}
+      db4: {image: "mongo:7", ports: ["27114:27017"]}
+    env:
+      PYTHONUTF8: "1"
+      LLM_GATEWAY_URL: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install
+        run: pip install -r requirements-dev.txt
+      - name: Every repository on a real database
+        env: {REAL_MONGO_URI: "mongodb://127.0.0.1:27111"}
+        run: pytest -q -p no:cacheprovider tests/test_repositories_contract.py
+      - name: Several copies, lost connection, crash, restore
+        run: python scripts/real_db_checks.py mongodb://127.0.0.1:27111
+      - name: The whole test catalogue
+        if: ${{ !cancelled() }}
+        run: >
+          python scripts/catalogue_tests.py mongodb://127.0.0.1:27111 mongodb://127.0.0.1:27112
+          mongodb://127.0.0.1:27113 mongodb://127.0.0.1:27114
+
   browser:
     uses: ./.github/workflows/browser.yml
     with:

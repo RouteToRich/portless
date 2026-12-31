@@ -85,6 +85,8 @@ def _days(n: str, unit: str) -> int | None:
 
 
 def _first_price(text: str) -> float | None:
+    from shared.price_reader import per_mt
+    text = per_mt(text)  # per quintal / lb, a total for the lot, European thousands, other currencies
     for m in _PRICE.finditer(text):
         value = _num(m.group(1) or m.group(3) or "")
         unit = m.group(2) or m.group(4)
@@ -94,6 +96,9 @@ def _first_price(text: str) -> float | None:
     # "We can pay 1200 per MT": no currency, but only a price reads that way.
     for m in _BARE_PRICE.finditer(text):
         price = _price_per_mt(_num(m.group(1)), m.group(2))
+        if price and re.search(r"(?:₹|\bINR|\bRs\.?|\brupees?)\s*$", text[:m.start()], re.IGNORECASE):
+            from shared.currency import fallback_rate
+            price = round(price / (fallback_rate("INR") or 96.0), 2)
         if price and 20 <= price <= 200000:
             return price
     return None

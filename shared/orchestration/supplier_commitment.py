@@ -439,6 +439,14 @@ async def handle_supplier_reply(deal_id: str, deal_status: str, body: str, inbou
             if tpo is not None:
                 return f"Supplier gave its facility address; inspection booked for {getattr(tpo, 'inspection_date', None)}."
         return None
+    if deal_status == "SUPPLIER_DISPATCH_READY" and rec.qc_ready_status == "awaiting":
+        from shared.orchestration import qc_schedule
+        text = _new_text(body)
+        ready = qc_schedule.parse_ready_date(text)
+        if ready is not None and not _DECLINE.search(text):
+            result = await record_qc_readiness(deal_id, ready, by=f"supplier e-mail {inbound_id}")
+            if result.get("status") == "booked":
+                return f"Supplier named {ready.isoformat()} as the goods-ready date; inspection booked for {result.get('inspection_date')}."
     return None
 
 
@@ -651,6 +659,43 @@ async def request_qc_readiness(deal_id: str, quantity_mt: float = 0.0) -> bool:
     return True
 
 
+async def goods_were_not_ready(deal_id: str, tpo_id: str, ready_date: Any = None) -> Any:
+    """The inspector came for nothing. With a new date the next visit is booked now (its order is
+    returned); without one the supplier is asked, and its answer books it."""
+    from services.deals.service import get_deal  # type: ignore[import]
+    from shared.orchestration import notifications, qc_schedule
+    rec = await get(deal_id) or Commitment(deal_id=deal_id, agreed_price=0.0, quantity_mt=0.0, status="confirmed")
+    if ready_date is not None:
+        _set_ready(rec, ready_date, "operator (goods were not ready)")
+        await _save(rec)
+        return await _book_again(deal_id, rec)
+    rec.qc_ready_status, rec.qc_ready_date, rec.qc_ready_asked_at = "awaiting", None, _now()
+    await _save(rec)
+    deal = await get_deal(deal_id)
+    await notifications.notify_party(deal_id, "supplier", "qc_readiness_request", {
+        "supplier_name": notifications._party_name(deal, "supplier"), "again": True,
+        "lead_days": qc_schedule.lead_business_days(), "packed_pct": qc_schedule.min_packed_pct(),
+        "earliest": qc_schedule.earliest_inspection_date().isoformat(),
+    }, suffix=tpo_id, deal=deal)
+    return None
+
+
+async def _book_again(deal_id: str, rec: Commitment) -> Any:
+    """The next visit after one that found no goods; None while an inspection is still booked."""
+    from services.shield_link.repository import get_repository  # type: ignore[import]
+    from services.shield_link.schemas import QcBookingRequest  # type: ignore[import]
+    from services.shield_link.service import book_qc  # type: ignore[import]
+    orders = [o for o in await get_repository().list_by_deal(deal_id)
+              if o.order_type == "QC" and (o.inspection_type or "PSI") == "PSI"]
+    wasted = [o for o in orders if (o.provider_payload or {}).get("wasted_visit")]
+    if not wasted or any(o.status not in ("CANCELLED", "FAILED") for o in orders):
+        return None
+    last = max(wasted, key=lambda o: o.created_at)
+    return await book_qc(QcBookingRequest(
+        deal_id=deal_id, provider=last.provider, goods_ready_date=rec.qc_ready_date,
+        idempotency_key=f"qc-after-{last.tpo_id}"), reinspection=True, previous=last)
+
+
 async def book_qc_when_ready(deal_id: str) -> Any:
     """Book the inspection now if the goods-ready date is known (or not
     required); otherwise ask the supplier for it. Returns the QC order or None."""
@@ -732,4 +777,6 @@ async def record_qc_readiness(deal_id: str, ready_date: Any, *, by: str, produce
         tpo = await book_qc_when_ready(deal_id)
         if tpo is not None:
             out.update(status="booked", tpo_id=tpo.tpo_id, provider=tpo.provider, inspection_date=tpo.inspection_date)
+    elif status == "SUPPLIER_DISPATCH_READY" and (tpo := await _book_again(deal_id, rec)) is not None:
+        out.update(status="booked", tpo_id=tpo.tpo_id, provider=tpo.provider, inspection_date=tpo.inspection_date)
     return out

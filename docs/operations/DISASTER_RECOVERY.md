@@ -41,9 +41,13 @@ database or the document store. Targets are proposals until the founder signs th
 2. Start the backend paused against it; run the reconciliation as above — the providers are the
    truth for money; anything they show that the restored data does not becomes an exception for
    the desk.
-3. Verify the audit log chain: `GET /hitl-approval/audit/verify`. A break marks the restore point;
+3. Compare the restored copy before the app uses it: `python scripts/restore_check.py env:RESTORED_URI
+   --against env:LIVE_URI` (addresses from the environment, never on the command line). It reads only, and names
+   missing records, a broken audit log and suppliers paid more than escrow released. Leave `--against` out when
+   the live database is gone.
+4. Verify the audit log chain: `GET /hitl-approval/audit/verify`. A break marks the restore point;
    note it in the incident report.
-4. Re-import mail received since the restore point (IMAP poll starts from the mailbox).
+5. Re-import mail received since the restore point (IMAP poll starts from the mailbox).
 
 ## Document store lost
 

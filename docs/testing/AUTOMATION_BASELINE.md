@@ -5,6 +5,24 @@ scope: The Gherkin catalogue (TEST_CASES.md) run by the automation worker, backe
 
 # Automation baseline
 
+## 2026-12-31 — every case, on real databases
+
+`python scripts/catalogue_tests.py mongodb://127.0.0.1:27111 …` (four throw-away MongoDB servers) and
+`python scripts/browser_tests.py`. CI runs both on every change (jobs "real-database" and "browser").
+
+| | Backend | Browser (`@ui`) |
+|---|---:|---:|
+| Passed | 938 | 151 |
+| Known defect | 1 (TC-RSK-096, DEF-22) | 0 |
+| Not automated | 1 (TC-RSK-066, DEC-10) | 0 |
+
+`scripts/real_db_checks.py` runs four copies of the app on one database: the same payment reported many times,
+one approval pressed everywhere, two signatures, payouts and refunds at the same moment, the audit log, a lost
+connection, 300 deals, a copy that dies in the middle of a payment, and a restore. All eleven hold.
+
+The in-memory runs had hidden real faults (DEF-23 to DEF-27): a test double answers at once and in order, a
+database does not.
+
 ## 2026-11-20 — local run, no Mongo, no LLM gateway
 
 `worker_env(use_mongo=False)` with `LLM_GATEWAY_URL=""`, `--scope catalogue`, console bundle at

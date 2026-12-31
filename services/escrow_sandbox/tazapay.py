@@ -161,13 +161,15 @@ async def refund(request: Request) -> dict[str, Any]:
     if esc["amount_paid"] <= 0:
         raise _bad("nothing paid to refund")
     amount = int(body.get("amount") or esc["amount_paid"])
-    if amount > esc["amount_paid"]:
+    if amount > esc["amount_paid"] - esc.get("amount_refunded", 0):
         raise _bad("refund exceeds the amount paid")
     rfd = {"id": f"rfd_{uuid4().hex[:20]}", "object": "refund", "payin": esc["id"], "amount": amount,
            "currency": (body.get("currency") or esc["invoice_currency"]).lower(), "reason": body.get("reason", ""),
            "status": "succeeded", "created_at": now_iso()}
     STATE.refunds[rfd["id"]] = rfd
-    esc["payment_status"] = "refunded"
+    esc["amount_refunded"] = esc.get("amount_refunded", 0) + amount
+    if esc["amount_refunded"] >= esc["amount_paid"]:
+        esc["payment_status"] = "refunded"
     return _ok(rfd)
 
 

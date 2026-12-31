@@ -423,38 +423,40 @@ async def backfill_radar_estimates(deals: list[Any]) -> dict[str, int]:
     return counts
 
 
+async def _desk_row(d: Any) -> ProspectSummary:
+    from shared.orchestration import matchmaking
+    try:
+        board = await matchmaking.build_board(d)
+    except Exception as exc:  # noqa: BLE001 - one bad prospect never hides the desk
+        logger.warning("Prospect desk: board failed for %s: %s", getattr(d, "deal_id", "?"), exc)
+        board = None
+    if not getattr(d, "radar_estimate", None):
+        radar = await _store_radar_estimate(d)
+        if radar:
+            d = d.model_copy(update={"radar_estimate": radar}) if hasattr(d, "model_copy") else d
+    row = summarise(d, board)
+    effort = await _effort(d)
+    busy = (effort["emails_sent"] + effort["operator_touches"] >= effort_high()
+            and not row.buyers_interested and not row.quotes)
+    row = row.model_copy(update={**effort, "busy_not_moving": busy})
+    if busy:
+        row.actions.insert(0, DeskAction(kind="park", text=(
+            f"Much effort, nothing moving ({effort['emails_sent']} e-mails, {effort['operator_touches']} decisions, "
+            "no interested buyer, no quote) — park or drop it")))
+    from shared.orchestration.prospect_actions import is_parked
+    if is_parked(d):
+        row = row.model_copy(update={
+            "parked": True, "parked_until": getattr(d, "parked_until", None),
+            "parked_reason": getattr(d, "parked_reason", None), "stalled": False,
+            "actions": [DeskAction(kind="unpark", text="Parked — unpark to work it again")],
+        })
+    return row
+
+
 async def desk(deals: list[Any]) -> list[ProspectSummary]:
     """Every open prospect, highest priority first."""
-    from shared.orchestration import matchmaking
-    rows: list[ProspectSummary] = []
-    for d in deals:
-        if _status(d) not in _PROSPECT_STATUSES:
-            continue
-        try:
-            board = await matchmaking.build_board(d)
-        except Exception as exc:  # noqa: BLE001 - one bad prospect never hides the desk
-            logger.warning("Prospect desk: board failed for %s: %s", getattr(d, "deal_id", "?"), exc)
-            board = None
-        if not getattr(d, "radar_estimate", None):
-            radar = await _store_radar_estimate(d)
-            if radar:
-                d = d.model_copy(update={"radar_estimate": radar}) if hasattr(d, "model_copy") else d
-        row = summarise(d, board)
-        effort = await _effort(d)
-        busy = (effort["emails_sent"] + effort["operator_touches"] >= effort_high()
-                and not row.buyers_interested and not row.quotes)
-        row = row.model_copy(update={**effort, "busy_not_moving": busy})
-        if busy:
-            row.actions.insert(0, DeskAction(kind="park", text=(
-                f"Much effort, nothing moving ({effort['emails_sent']} e-mails, {effort['operator_touches']} decisions, "
-                "no interested buyer, no quote) — park or drop it")))
-        from shared.orchestration.prospect_actions import is_parked
-        if is_parked(d):
-            row = row.model_copy(update={
-                "parked": True, "parked_until": getattr(d, "parked_until", None),
-                "parked_reason": getattr(d, "parked_reason", None), "stalled": False,
-                "actions": [DeskAction(kind="unpark", text="Parked — unpark to work it again")],
-            })
-        rows.append(row)
+    from shared.reading import one_reading, side_by_side
+    with one_reading():
+        rows = await side_by_side(_desk_row, [d for d in deals if _status(d) in _PROSPECT_STATUSES])
     rows.sort(key=lambda r: (not r.parked, r.waiting_on == "us", r.priority), reverse=True)
     return rows

@@ -410,7 +410,8 @@ async def api_record_fee(deal_id: str, body: FeeRecord, user: AuthUser = Depends
     """Record a fee actually charged (from the provider / bank statement) — staff."""
     from shared.orchestration import fee_check
     await fee_check.record(deal_id, body.kind, body.amount_usd, ref=body.ref, by=user.email or user.user_id)
-    return await fee_check.check(deal_id)
+    found = await fee_check.check(deal_id)
+    return {**found, "margin": await fee_check.check_margin(deal_id, found)}
 
 
 @router.get("/deals/{deal_id}/fees", response_model=dict)

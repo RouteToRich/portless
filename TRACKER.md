@@ -8,19 +8,19 @@ This is the only task list. `TRACKER.html` shows the same tasks as a page with f
 
 Last checked: 2026-12-31
 
-- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,846 automatic tests pass.
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,939 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
 - **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
 - **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**11 of 110 tasks done.** Still open:
+**13 of 110 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 8 | 0 |
-| Before the first real trade | 47 | 11 |
+| Before the first real trade | 47 | 9 |
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
 <!-- counts:end -->
@@ -113,7 +113,7 @@ Last checked: 2026-12-31
   - Do: recommended at the start: buy only "FOB", so the supplier delivers to the port.
 - [ ] **Y15 · Rules for unusual cases** `first trade` `decision`
   - Why: PortLess needs your rule before it can handle these alone.
-  - Do: decide: a buyer pays too much into escrow (suggested: refund the rest); an inspection during production fails; a second inspection fails; part of the goods is bad; the buyer clears the goods late; space on the ship is booked before or after loading.
+  - Do: decide: less is loaded than ordered, for example 19.8 of 20 tonnes (today the buyer still pays for 20; suggested: give the difference back); an inspection during production fails; a second inspection fails; part of the goods is bad; the buyer clears the goods late; space on the ship is booked before or after loading.
 - [ ] **Y16 · Careful or wide start** `first trade` `decision`
   - Why: these switches are built but wait for your choice.
   - Do: suggested: write only to checked buyers (`OUTREACH_VERIFIED_ONLY`), ask all suppliers, close untouched prospects after 60 days (`PROSPECT_CLEANUP_ENABLED`), aim for a 12 % margin and never below 8 %, first orders up to 150,000 USD.
@@ -384,16 +384,18 @@ Do these one by one, each after a few trades without a surprise.
 
 ## C. Safety before real money
 
-- [ ] **C17 · Finish the automatic test cases** `first trade` `test`
-  - Why: 216 of 1,076 test runs still had a step nobody had automated (last full count 2026-11-20), 56 of them forms of the console. Money, crash and two-people-at-once cases first.
+- [x] **C17 · Finish the automatic test cases** `first trade` `test`
+  - Why: 216 of 1,076 test runs still had a step nobody had automated, 56 of them forms of the console.
+  - Result: every case now runs by itself on each change, except one that waits for your rule on goods that are partly bad (Y15). Along the way more than 30 faults were fixed, among them: prices per kilo or in dirhams read wrongly, a refund and a payment at the same moment counting the same money, and money for a cancelled order that nobody sent back.
 - [x] **C18 · Run the browser tests on every change** `first trade` `test`
   - Why: a page that breaks was only noticed when somebody started the test by hand.
   - Result: every browser case runs on GitHub on each change of the app or the console, including the private pages, Today, requests, agreements and several suppliers. Cases whose form has no step yet are part of C17.
 - [x] **C19 · Security test** `first trade` `test`
   - Do: sign-in bypass, one company reading another's deal, forged messages, tricks hidden in e-mails and files, limits against floods.
   - Result: every address of the app is tried as a stranger and as another company on each change. Found and closed: one small PDF could keep the server busy, a spreadsheet export could carry a formula, and a few doors were compared only by the end of their address.
-- [ ] **C20 · Tests on a real database, under load and during failures** `first trade` `test`
+- [x] **C20 · Tests on a real database, under load and during failures** `first trade` `test`
   - Do: many deals at once, two people on one approval, a provider that is down or answers twice, long waits, restore from backup.
+  - Result: runs on each change with four copies of the app on a real test database. It found what the older tests hid: an inspection ordered twice, running costs never booked, and lists that took 16 seconds with 300 deals (now 1 to 2). A practice restore of your real backup is still yours to start: the steps are in `docs/operations/DISASTER_RECOVERY.md`.
 - [x] **C21 · Fixed samples of every document and e-mail** `first trade` `test`
   - Why: any change to an invoice or contract is then seen before it goes out. Includes how e-mails look in Gmail and Outlook.
   - Result: 15 documents and every order e-mail are stored as samples; a changed word stops the change until somebody has read it. Our e-mails are plain text, so every mail program shows the same words.
@@ -445,7 +447,7 @@ Do these one by one, each after a few trades without a surprise.
 - **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
-- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,846 automatic tests.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,939 automatic tests.
 
 # Apify actors in PortLess
 

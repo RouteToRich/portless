@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -359,9 +360,11 @@ def _tpl_qc_readiness_request(ctx: dict[str, Any]) -> tuple[str, str]:
     subject = f"When will the goods be ready for inspection? — deal {ctx['deal_id']}"
     body = (
         f"{_dear(ctx.get('supplier_name'))},\n\n"
-        "Thank you for acknowledging the Purchase Order. To book the independent pre-shipment "
-        "inspection we need the date the goods will be ready:\n\n"
-        "  - 100% of the order quantity produced, and\n"
+        + ("The inspector came to your facility, but the goods were not ready for inspection. To send the "
+           "inspector again we need the new date the goods will be ready:\n\n" if ctx.get("again") else
+           "Thank you for acknowledging the Purchase Order. To book the independent pre-shipment "
+           "inspection we need the date the goods will be ready:\n\n")
+        +         "  - 100% of the order quantity produced, and\n"
         f"  - at least {ctx.get('packed_pct', 80)}% packed and labelled, with the rest available "
         "for sampling.\n\n"
         "Please reply with that date (for example \"ready for inspection on 15 December 2026\"). "
@@ -494,6 +497,23 @@ def _tpl_freight_booked(ctx: dict[str, Any]) -> tuple[str, str]:
         + (f"  ETA              : {ctx['eta']}\n" if ctx.get("eta") else "")
         + "\nThe commercial invoice, packing list, certificate of origin and shipping bill "
         "are being prepared and will be shared once customs clearance is complete."
+        + _signature()
+    )
+    return subject, body
+
+
+def _tpl_shipment_moved(ctx: dict[str, Any]) -> tuple[str, str]:
+    subject = f"New arrival date for your shipment — deal {ctx['deal_id']}"
+    ship = ctx.get("vessel") or "to be named by the carrier"
+    body = (
+        f"{_dear(ctx.get('buyer_name'))},\n\n"
+        "The carrier has changed the plan for your shipment.\n\n"
+        f"  New vessel  : {ship}" + (f" / {ctx['voyage']}" if ctx.get("voyage") else "")
+        + (f" (before: {ctx['previous_vessel']})" if ctx.get("previous_vessel") and ctx.get("previous_vessel") != ship else "") + "\n"
+        + (f"  Departure   : {ctx['etd']}\n" if ctx.get("etd") else "")
+        + (f"  Arrival     : {ctx['eta']}" + (f" (before: {ctx['previous_eta']})" if ctx.get("previous_eta") else "") + "\n" if ctx.get("eta") else "")
+        + "\nYour goods, the price and the payment stages do not change. Please plan your customs clearance and "
+        "transport for the new arrival date. We will write again when the ship arrives."
         + _signature()
     )
     return subject, body
@@ -881,6 +901,7 @@ _TEMPLATES = {
     "facility_address_reminder": _tpl_facility_address_reminder,
     "qc_booked": _tpl_qc_booked,
     "freight_booked": _tpl_freight_booked,
+    "shipment_moved": _tpl_shipment_moved,
     "cargo_cleared": _tpl_cargo_cleared,
     "supplier_order_request": _tpl_supplier_order_request,
     "deal_completed": _tpl_deal_completed,
@@ -1220,6 +1241,15 @@ async def notify_freight_booked(deal: Any, payload: dict[str, Any]) -> str | Non
     )
 
 
+async def notify_shipment_moved(deal: Any, payload: dict[str, Any]) -> str | None:
+    return await notify_party(
+        deal.deal_id, "buyer", "shipment_moved",
+        {**{k: payload.get(k) for k in ("vessel", "voyage", "etd", "eta", "previous_vessel", "previous_eta")},
+         "buyer_name": _party_name(deal, "buyer")},
+        suffix=re.sub(r"[^A-Za-z0-9]+", "-", f"{payload.get('vessel')}-{payload.get('eta')}"), deal=deal,
+    )
+
+
 async def notify_cargo_cleared(deal: Any, payload: dict[str, Any]) -> str | None:
     return await notify_party(
         deal.deal_id, "buyer", "cargo_cleared",
@@ -1453,6 +1483,7 @@ NOTICE_LABELS: dict[str, tuple[str, str]] = {
     "qc_failed": ("Inspection did not pass", "QC_FAILED"),
     "qc_rework_notice": ("Rework + re-inspection", "DISPUTE"),
     "freight_booked": ("Shipment booked", "IN_TRANSIT"),
+    "shipment_moved": ("New ship or arrival date", "IN_TRANSIT"),
     "cargo_cleared": ("Cargo arrived", "CLEARED"),
     "goods_delivered": ("Goods delivered", "CLEARED"),
     "inspection_window_open": ("Acceptance window open", "CLEARED"),

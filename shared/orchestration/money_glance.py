@@ -50,4 +50,5 @@ async def row(deal: Any) -> dict[str, Any]:
 
 
 async def rows(deals: list[Any]) -> dict[str, dict[str, Any]]:
-    return {d.deal_id: await row(d) for d in deals}
+    from shared.reading import side_by_side
+    return {r["deal_id"]: r for r in await side_by_side(row, deals)}

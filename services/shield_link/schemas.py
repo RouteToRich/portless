@@ -314,6 +314,14 @@ class QcRescheduleRequest(BaseModel):
     reason: str = Field(min_length=3)
 
 
+class QcNotReadyRequest(BaseModel):
+    """The inspector came and the goods were not ready."""
+    notes: str = Field(min_length=3, max_length=500)
+    new_ready_date: str | None = None
+    fee_usd: float | None = Field(default=None, ge=0)
+    """What the inspector charges for the wasted visit; without it the planned fee is booked."""
+
+
 class QcOrderView(BaseModel):
     tpo_id: str
     provider: str
@@ -444,10 +452,13 @@ class ThirdPartyOrderResponse(BaseModel):
     voyage: str | None = None
     etd: str | None = None
     created_at: datetime
+    provider_payload: dict[str, Any] = Field(default_factory=dict, exclude=True)
+    """What the provider answered (its real fees). For our own bookkeeping only: never in an API answer."""
 
     @classmethod
     def from_record(cls, r: ThirdPartyOrderRecord) -> "ThirdPartyOrderResponse":
         return cls(
+            provider_payload=r.provider_payload or {},
             inspection_type=r.inspection_type if r.order_type == "QC" else None,
             carrier=r.carrier,
             booking_status=r.booking_status,

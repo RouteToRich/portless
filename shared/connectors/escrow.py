@@ -419,6 +419,7 @@ class TazapayEscrowConnector(Connector):
         if payment_status in ("paid", "partially_paid", "captured", "succeeded") or (paid or 0) > 0:
             out["funded"] = True
             out["funded_amount"] = paid
+            out["currency"] = body.get("invoice_currency")
         if str(body.get("status") or "").lower() == "expired" and not out["funded"]:
             out["cancelled"] = True
         if payment_status == "refunded":
@@ -683,6 +684,7 @@ class EscrowComConnector(Connector):
         if any_item and secured_total > 0:
             out["funded"] = True
             out["funded_amount"] = round(secured_total, 2)
+            out["currency"] = body.get("currency")
         if body.get("is_cancelled"):
             out["cancelled"] = True
         out["provider_status"] = ("cancelled" if body.get("is_cancelled")
