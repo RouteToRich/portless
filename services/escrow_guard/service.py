@@ -167,6 +167,13 @@ class MoneyDecisionInProgress(InvalidDealState):
         super().__init__(deal_id, "another refund or payout of this escrow is in progress", "try again in a moment")
 
 
+class _MoneyClaimHeld(InvalidDealState):
+    """A stage meets a refund, payout or money-back decision in progress: it waits its turn."""
+
+    def __init__(self, deal_id: str) -> None:
+        super().__init__(deal_id, "a refund or payout is being decided", "try again in a moment")
+
+
 class MoneyBackWaits(InvalidDealState):
     """The last stages cannot leave the escrow while part of them may have to go back to the buyer."""
 
@@ -1330,7 +1337,19 @@ async def release_tranche(escrow_id: str, req: ReleaseTrancheRequest) -> EscrowR
     becomes ``SUBMITTED`` and counts as released only when the provider pays it
     out — Tazapay after verifying the documents, Escrow.com after the buyer
     accepts the milestone (``confirm_tranche_release``).
+
+    While a refund, a payout or money back is being decided the stage waits for it (up to
+    5 seconds, as those wait for each other), then checks everything again.
     """
+    for _ in range(50):
+        try:
+            return await _release_tranche(escrow_id, req)
+        except _MoneyClaimHeld:
+            await asyncio.sleep(0.1)
+    return await _release_tranche(escrow_id, req)
+
+
+async def _release_tranche(escrow_id: str, req: ReleaseTrancheRequest) -> EscrowResponse:
     await _assert_platform_running(f"Tranche release from escrow {escrow_id}")
     repo = get_repository()
     hold = await repo.get_hold(escrow_id)
@@ -1394,9 +1413,17 @@ async def release_tranche(escrow_id: str, req: ReleaseTrancheRequest) -> EscrowR
     if not await repo.claim_tranche(escrow_id, tranche.tranche_id, token):
         raise TrancheReleaseInProgress(hold.deal_id, tranche.tranche_id)
     hold = await repo.get_hold(escrow_id) or hold  # carries the claim; the saves below keep it consistent
-    if hold.status not in ("FUNDED", "RELEASED") or hold.money_claim:  # a refund is running or just ran
+    deciding = hold.money_claim and hold.money_claim_at and datetime.now(timezone.utc) - hold.money_claim_at <= CLAIM_LIFE
+    if deciding or hold.disputed or hold.status not in ("FUNDED", "RELEASED"):  # another decision is running or just ran
         await repo.release_claim(escrow_id, tranche.tranche_id, token)
-        raise InvalidDealState(hold.deal_id, f"escrow={hold.status}, a refund or payout is being decided", "escrow=FUNDED")
+        if deciding:
+            raise _MoneyClaimHeld(hold.deal_id)
+        raise InvalidDealState(hold.deal_id, f"escrow={hold.status}, disputed={hold.disputed}", "escrow=FUNDED")
+    try:  # what that decision left behind
+        _refuse_if_money_back_waits(hold, {tranche.tranche_id})
+    except MoneyBackWaits:
+        await repo.release_claim(escrow_id, tranche.tranche_id, token)
+        raise
     connector = _payment_connector(hold.provider)
     try:
         result = await connector.release({  # type: ignore[union-attr]

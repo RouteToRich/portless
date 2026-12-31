@@ -320,6 +320,53 @@ async def test_money_already_being_decided(emitted, monkeypatch):  # noqa: F811
         await svc._release_final_tranches(await repo.get_hold(esc.escrow_id), "accepted")
 
 
+async def test_a_stage_waits_for_the_decision_before_it(emitted, monkeypatch):  # noqa: F811
+    """An approved stage met a short check of the same escrow and was refused for good."""
+    esc = await _open(amount=25000.0)
+    await _fund(esc)
+    repo = get_repository()
+    monkeypatch.setattr(svc, "_fetch_deal", AsyncMock(return_value=_deal(status="QC_PASSED")))
+    assert await repo.claim_money(esc.escrow_id, "a check")
+    waited = []
+
+    async def sleep(seconds):
+        waited.append(seconds)
+        if len(waited) == 2:
+            await repo.release_money_claim(esc.escrow_id, "a check")
+    monkeypatch.setattr(svc.asyncio, "sleep", sleep)
+    out = await svc.release_tranche(esc.escrow_id, svc.ReleaseTrancheRequest(tranche_id="T1"))
+    assert out.tranches[0].status == "RELEASED" and len(waited) == 2
+    # a claim left behind by a stopped app does not hold the next stage
+    await _set(esc, money_claim="stopped", money_claim_at=svc.datetime.now(svc.timezone.utc) - svc.CLAIM_LIFE * 2)
+    out = await svc.release_tranche(esc.escrow_id, svc.ReleaseTrancheRequest(tranche_id="T2"))
+    assert out.tranches[1].status == "RELEASED" and len(waited) == 2
+
+
+@pytest.mark.parametrize("change, error", [
+    ({"disputed": True}, "disputed=True"), ({"status": "REFUNDED"}, "escrow=REFUNDED"),
+    ({"money_back": "all"}, "")])
+async def test_what_changed_while_the_stage_was_claimed_counts(emitted, monkeypatch, change, error):  # noqa: F811
+    from services.escrow_guard.schemas import MoneyBack
+    from tests.factories import make
+    esc = await _open(amount=25000.0)
+    await _fund(esc)
+    repo = get_repository()
+    monkeypatch.setattr(svc, "_fetch_deal", AsyncMock(return_value=_deal(status="PO_ISSUED")))
+    if "money_back" in change:
+        change = {"money_back": [make(MoneyBack, kind="partly_bad", status="AGREED", amount=25000.0)]}
+    claim = repo.claim_tranche
+
+    async def late(escrow_id, tranche_id, token):
+        done = await claim(escrow_id, tranche_id, token)
+        await _set(esc, **change)
+        return done
+    monkeypatch.setattr(repo, "claim_tranche", late)
+    with pytest.raises(svc.InvalidDealState, match=error):
+        await svc.release_tranche(esc.escrow_id, svc.ReleaseTrancheRequest(tranche_id="T1"))
+    t1 = (await repo.get_hold(esc.escrow_id)).tranches[0]
+    assert t1.status == "PENDING" and t1.claim is None
+
+
 async def test_a_refused_refund_of_the_excess_changes_nothing(emitted, gates, monkeypatch):  # noqa: F811
     esc = await _open(amount=25000.0)
     await _fund(esc, amount=26000.0)
