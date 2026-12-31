@@ -8,10 +8,10 @@ This is the only task list. `TRACKER.html` shows the same tasks as a page with f
 
 Last checked: 2026-12-31
 
-- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,529 automatic tests pass.
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,604 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
 - **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
-- **Some safety jobs only look healthy.** The uptime, nightly and after-deploy checks on GitHub have no keys, so they check nothing.
+- **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
@@ -40,7 +40,7 @@ Last checked: 2026-12-31
 
 | Step of a trade | Built | What still stops it | What stays with a person |
 |---|---|---|---|
-| Find products and markets that pay | Yes, runs on the live app | Your real products (Y52); a reliable timer (Y03, C02) | Nothing |
+| Find products and markets that pay | Yes, runs on the live app | Your real products (Y52); a reliable timer (Y03) | Nothing |
 | Check buyers and suppliers | Yes | Company registry access (Y43) | A possible sanctions match |
 | Write to buyers, ask suppliers for prices | Yes | Mailbox (Y01), own domain (Y29) | Nothing |
 | Negotiate and agree a price | Yes | Mailbox (Y01) | The final yes, until you allow more |
@@ -66,16 +66,16 @@ Last checked: 2026-12-31
   - Do: first check your Vercel plan: its free plan is not meant for business use and may refuse private repositories of a GitHub organisation. Then set portless and portless-ui to private on GitHub. Change the MongoDB password and the other service keys, set the new ones in Vercel, redeploy.
   - Done when: both repositories say "Private", the live app still deploys, and the old keys no longer work.
 - [ ] **Y03 · Set up a reliable 10-minute timer** `now` `account`
-  - Why: GitHub starts our timers hours late or not at all, so replies and deadlines can wait overnight.
-  - Do: create a random text of 32 characters or more, set it in Vercel as `SCHEDULER_SECRET`, redeploy. At a cron service such as cron-job.org, call `POST https://portless-five.vercel.app/scheduled/watchers` every 10 minutes with the header `Authorization: Bearer <that text>`.
+  - Why: GitHub starts our timers hours late or not at all, so replies and deadlines can wait overnight. This one address starts everything, the market scans too.
+  - Do: create a random text of 32 characters or more, set it in Vercel as `SCHEDULER_SECRET`, redeploy. At a cron service such as cron-job.org, call `POST https://portless-five.vercel.app/scheduled/timer` every 10 minutes with the header `Authorization: Bearer <that text>`.
   - Done when: System Health shows every watcher running after a night with the console closed.
 - [ ] **Y04 · Create the Telegram bot** `now` `account`
   - Why: approvals, warnings and the daily list reach your phone.
   - Do: create a bot with @BotFather. Set `HITL_TELEGRAM_BOT_TOKEN` and `HITL_TELEGRAM_CHAT_ID` in Vercel, redeploy. In the console open System Health, press Connect, then Link my Telegram.
   - Done when: the Test button sends you a message and one approval works from the phone.
 - [ ] **Y05 · Give the GitHub checks their keys** `now` `setting`
-  - Why: the uptime, nightly and after-deploy checks are switched on but have no keys. Two of them show green while checking nothing.
-  - Do: on GitHub, in the repository's Settings, Secrets, Actions, add `PORTLESS_BACKEND_URL`, `HITL_TELEGRAM_BOT_TOKEN`, `HITL_TELEGRAM_CHAT_ID`, `MONGO_URI`, `LLM_GATEWAY_URL`, `LLM_GATEWAY_EMAIL`, `LLM_GATEWAY_PASSWORD` and `LLM_GATEWAY_ACCOUNT_ID`.
+  - Why: the uptime and after-deploy checks work already. The nightly test run has no keys, so it shows red, and no check can warn you on Telegram.
+  - Do: on GitHub, in the repository's Settings, Secrets, Actions, add `HITL_TELEGRAM_BOT_TOKEN`, `HITL_TELEGRAM_CHAT_ID`, `MONGO_URI`, `LLM_GATEWAY_URL`, `LLM_GATEWAY_EMAIL`, `LLM_GATEWAY_PASSWORD` and `LLM_GATEWAY_ACCOUNT_ID`.
   - Done when: the nightly job sends its summary to Telegram.
   - After: Y02, Y04
 - [ ] **Y06 · Set the public address and signing keys** `now` `setting`
@@ -177,7 +177,7 @@ Last checked: 2026-12-31
   - After: Y21, Y23, Y24, Y25
 - [ ] **Y33 · Customs agent under contract** `first trade` `account`
   - Why: the agent files the Shipping Bill. PortLess already sends the papers and gives the agent a page of its own.
-  - Do: choose a licensed agent at your port. Give Claude the firm, e-mail, licence and expiry date, or enter them yourself once C37 is done.
+  - Do: choose a licensed agent at your port. Enter the firm, e-mail, port, licence and expiry date in the console on the page Customs & Freight.
 - [ ] **Y34 · Insurance** `first trade` `account`
   - Why: goods can be lost at sea, and a buyer can fail to pay.
   - Do: open marine cargo policy with an insurer or broker (`PORTLESS_MARINE_POLICY`), and ECGC cover against unpaid exports. Give Claude the real premium rates.
@@ -209,7 +209,7 @@ After each one: put the keys in Vercel, redeploy, and press "Check sign-in" on S
   - After: Y21
 - [ ] **Y41 · One freight forwarder** `first trade` `account`
   - Why: for other shipping lines and to compare prices. Forwarders can answer by e-mail or on their own page; no API is needed.
-  - Do: choose one or two forwarders and ask for rates on your first routes. Give Claude their names, e-mails and routes, or enter them yourself once C37 is done. The sea-freight estimates are too low today. A Cogoport or Freightos key is optional.
+  - Do: choose one or two forwarders and ask for rates on your first routes. Enter their names, e-mails and routes in the console on the page Customs & Freight. The sea-freight estimates are too low today. A Cogoport or Freightos key is optional.
 - [ ] **Y42 · Customs filing: agent or direct** `first trade` `decision`
   - Why: direct filing (ICEGATE) needs special access.
   - Do: suggested: the agent files, and you leave `ICEGATE_API_KEY` empty.
@@ -437,7 +437,7 @@ Do these one by one, each after a few trades without a surprise.
 - **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
-- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,529 automatic tests.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,604 automatic tests.
 
 # How to keep this up to date
 

@@ -673,13 +673,16 @@ class TestLegQc:
     async def test_deal_passes_only_when_every_leg_passed(self, deals_repo, published):
         await deals_repo.save(_legged(status=DealStatus.SUPPLIER_DISPATCH_READY))
         first = await supplier_legs.on_leg_qc_result("DEAL-C1", "LEG-A", "PASS", loading={
-            "container_numbers": ["MSKU1"], "seal_numbers": ["S1"], "loaded_quantity_mt": 800})
+            "container_numbers": ["MSKU1"], "seal_numbers": ["S1"], "loaded_quantity_mt": 800,
+            "container_surveys": [{"container": "MSKU1", "status": "passed"}]})
         assert first["proceed"] is False and first["summary"] == "QC 1 of 2 passed"
         second = await supplier_legs.on_leg_qc_result("DEAL-C1", "LEG-B", "PASS", loading={
-            "container_numbers": ["MSKU2"], "seal_numbers": ["S2"], "loaded_quantity_mt": 200})
+            "container_numbers": ["MSKU2"], "seal_numbers": ["S2"], "loaded_quantity_mt": 200,
+            "container_surveys": [{"container": "MSKU2", "status": "passed"}]})
         assert second["proceed"] is True
         assert second["loading"]["container_numbers"] == ["MSKU1", "MSKU2"]  # CI / PL list every leg
         assert second["loading"]["loaded_quantity_mt"] == 1000
+        assert [s["container"] for s in second["loading"]["container_surveys"]] == ["MSKU1", "MSKU2"]
 
     @pytest.mark.asyncio
     async def test_failed_leg_holds_the_deal_without_dispute(self, deals_repo, published):

@@ -224,6 +224,8 @@ class SupplierLeg(BaseModel):
     loaded_mt: float | None = None
     containers: list[str] = Field(default_factory=list)
     seals: list[str] = Field(default_factory=list)
+    container_surveys: list[dict[str, Any]] = Field(default_factory=list)
+    """The inspector's empty-container survey of this leg's boxes."""
     paid_usd: float = 0.0
     replaced_leg_id: str | None = None
     note: str | None = None

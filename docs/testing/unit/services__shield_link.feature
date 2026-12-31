@@ -973,7 +973,7 @@ Feature: services/shield_link — unit tests
       And done.qc_documents and done.qc_documents[0]['source'] == 'webhook'
       And done.crf_hash == json.loads(report['webhook']['body'])['crf_hash']
       And passed['seal_numbers'] == ['SEAL-1'] and passed['container_numbers'] == ['SBXU0000001']
-      And … 1 more assertion(s)
+      And … 2 more assertion(s)
 
     @unit @qc_inspection @async
     Scenario: A badly signed webhook is refused

@@ -267,6 +267,8 @@ class QcWebhookPayload(BaseModel):
     loaded_hs_code: str | None = None
     goods_description: str | None = None
     photos: list[str] = Field(default_factory=list)
+    container_surveys: list[dict[str, Any]] = Field(default_factory=list)
+    """Empty-container survey per box: container, status (passed / rejected), defects, photos, surveyor."""
 
 
 class QcStatusUpdateRequest(BaseModel):
@@ -287,6 +289,7 @@ class QcStatusUpdateRequest(BaseModel):
     loaded_hs_code: str | None = None
     goods_description: str | None = None
     photos: list[str] = Field(default_factory=list)
+    container_surveys: list[dict[str, Any]] = Field(default_factory=list)
     source: str = "operator"
 
 

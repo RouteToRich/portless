@@ -281,6 +281,7 @@ async def qc_result(deal_id: str, result: str, qty: float = 20.0, hs: str = "100
         seal_numbers=list(seals) if result == "PASS" else [],
         loaded_quantity_mt=qty if result == "PASS" else None, loaded_hs_code=hs if result == "PASS" else None,
         goods_description="sandbox goods", photos=["https://sandbox.invalid/seal.jpg"] if result == "PASS" else [],
+        container_surveys=[{"container": "SBXU0000001", "status": "passed", "surveyor": "sandbox"}] if result == "PASS" else [],
     ), {}, b"")
     await settle()
 

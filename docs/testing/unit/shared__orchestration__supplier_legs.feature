@@ -65,6 +65,7 @@ Feature: shared/orchestration/supplier_legs — unit tests
       And second['proceed'] is True
       And second['loading']['container_numbers'] == ['MSKU1', 'MSKU2']
       And second['loading']['loaded_quantity_mt'] == 1000
+      And [s['container'] for s in second['loading']['container_surveys']] == ['MSKU1', 'MSKU2']
 
     @unit @deal_composition @async @asyncio
     Scenario: Failed leg holds the deal without dispute

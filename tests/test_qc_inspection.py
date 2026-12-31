@@ -654,13 +654,16 @@ class TestPortalWebhooksAndOperator:
         assert tpo.inspection_date == "2026-12-02" and tpo.provider_order_number.startswith("SGS-IN-")
         report = (await sandbox.post(f"/_sandbox/sgs/bookings/{res.ext_ref}/report", json={
             "result": "PASS", "container_numbers": ["SBXU0000001"], "seal_numbers": ["SEAL-1"],
-            "loaded_quantity_mt": 20, "loaded_hs_code": "10063020"})).json()
+            "loaded_quantity_mt": 20, "loaded_hs_code": "10063020",
+            "container_surveys": [{"container": "SBXU0000001", "status": "passed"}]})).json()
         assert (await self._post(report["webhook"]))["result"] == "PASS"
         done = await get_repository().get(res.tpo_id)
         assert done.qc_documents and done.qc_documents[0]["source"] == "webhook"
         assert done.crf_hash == json.loads(report["webhook"]["body"])["crf_hash"]
         passed = dict(wired_service.events)["qc.passed"]
         assert passed["seal_numbers"] == ["SEAL-1"] and passed["container_numbers"] == ["SBXU0000001"]
+        assert passed["container_surveys"] == [{"container": "SBXU0000001", "status": "passed"}], \
+            "without the survey the shipment check stops every inspected deal"
         assert (await self._post(report["webhook"]))["status"] == "ignored", "a replayed report changes nothing"
 
     async def test_a_badly_signed_webhook_is_refused(self, sandbox, wired_service, monkeypatch):

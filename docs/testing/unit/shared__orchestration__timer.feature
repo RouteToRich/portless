@@ -13,7 +13,7 @@ Feature: shared/orchestration/timer — unit tests
       And seen = []
       And def answer(request): seen.append((str(request.url), request.headers['authorization'])) if 'watchers' in request.url.path: raise httpx.ReadTimeout('still at wor…
       When out = await timer.start('host.invalid', 'KEY', transport=httpx.MockTransport(answer))
-      Then out == {'ok': True, 'jobs': {'/scheduled/watchers': 'started', '/trade-min/scheduled/run': 'done'}}
+      Then out['ok'] and out['done'] and (out['jobs'] == {'/scheduled/watchers': 'started', '/trade-min/scheduled/run': 'done'})
       And sorted(seen) == [('https://own.invalid/scheduled/watchers', 'Bearer KEY'), ('https://own.invalid/trade-min/scheduled/run', 'Bearer KEY')]
 
     @unit @timer_and_partners @async

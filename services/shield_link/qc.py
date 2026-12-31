@@ -288,6 +288,7 @@ async def _apply_update(
             "loaded_hs_code": loading.get("loaded_hs_code"),
             "goods_description": loading.get("goods_description"),
             "photos": loading.get("photos") or [],
+            "container_surveys": loading.get("container_surveys") or [],
         })
     else:
         try:
@@ -369,7 +370,7 @@ async def _find(ref: str) -> ThirdPartyOrderRecord:
 
 def _loading(src: Any) -> dict[str, Any]:
     return {k: getattr(src, k) for k in ("container_numbers", "seal_numbers", "loaded_quantity_mt", "loaded_hs_code",
-                                         "goods_description", "photos")}
+                                         "goods_description", "photos", "container_surveys")}
 
 
 async def record_qc_status(ref: str, req: QcStatusUpdateRequest) -> dict[str, Any]:

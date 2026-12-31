@@ -165,7 +165,8 @@ async def report_booking(provider: str, ref: str, request: Request) -> JSONRespo
         "notes": body.get("notes"),
         "defects": body.get("defects") or {},
     }
-    for key in ("container_numbers", "seal_numbers", "loaded_quantity_mt", "loaded_hs_code", "goods_description", "photos"):
+    for key in ("container_numbers", "seal_numbers", "loaded_quantity_mt", "loaded_hs_code", "goods_description", "photos",
+                "container_surveys"):
         if body.get(key) is not None:
             payload[key] = body[key]
     webhook = signed_webhook(provider, payload)

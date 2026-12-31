@@ -438,16 +438,18 @@ def loading_merged(deal: Any) -> dict[str, Any]:
     """Every leg's containers, seals and loaded quantity in one loading record (CI / PL)."""
     containers: list[str] = []
     seals: list[str] = []
+    surveys: list[dict[str, Any]] = []
     loaded = 0.0
     known = True
     for x in active_legs(deal):
         containers += [c for c in x.containers if c not in containers]
         seals += [s for s in x.seals if s not in seals]
+        surveys += list(x.container_surveys)
         if x.loaded_mt is None:
             known = False
         else:
             loaded += float(x.loaded_mt)
-    return {"container_numbers": containers, "seal_numbers": seals,
+    return {"container_numbers": containers, "seal_numbers": seals, "container_surveys": surveys,
             "loaded_quantity_mt": round(loaded, 3) if known else None,
             "legs": [{"leg_id": x.leg_id, "containers": x.containers, "seals": x.seals, "loaded_mt": x.loaded_mt}
                      for x in active_legs(deal)]}
@@ -464,6 +466,8 @@ async def on_leg_qc_result(deal_id: str, leg_id: str, result: str, *, loading: d
         fields["containers"] = list(loading["container_numbers"])
     if loading.get("seal_numbers"):
         fields["seals"] = list(loading["seal_numbers"])
+    if loading.get("container_surveys"):
+        fields["container_surveys"] = list(loading["container_surveys"])
     if loading.get("loaded_quantity_mt") is not None:
         fields["loaded_mt"] = float(loading["loaded_quantity_mt"])
     deal = await set_leg(deal_id, leg_id, fields)
