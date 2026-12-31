@@ -89,9 +89,86 @@ def test_coverage_gate():
     assert any("automation/safety.py: 99.0%" in m for m in gate.gate(report))
 
 
+async def test_a_watcher_that_runs_but_cannot_work_is_not_an_outage(capsys):
+    up = _load("uptime_check")
+    rows = [{"name": "inbound_mail", "stale": True, "problem": "sign-in refused"}, {"name": "deal_watcher", "stale": True, "problem": None}]
+    answer = httpx.MockTransport(lambda r: httpx.Response(200, json={"watchers": rows, "stale": ["inbound_mail", "deal_watcher"]}))
+    assert await up.check("https://b", "T", transport=answer) == ["stale watcher(s): deal_watcher"]
+    said = capsys.readouterr().out
+    assert "inbound_mail" in said and "refused" not in said  # the log is public
+
+
+async def test_uptime_looks_again_before_it_calls_an_outage(monkeypatch):
+    up = _load("uptime_check")
+    monkeypatch.setattr(up.asyncio, "sleep", _none)
+    told = []
+
+    async def alert(text, *_a):
+        told.append(text)
+    monkeypatch.setattr(up, "alert", alert)
+    answers = iter([["/health unreachable: x"], []])
+
+    async def check(*_a, **_k):
+        return next(answers)
+    monkeypatch.setattr(up, "check", check)
+    assert await up.main(["--base", "https://b", "--token", "T"]) == 0 and not told
+    answers = iter([["/health answered 500"]] * 3)
+    assert await up.main(["--base", "https://b", "--token", "T"]) == 1
+    assert "DOWN" in told[0]
+
+
+async def _none(*_a, **_k):
+    return None
+
+
+def test_a_check_without_its_keys_is_red(monkeypatch, capsys):
+    keys = _load("need_keys")
+    monkeypatch.setenv("KEY_A", "secret-value")
+    monkeypatch.delenv("KEY_B", raising=False)
+    assert keys.main(["KEY_A"]) == 0
+    assert keys.main(["KEY_A", "--nice", "KEY_B"]) == 0 and "::warning::not set: KEY_B" in capsys.readouterr().out
+    assert keys.main(["KEY_A", "KEY_B"]) == 1
+    said = capsys.readouterr().out
+    assert "::error::" in said and "KEY_B" in said and "secret-value" not in said
+
+
+def test_the_checks_sign_in_with_the_jobs_own_identity(monkeypatch):
+    tok = _load("github_token")
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
+    assert tok.token_for_checks("mine") == "mine" and tok.token_for_checks(None) is None
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://gh.invalid/t?x=1")
+    monkeypatch.setattr(tok, "github_token", lambda: "job")
+    assert tok.token_for_checks("") == "job"
+
+
+def _workflow(name):
+    text = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
+    return text, yaml.safe_load(text)
+
+
+def test_no_check_is_green_without_checking():
+    from shared.auth import scheduler_token
+    for name in scheduler_token.CHECK_WORKFLOWS:
+        text, flow = _workflow(name)
+        assert flow["permissions"]["id-token"] == "write", name
+        assert "secrets.PORTLESS" not in text and "scripts/need_keys.py" in text
+        for job in flow["jobs"].values():
+            assert not any("if" in step for step in job["steps"]), name  # nothing is skipped quietly
+    assert "need_keys.py MONGO_URI" in _workflow("nightly-automation")[0]
+    assert "--wait-commit" in _workflow("post-deploy-smoke")[0]
+
+
+def test_the_timers_fit_the_free_minutes():
+    """2,000 minutes a month in a private repository; a run counts as at least one."""
+    def runs(name):
+        minute, hour, *_rest = _workflow(name)[1][True]["schedule"][0]["cron"].split()
+        assert minute.isdigit()
+        return 24 // int(hour[2:]) if hour.startswith("*/") else len(hour.split(","))
+    minutes = runs("uptime") * 1 + runs("watchers") * 2 + runs("scheduled-scans") * 15
+    assert minutes * 30 <= 2000
+
+
 def test_workflows_wired():
-    uptime = yaml.safe_load((ROOT / ".github/workflows/uptime.yml").read_text(encoding="utf-8"))
-    assert uptime[True]["schedule"][0]["cron"] == "*/10 * * * *"  # "on" parses as True
     nightly = yaml.safe_load((ROOT / ".github/workflows/nightly-automation.yml").read_text(encoding="utf-8"))
     assert "performance" in nightly["jobs"]
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

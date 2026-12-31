@@ -234,6 +234,14 @@ async def _registrations(book: _Book, now: datetime) -> list[Item]:
         out.append(Item(id=str(r["kind"]), kind="registration", title=f"Registration {r['kind']}",
                         why="It has lapsed." if r["status"] == "expired" else f"It lapses in {left} days.", answer="do",
                         suggestion="Renew it and enter the new date.", path="/health"))
+    from shared.orchestration import cha
+    for a in await cha.agents():
+        licence = cha.licence_state(a, now.date())
+        if licence["state"] != "ok":
+            why = {"lapsed": "Its licence has lapsed: no order goes to it.", "no_date": "Its licence has no end date: no order goes to it."}
+            out.append(Item(id=a["agent_id"], kind="registration", title=f"Customs agent {a['firm']}",
+                            why=why.get(licence["state"], f"Its licence ends in {licence['days_left']} days."), answer="do",
+                            suggestion="Ask for the renewed licence and enter its new date.", path="/partners"))
     return out
 
 

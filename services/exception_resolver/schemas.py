@@ -86,6 +86,7 @@ class ExceptionRecord(BaseModel):
     source_service: str = ""        # Service that emitted the deal.exception
     raw_detail: str = ""            # Original error detail / description
     context: dict[str, Any] = Field(default_factory=dict)
+    event_id: str | None = None      # the event it came from: delivered again, it is the same exception
 
     # Agent outputs
     status: ExceptionStatus = ExceptionStatus.OPEN
@@ -115,6 +116,7 @@ class RaiseExceptionRequest(BaseModel):
     source_service: str = ""
     detail: str = ""
     context: dict[str, Any] = Field(default_factory=dict)
+    event_id: str | None = None
 
 
 class ExceptionResponse(BaseModel):

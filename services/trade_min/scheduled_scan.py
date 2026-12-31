@@ -30,7 +30,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 HEARTBEAT = "scheduled_scan"
-HEARTBEAT_SECONDS = 6 * 3600.0
+HEARTBEAT_SECONDS = 12 * 3600.0
 """How often the workflow calls (its cron); stale after three missed times."""
 _CORRIDOR_LEASE = 3 * 3600.0
 _DAILY_LEASE = 20 * 3600.0

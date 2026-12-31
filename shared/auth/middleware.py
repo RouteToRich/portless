@@ -33,7 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from . import scheduler_token
-from .dependencies import bearer_token, resolve_user
+from .dependencies import AuthUser, bearer_token, resolve_user
 from .identity import IdentityError
 
 # Paths reachable without a token. Prefixes are matched with startswith.
@@ -141,6 +141,16 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     return JSONResponse(status_code=401, content={"detail": "scheduler token refused"},
                                         headers={"WWW-Authenticate": "Bearer"})
                 request.state.scheduler = claims
+                return await call_next(request)
+
+        # The uptime, after-deploy and nightly checks: the same proof, read-only, a fixed list of pages.
+        if request.method == "GET" and request.url.path in scheduler_token.CHECK_PATHS:
+            token = bearer_token(request)
+            if scheduler_token.is_github_token(token):
+                if await scheduler_token.verify(token, check=True) is None:
+                    return _limited(request) or JSONResponse(status_code=401, content={"detail": "check token refused"},
+                                                             headers={"WWW-Authenticate": "Bearer"})
+                request.state.user = AuthUser(user_id="github-checks", name="GitHub checks", is_portless=True)
                 return await call_next(request)
 
         allow_query = any(request.url.path.endswith(s) for s in _QUERY_TOKEN_PATH_SUFFIXES)

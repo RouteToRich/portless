@@ -16,9 +16,13 @@ import os
 import statistics
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from github_token import token_for_checks  # noqa: E402
 
 BUDGETS_MS: dict[str, float] = {
     "/health": 300,
@@ -72,7 +76,7 @@ async def main(argv: list[str] | None = None) -> int:
         print("no --base / PORTLESS_BACKEND_URL")
         return 2
     scale = float(os.getenv("PERF_BUDGET_SCALE", "1") or 1)
-    out = await measure(a.base, a.token, runs=a.runs, scale=scale)
+    out = await measure(a.base, token_for_checks(a.token), runs=a.runs, scale=scale)
     for r in out["rows"]:
         print(f"{'OK  ' if r['ok'] else 'SLOW'} {r['path']}: median {r['median_ms']} ms (budget {r['budget_ms']:.0f})")
     print(json.dumps({"over": out["over"], "failed": out["failed"]}))

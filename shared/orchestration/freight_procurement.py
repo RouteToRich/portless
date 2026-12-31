@@ -58,18 +58,29 @@ async def put_forwarder(fields: dict[str, Any], *, by: str) -> dict[str, Any]:
     if not name or "@" not in email:
         raise ValueError("a name and a real e-mail address are required")
     lanes = [str(x).strip().upper() for x in (fields.get("lanes") or []) if str(x).strip()]
-    if not lanes:
-        raise ValueError("list the destination countries (ISO-2) or ALL the forwarder serves")
+    if not lanes or any(x != "ALL" and not re.fullmatch(r"[A-Z]{2}", x) for x in lanes):
+        raise ValueError("list the destination countries as two-letter codes (AE, DE), or ALL")
     fid = fields.get("forwarder_id") or f"FWD-{uuid.uuid4().hex[:8].upper()}"
+    if any(f["email"] == email and f["forwarder_id"] != fid for f in await forwarders()):
+        raise ValueError(f"{email} is already on the list: change that forwarder")
     row = {"forwarder_id": fid, "name": name, "email": email, "lanes": lanes, "phone": fields.get("phone"),
            "updated_by": by, "updated_at": datetime.now(timezone.utc).isoformat()}
-    _forwarders[fid] = row
     col = _collection()
     if col is not None:
-        try:
-            await col.replace_one({"forwarder_id": fid}, dict(row), upsert=True)
-        except Exception:  # noqa: BLE001
-            pass
+        await col.replace_one({"forwarder_id": fid}, dict(row), upsert=True)   # not stored is not saved: it raises
+    _forwarders[fid] = row
+    return row
+
+
+async def remove_forwarder(forwarder_id: str) -> dict[str, Any]:
+    """Take a forwarder off the list. One already asked for a deal can still quote and book that deal."""
+    row = next((f for f in await forwarders() if f["forwarder_id"] == forwarder_id), None)
+    if row is None:
+        raise LookupError(f"forwarder {forwarder_id} is not on the list")
+    col = _collection()
+    if col is not None:
+        await col.delete_one({"forwarder_id": forwarder_id})
+    _forwarders.pop(forwarder_id, None)
     return row
 
 
@@ -77,10 +88,11 @@ async def forwarders(market: str | None = None) -> list[dict[str, Any]]:
     col = _collection()
     if col is not None:
         try:
-            for d in [d async for d in col.find({}, {"_id": 0})]:
-                _forwarders[d["forwarder_id"]] = d
-        except Exception:  # noqa: BLE001
-            pass
+            rows = [d async for d in col.find({}, {"_id": 0})]
+            _forwarders.clear()   # one removed on another instance is gone here too
+            _forwarders.update({d["forwarder_id"]: d for d in rows})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("FreightProcurement: forwarder list unreadable: %s", exc)
     rows = sorted(_forwarders.values(), key=lambda r: r["name"])
     if market:
         rows = [r for r in rows if "ALL" in r["lanes"] or market.upper() in r["lanes"]]
@@ -180,7 +192,7 @@ async def request_quotes(deal_id: str, *, by: str, ready_date: str | None = None
         return rfq
     fwd = (await forwarders(getattr(deal, "market", None)))[: int(os.getenv("FREIGHT_RFQ_MAX_FORWARDERS", "5") or 5)]
     if not fwd:
-        raise LookupError(f"no forwarder on the list serves {getattr(deal, 'market', None)} — add one (PUT /deals/freight/forwarders)")
+        raise LookupError(f"no forwarder on the list serves {getattr(deal, 'market', None)} — add one on the Customs & Freight page")
     boxes = _plan(deal)
     from shared import company_profile
     from shared.product_label import product_label

@@ -124,13 +124,20 @@ negotiation drafts marked degraded / template.
 
 ## The deployed app: watchers and half-done work
 
-The backend runs on Vercel functions, so nothing runs between requests. Two GitHub workflows call it:
-`watchers.yml` (every 10 minutes) and `scheduled-scans.yml` (four times a day).
+The backend runs on Vercel functions, so nothing runs between requests. The timer calls it, and
+two GitHub workflows are the spare one: `watchers.yml` (every two hours) and `scheduled-scans.yml` (twice a day).
 
-- **What wakes the watchers**: an open console of PortLess staff (every 10 minutes), the GitHub workflow (planned every
-  10 minutes, in practice every few hours), and a cron service when `SCHEDULER_SECRET` is set: `POST
-  /scheduled/watchers` with `Authorization: Bearer <SCHEDULER_SECRET>` every 10 minutes. Without the cron service
-  replies and deadlines can wait for hours at night.
+- **What wakes the watchers**: an open console of PortLess staff (every 10 minutes), the GitHub workflow (in practice
+  every few hours), and a cron service when `SCHEDULER_SECRET` is set: `POST /scheduled/timer` with
+  `Authorization: Bearer <SCHEDULER_SECRET>` every 10 minutes. That one address starts the watchers and the next scan
+  and answers within seconds; 502 means a job did not start (the answer names it). Without the cron service replies
+  and deadlines can wait for hours at night.
+- **A crash in the middle of a step**: nothing to do. Each event is kept in the database (`event_outbox`) until its
+  steps are done, and the watchers run what was cut off again after 15 minutes. After three failed tries the deal gets
+  a problem report `...:not_finished`: fix the cause and press Continue deal.
+- **A GitHub check is red**: `uptime` = the app does not answer or a watcher stands still; `post-deploy-smoke` = the
+  new version does not work or did not go live within 12 minutes (roll back in Vercel); `nightly-automation` = a test
+  failed, or its keys are not set on GitHub (the run names them).
 - **`inbound mail` says the mailbox refused the sign-in**: create a new Gmail app password, set `IMAP_PASSWORD` and
   `GMAIL_APP_PASSWORD` in Vercel, redeploy. Mail of the last 3 days is read on the next run.
 - **System Health shows watchers as not running**: open the workflow's last run on GitHub. A red run prints which

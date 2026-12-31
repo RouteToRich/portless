@@ -19,7 +19,7 @@ from shared.heartbeat import WatcherProblem
 
 logger = logging.getLogger(__name__)
 
-EXPECTED_SECONDS = 3600.0
+EXPECTED_SECONDS = 7200.0
 """GitHub starts a schedule late under load: a watcher counts as stopped after three times this."""
 JOB_SECONDS = 240.0
 CALL_SECONDS = 60.0

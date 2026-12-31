@@ -129,6 +129,17 @@ def _status_of(deal) -> str:
     return deal.status.value if hasattr(deal.status, "value") else str(deal.status)
 
 
+_MOVES_TO = {"NEGOTIATION_AGREED": "PI_SENT", "PI_ACCEPTED": "ESCROW_PENDING", "PO_ISSUED": "SUPPLIER_DISPATCH_READY",
+             "QC_FAILED": "DISPUTE"}
+"""Steps that move the deal themselves. Cut off after the move, the rest of such a step (the order
+confirmation, the payment instructions) still has to happen when the event is delivered again."""
+
+
+def _repeated() -> bool:
+    from shared.bus.durable import replaying
+    return replaying.get()
+
+
 async def _get_deal_in_status(deal_id: str | None, required: str, stage: str):
     """Fetch the deal and return it only when it sits in *required* status.
 
@@ -142,7 +153,7 @@ async def _get_deal_in_status(deal_id: str | None, required: str, stage: str):
     from services.deals.service import get_deal  # type: ignore[import]
     deal = await get_deal(deal_id)
     status = _status_of(deal)
-    if status != required:
+    if status != required and not (_repeated() and status == _MOVES_TO.get(required)):
         logger.info(
             "Continuation[%s]: deal %s is %s, not %s — skipped (idempotent)",
             stage, deal_id, status, required,
@@ -2675,6 +2686,7 @@ async def on_deal_exception(event: DomainEvent) -> None:
             source_service=str(payload.get("source") or payload.get("source_service") or "event_bus"),
             detail=str(payload.get("error") or payload.get("detail") or ""),
             context=payload,
+            event_id=event.event_id,
         ))
         logger.info(
             "Continuation: exception %s (%s) raised for deal %s (event %s)",

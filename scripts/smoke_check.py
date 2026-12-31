@@ -19,10 +19,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
+import time
+from pathlib import Path
 from typing import Any
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from github_token import token_for_checks  # noqa: E402
+from uptime_check import alert  # noqa: E402
 
 MODULES = ["deals", "trade-min", "match-engine", "sourcing", "negotiation-agent", "dealmaker", "shield-link",
            "docugen", "escrow-guard", "hitl-approval", "exception-resolver", "email-gateway", "email-processor"]
@@ -71,7 +78,9 @@ async def run(base: str, token: str | None, *, allow_warn: bool = False, timeout
                 fails = [c["id"] for c in rep.get("checks", []) if c.get("status") == "fail"]
                 warns = [c["id"] for c in rep.get("checks", []) if c.get("status") == "warn"]
                 ok = not fails and (allow_warn or not warns)
-                add("readiness", ok, f"fail: {', '.join(fails) or 'none'} · warn: {', '.join(warns) or 'none'}")
+                # A job's log may be public: there only the numbers, the names are on System Health.
+                add("readiness", ok, f"fail: {len(fails)} · warn: {len(warns)} (see System Health)" if os.getenv("GITHUB_ACTIONS")
+                    else f"fail: {', '.join(fails) or 'none'} · warn: {', '.join(warns) or 'none'}")
         except (httpx.HTTPError, ValueError) as exc:
             add("readiness", False, str(exc))
 
@@ -87,8 +96,36 @@ async def run(base: str, token: str | None, *, allow_warn: bool = False, timeout
     return {"ok": all(r["ok"] for r in results), "unreachable": False, "results": results}
 
 
-def _execute(base: str, token: str | None, allow_warn: bool) -> dict[str, Any]:
-    return asyncio.run(run(base, token, allow_warn=allow_warn))
+def wait_for(base: str, commit: str, *, minutes: float = 12.0, get: Any = httpx.get, sleep: Any = time.sleep,
+             clock: Any = time.monotonic) -> str | None:
+    """Wait until the backend runs this commit. The problem when it does not, None when it does."""
+    end, running = clock() + minutes * 60, "no answer"
+    while True:
+        try:
+            running = str(get(f"{base.rstrip('/')}/health", timeout=20.0).json().get("commit") or "a version without a commit")
+        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            running = type(exc).__name__
+        if running == commit:
+            return None
+        if clock() >= end:
+            return f"commit {commit[:7]} is not live after {minutes:.0f} minutes (running: {running[:40]})"
+        sleep(15)
+
+
+async def _all(base: str, token: str | None, allow_warn: bool, late: str | None) -> dict[str, Any]:
+    report = await run(base, token, allow_warn=allow_warn)
+    if late:
+        report["ok"] = False
+        report["results"].insert(0, {"check": "deployed", "ok": False, "detail": late})
+    if not report["ok"]:
+        bad = "; ".join(f"{r['check']}: {r['detail']}" for r in report["results"] if not r["ok"])
+        await alert(f"PORTLESS: the check after the deploy failed: {bad}"[:900],
+                    os.getenv("HITL_TELEGRAM_BOT_TOKEN"), os.getenv("HITL_TELEGRAM_CHAT_ID"))
+    return report
+
+
+def _execute(base: str, token: str | None, allow_warn: bool, late: str | None = None) -> dict[str, Any]:
+    return asyncio.run(_all(base, token, allow_warn, late))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -97,10 +134,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--token", default=None, help="staff bearer token (or PORTLESS_SMOKE_TOKEN)")
     ap.add_argument("--allow-warn", action="store_true", help="readiness warnings do not fail the check")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
+    ap.add_argument("--wait-commit", default="", help="wait until /health names this commit")
     args = ap.parse_args(argv)
-    import os
-    token = args.token or os.getenv("PORTLESS_SMOKE_TOKEN")
-    report = _execute(args.base, token, args.allow_warn)
+    late = wait_for(args.base, args.wait_commit) if args.wait_commit else None
+    token = token_for_checks(args.token or os.getenv("PORTLESS_SMOKE_TOKEN"))
+    report = _execute(args.base, token, args.allow_warn, late)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

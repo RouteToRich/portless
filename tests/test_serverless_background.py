@@ -250,7 +250,9 @@ async def test_one_failing_check_does_not_stop_the_others(monkeypatch):
     monkeypatch.setattr(recovery, "lost_callbacks", AsyncMock(side_effect=RuntimeError("x")))
     monkeypatch.setattr(recovery, "lost_money_steps", AsyncMock(return_value=1))
     monkeypatch.setattr(recovery, "unread_mail", AsyncMock(return_value=2))
-    assert await recovery.sweep(NOW) == {"money": 1, "mail": 2}
+    monkeypatch.setattr(recovery, "lost_events", AsyncMock(return_value=3))
+    monkeypatch.setattr(recovery, "behind", AsyncMock(return_value=4))
+    assert await recovery.sweep(NOW) == {"money": 1, "mail": 2, "events": 3, "behind": 4}
 
 
 async def test_a_mail_cut_off_before_it_was_matched_is_read_again(raised, monkeypatch):

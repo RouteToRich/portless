@@ -1,13 +1,18 @@
-# Nightly: every catalogue case and LLM journey on the automation database; summary to Telegram.
-# Secrets: MONGO_URI (the automation run uses only its own portless_automation database),
-# LLM_GATEWAY_URL / LLM_GATEWAY_EMAIL / LLM_GATEWAY_PASSWORD / LLM_GATEWAY_ACCOUNT_ID,
-# HITL_TELEGRAM_BOT_TOKEN / HITL_TELEGRAM_CHAT_ID, AUTH_PORTLESS_EMAILS. Skipped without MONGO_URI.
+# Twice a week, at night: every catalogue case and LLM journey on the automation database; summary to
+# Telegram. Secrets: MONGO_URI (the run uses only its own portless_automation database), LLM_GATEWAY_URL,
+# LLM_GATEWAY_EMAIL, LLM_GATEWAY_PASSWORD, LLM_GATEWAY_ACCOUNT_ID; HITL_TELEGRAM_* for the summary.
+# Without them the run is red: a check that checks nothing must not look fine. Not every night: a private
+# repository has 2,000 free minutes a month.
 name: nightly-automation
 
 on:
   schedule:
-    - cron: "30 21 * * *"   # 03:00 IST
+    - cron: "30 21 * * 0,3"   # Monday and Thursday 03:00 IST
   workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # the job's own identity is its sign-in: shared/auth/scheduler_token.py
 
 jobs:
   automation:
@@ -25,23 +30,24 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
+      - run: >
+          python3 scripts/need_keys.py MONGO_URI LLM_GATEWAY_URL LLM_GATEWAY_EMAIL LLM_GATEWAY_PASSWORD
+          LLM_GATEWAY_ACCOUNT_ID --nice HITL_TELEGRAM_BOT_TOKEN HITL_TELEGRAM_CHAT_ID
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt
       - name: Nightly run
-        if: ${{ env.MONGO_URI != '' }}
         run: python -X utf8 scripts/nightly_automation.py --scope all
 
   performance:
     # Response-time budgets of the key endpoints on the deployed backend (scripts/perf_budget.py).
-    # Secrets: PORTLESS_BACKEND_URL, PORTLESS_SMOKE_TOKEN; PERF_BUDGET_SCALE (variable) for a cold free tier.
+    # The job signs in with its own identity. PERF_BUDGET_SCALE (variable) for a cold free tier.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PORTLESS_BACKEND_URL: ${{ secrets.PORTLESS_BACKEND_URL }}
-      PORTLESS_SMOKE_TOKEN: ${{ secrets.PORTLESS_SMOKE_TOKEN }}
+      PORTLESS_BACKEND_URL: ${{ vars.PORTLESS_BACKEND_URL || 'https://portless-five.vercel.app' }}
       PERF_BUDGET_SCALE: ${{ vars.PERF_BUDGET_SCALE || '1' }}
     steps:
       - uses: actions/checkout@v4
@@ -50,5 +56,4 @@ jobs:
           python-version: "3.13"
       - run: pip install httpx
       - name: Response-time budgets
-        if: ${{ env.PORTLESS_BACKEND_URL != '' }}
         run: python scripts/perf_budget.py

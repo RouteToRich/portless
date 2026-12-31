@@ -19,8 +19,10 @@ the tracker regardless of outcome.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
+import os
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -32,6 +34,8 @@ if TYPE_CHECKING:
     from .cache import ResponseCache  # lazy at runtime — avoids a circular import
 
 logger = logging.getLogger(__name__)
+
+_no_wait_until = 0.0
 
 
 # ─────────────────────────────────────────────── response
@@ -167,7 +171,7 @@ class LLMClient:
         record = await self._tracker_start(caller=caller, model="llm-gateway")
         start = time.perf_counter()
         try:
-            response = await self._send(messages, caller, temperature, max_tokens, category, **kwargs)
+            response = await self._send_twice(messages, caller, temperature, max_tokens, category, **kwargs)
         except LLMConfigurationError:
             await self._tracker_complete(record, status="error", error_message="gateway not configured")
             raise
@@ -203,6 +207,24 @@ class LLMClient:
         return response
 
     # ----------------------------------------------------------- dispatch
+
+    async def _send_twice(self, *args: Any, **kwargs: Any) -> LLMResponse:
+        """``all_models_failed`` is mostly every model's per-minute limit at once: wait and ask once more
+        (``LLM_RETRY_WAIT_SECONDS``, 20; 0 = never). After a second refusal nobody waits for a minute."""
+        global _no_wait_until
+        try:
+            return await self._send(*args, **kwargs)
+        except Exception as exc:
+            wait = float(os.getenv("LLM_RETRY_WAIT_SECONDS", "20") or 0)
+            if getattr(exc, "code", "") != "all_models_failed" or wait <= 0 or time.monotonic() < _no_wait_until:
+                raise
+            logger.warning("LLM: every model of the gateway is busy, asking again in %.0f s", wait)
+        await asyncio.sleep(wait)
+        try:
+            return await self._send(*args, **kwargs)
+        except Exception:
+            _no_wait_until = time.monotonic() + 60.0
+            raise
 
     async def _send(
         self,

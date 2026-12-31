@@ -1,13 +1,17 @@
-# External synthetic check: /health and /health/watchers every 10 minutes; a Telegram message when
-# the backend is down or a background watcher has gone stale (scripts/uptime_check.py).
-# Secrets: PORTLESS_BACKEND_URL, PORTLESS_SMOKE_TOKEN (staff bearer), HITL_TELEGRAM_BOT_TOKEN,
-# HITL_TELEGRAM_CHAT_ID. Without PORTLESS_BACKEND_URL the job does nothing.
+# Is the deployed backend up, and are its watchers running (scripts/uptime_check.py)? Red when not, with
+# a Telegram message (secrets HITL_TELEGRAM_BOT_TOKEN and HITL_TELEGRAM_CHAT_ID); without them GitHub's
+# own e-mail about a failed run is the warning. No other key: the job signs in with its own identity.
+# Every two hours: a private repository has 2,000 free minutes a month, and each run counts as one.
 name: uptime
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "37 */2 * * *"
   workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # the job's own identity is its sign-in: shared/auth/scheduler_token.py
 
 concurrency:
   group: uptime
@@ -18,19 +22,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      PORTLESS_BACKEND_URL: ${{ secrets.PORTLESS_BACKEND_URL }}
-      PORTLESS_SMOKE_TOKEN: ${{ secrets.PORTLESS_SMOKE_TOKEN }}
+      PORTLESS_BACKEND_URL: ${{ vars.PORTLESS_BACKEND_URL || 'https://portless-five.vercel.app' }}
       HITL_TELEGRAM_BOT_TOKEN: ${{ secrets.HITL_TELEGRAM_BOT_TOKEN }}
       HITL_TELEGRAM_CHAT_ID: ${{ secrets.HITL_TELEGRAM_CHAT_ID }}
     steps:
       - uses: actions/checkout@v4
-        if: ${{ env.PORTLESS_BACKEND_URL != '' }}
       - uses: actions/setup-python@v5
-        if: ${{ env.PORTLESS_BACKEND_URL != '' }}
         with:
           python-version: "3.13"
-      - if: ${{ env.PORTLESS_BACKEND_URL != '' }}
-        run: pip install httpx
+      - run: pip install httpx
+      - run: python scripts/need_keys.py --nice HITL_TELEGRAM_BOT_TOKEN HITL_TELEGRAM_CHAT_ID
       - name: Uptime check
-        if: ${{ env.PORTLESS_BACKEND_URL != '' }}
         run: python scripts/uptime_check.py

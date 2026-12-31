@@ -187,6 +187,16 @@ class ForwarderBody(BaseModel):
     phone: str | None = None
 
 
+def _not_stored(exc: Exception) -> HTTPException:
+    logger.error("Partners: change not stored: %s", exc)
+    return HTTPException(status_code=503, detail="The database did not answer, nothing was changed. Please try again.")
+
+
+async def _partner_audit(user: AuthUser, action: str, subject: str, row: dict) -> None:
+    from shared.audit_log import staff_relay
+    await staff_relay(user, action, subject, **{k: v for k, v in row.items() if k not in ("updated_by", "updated_at")})
+
+
 @router.get("/freight/forwarders")
 async def freight_forwarders(market: str | None = None, user: AuthUser = Depends(require_portless)) -> dict:
     from shared.orchestration import freight_procurement
@@ -197,9 +207,27 @@ async def freight_forwarders(market: str | None = None, user: AuthUser = Depends
 async def put_freight_forwarder(body: ForwarderBody, user: AuthUser = Depends(require_portless)) -> dict:
     from shared.orchestration import freight_procurement
     try:
-        return await freight_procurement.put_forwarder(body.model_dump(), by=_staff_name(user))
+        row = await freight_procurement.put_forwarder(body.model_dump(), by=_staff_name(user))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise _not_stored(exc) from exc
+    await _partner_audit(user, "freight.forwarder_saved", row["forwarder_id"], row)
+    return row
+
+
+@router.delete("/freight/forwarders/{forwarder_id}")
+async def remove_freight_forwarder(forwarder_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """Off the list; a deal it was already asked for goes on with it."""
+    from shared.orchestration import freight_procurement
+    try:
+        row = await freight_procurement.remove_forwarder(forwarder_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise _not_stored(exc) from exc
+    await _partner_audit(user, "freight.forwarder_removed", forwarder_id, row)
+    return {"removed": forwarder_id}
 
 
 @router.post("/compliance/country-feeds/run")
@@ -213,16 +241,34 @@ async def run_country_feeds(user: AuthUser = Depends(require_portless)) -> dict:
 @router.get("/cha/agents")
 async def cha_agents(user: AuthUser = Depends(require_portless)) -> dict:
     from shared.orchestration import cha
-    return {"agents": await cha.agents()}
+    return {"agents": await cha.overview()}
 
 
 @router.put("/cha/agents")
 async def put_cha_agent(body: ChaAgentBody, user: AuthUser = Depends(require_portless)) -> dict:
     from shared.orchestration import cha
     try:
-        return await cha.put_agent(body.model_dump(), by=_staff_name(user))
+        row = await cha.put_agent(body.model_dump(), by=_staff_name(user))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise _not_stored(exc) from exc
+    await _partner_audit(user, "customs.agent_saved", row["agent_id"], row)
+    return row
+
+
+@router.delete("/cha/agents/{agent_id}")
+async def remove_cha_agent(agent_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """Off the list; a deal already handed to it goes on with it."""
+    from shared.orchestration import cha
+    try:
+        row = await cha.remove_agent(agent_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise _not_stored(exc) from exc
+    await _partner_audit(user, "customs.agent_removed", agent_id, row)
+    return {"removed": agent_id}
 
 
 @router.post("/cha/agents/{agent_id}/kyc")
@@ -232,6 +278,8 @@ async def cha_kyc(agent_id: str, body: ChaKycBody, user: AuthUser = Depends(requ
         await cha.record_kyc(agent_id, sent_on=body.sent_on, authorisation_ref=body.authorisation_ref, by=_staff_name(user))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise _not_stored(exc) from exc
     return await cha.kyc_status(agent_id)
 
 

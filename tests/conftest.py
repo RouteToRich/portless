@@ -44,6 +44,7 @@ os.environ["APIFY_CACHE_ENABLED"] = "false"  # result cache tested on its own (t
 # with a mocked transport in tests/llm_gateway/test_remote.py.
 os.environ["MONGO_URI"] = ""
 os.environ["LLM_GATEWAY_URL"] = ""
+os.environ["LLM_RETRY_WAIT_SECONDS"] = "0"
 
 # The LLM tracker appends one JSONL line per call to data/llm_gateway_tracking.txt
 # (its fallback when Mongo is off — as it always is here), a file tracked in git:

@@ -376,7 +376,7 @@ async def persona_reply(role: str, company: str, thread: str, instruction: str) 
         "signed with a first name. Do not write a subject line. Do not use markdown. Follow the "
         "instruction exactly; state prices as, for example, USD 1,180 per MT."
     )
-    for attempt in range(4):
+    for attempt in range(6):
         # A long template (the Proforma Invoice) has come back blank from the gateway:
         # retries show less of it and allow more tokens.
         shown = thread[-1800:] if attempt == 0 else thread[:700]
@@ -403,10 +403,11 @@ async def persona_reply(role: str, company: str, thread: str, instruction: str) 
             say(f"   (blank LLM reply, attempt {attempt + 1})")
         except Exception as exc:  # noqa: BLE001
             say(f"   (LLM reply failed, attempt {attempt + 1}: {type(exc).__name__}: {str(exc)[:100]})")
+            await asyncio.sleep(20)  # the models' limits count per minute
         await asyncio.sleep(3 * (attempt + 1))
     LLM_REPLIES["failed"] += 1
     raise CounterpartyUnavailable(
-        f"No usable LLM reply: the simulated {role} at {company} did not write the scripted reply after 4 attempts "
+        f"No usable LLM reply: the simulated {role} at {company} did not write the scripted reply after 6 attempts "
         "(gateway errors, blank or too-short replies, or a missing scripted price — see the attempt lines) "
         f"(instruction: {instruction[:120]}). The journey stopped here."
     )

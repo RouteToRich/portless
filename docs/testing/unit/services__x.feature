@@ -51,5 +51,5 @@ Feature: services/x — unit tests
       # tests/test_ci_config.py::test_post_deploy_smoke_and_nightly_workflows
       When smoke = (ROOT / '.github/workflows/post-deploy-smoke.yml').read_text(encoding='utf-8')
       And nightly = (ROOT / '.github/workflows/nightly-automation.yml').read_text(encoding='utf-8')
-      Then 'scripts/smoke_check.py' in smoke and 'PORTLESS_SMOKE_TOKEN' in smoke
+      Then 'scripts/smoke_check.py' in smoke and '--wait-commit' in smoke
       And 'scripts/nightly_automation.py' in nightly and 'schedule' in nightly

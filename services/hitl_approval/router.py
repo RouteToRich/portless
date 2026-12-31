@@ -471,6 +471,9 @@ async def api_digest_send() -> dict[str, Any]:
 # SSE stream
 # ---------------------------------------------------------------------------
 
+_POLL_SECONDS = 10
+
+
 async def _event_generator(request: Request) -> AsyncGenerator[str, None]:
     client_id, queue = register_sse_client()
     try:
@@ -512,6 +515,12 @@ async def api_sse_stream(request: Request) -> StreamingResponse:
     };
     ```
     """
+    from shared.hosting import serverless
+    if serverless():
+        # An open stream would keep one paid function busy per console tab and still miss what other
+        # instances decide: the console is told to ask instead.
+        return StreamingResponse(iter([f"event: poll\ndata: {_POLL_SECONDS}\n\n"]), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
     return StreamingResponse(
         _event_generator(request),
         media_type="text/event-stream",

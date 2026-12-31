@@ -79,3 +79,24 @@ async def test_unconfigured_gateway_raises_configuration_error(mem_tracker):
     client = LLMClient(tracker=mem_tracker, settings=_settings())
     with pytest.raises(LLMConfigurationError, match="LLM_GATEWAY_URL"):
         await client.chat([{"role": "user", "content": "x"}])
+
+
+async def test_busy_models_are_asked_once_more_and_then_nobody_waits(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from shared.llm_gateway import client as mod
+    from shared.llm_gateway.remote_sdk import GatewayError
+    busy, other = GatewayError(503, "all_models_failed", "x"), GatewayError(400, "bad_request", "x")
+    monkeypatch.setenv("LLM_RETRY_WAIT_SECONDS", "20")
+    monkeypatch.setattr(mod, "_no_wait_until", 0.0)
+    waited = AsyncMock()
+    monkeypatch.setattr(mod.asyncio, "sleep", waited)
+    llm = mod.LLMClient()
+    monkeypatch.setattr(llm, "_send", AsyncMock(side_effect=[busy, "ok"]))
+    assert await llm._send_twice([]) == "ok" and waited.await_args.args == (20.0,)
+    for refused, calls, sleeps in ((other, 1, 0), (busy, 2, 1), (busy, 1, 0)):  # the last: no second wait within the minute
+        waited.reset_mock()
+        monkeypatch.setattr(llm, "_send", AsyncMock(side_effect=refused))
+        with pytest.raises(GatewayError):
+            await llm._send_twice([])
+        assert llm._send.await_count == calls and waited.await_count == sleeps

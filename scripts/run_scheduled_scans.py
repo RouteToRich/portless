@@ -18,20 +18,16 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-AUDIENCE = "portless-scheduler"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from github_token import AUDIENCE, github_token  # noqa: E402, F401
+
 PATH = "/trade-min/scheduled/run"
 MAX_CALLS = 60
 MAX_FAILURES = 3
 BUDGET_SECONDS = 50 * 60
-
-
-def github_token() -> str:
-    url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + f"&audience={AUDIENCE}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"})
-    with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - GitHub's own address
-        return json.load(r)["value"]
 
 
 def call(base: str, token: str) -> tuple[int, dict[str, Any]]:

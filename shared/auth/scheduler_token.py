@@ -10,7 +10,12 @@ other names in it and is refused.
 GitHub starts a frequent schedule hours late, so a cron service may call the same routes with
 ``Authorization: Bearer <SCHEDULER_SECRET>`` (32 characters or more; unset or shorter: closed).
 
-It opens those two routes only, and they only do work that is due. PortLess staff may call it
+``POST /scheduled/timer`` starts both (shared/orchestration/timer.py).
+
+The checks (``uptime.yml``, ``post-deploy-smoke.yml``, ``nightly-automation.yml``) prove themselves
+the same way and may only read ``CHECK_PATHS``.
+
+The scheduler opens those routes only, and they only do work that is due. PortLess staff may call it
 with their own sign-in. ``SCHEDULER_GITHUB_WORKFLOW`` names other workflows, comma-separated
 (``owner/repo/.github/workflows/file.yml@refs/heads/main``); empty closes this door.
 """
@@ -29,10 +34,17 @@ logger = logging.getLogger(__name__)
 
 ISSUER = "https://token.actions.githubusercontent.com"
 AUDIENCE = "portless-scheduler"
-PATH_SUFFIXES = ("/trade-min/scheduled/run", "/scheduled/watchers")
+PATH_SUFFIXES = ("/trade-min/scheduled/run", "/scheduled/watchers", "/scheduled/timer")
 DEFAULT_WORKFLOWS = ",".join(f"RouteToRich/portless/.github/workflows/{f}.yml@refs/heads/main"
                              for f in ("scheduled-scans", "watchers"))
 _EVENTS = ("schedule", "workflow_dispatch")
+CHECK_WORKFLOWS = ("uptime", "post-deploy-smoke", "nightly-automation")
+CHECK_EVENTS = (*_EVENTS, "push", "repository_dispatch")
+CHECK_PATHS = frozenset({
+    "/health/readiness", "/health/watchers", "/deals", "/deals/board/money", "/deals/prospects/desk",
+    "/hitl-approval/approvals", "/exception-resolver/exceptions", "/escrow-guard/ledgers", "/trade-min/buyers",
+    "/trade-min/directory/buyers/page", "/trade-min/opportunities"})
+"""What the checks read (GET only): they look at the status and the time, and print no content."""
 
 _jwks: Any = None
 
@@ -63,9 +75,16 @@ def _signing_key(token: str) -> Any:
     return _jwks.get_signing_key_from_jwt(token).key
 
 
-async def verify(token: str) -> dict[str, Any] | None:
-    """The token's claims when it proves our scheduler workflow, else None."""
-    workflows = allowed_workflows()
+def check_workflows() -> tuple[str, ...]:
+    """The check workflows of the repository that runs the schedule; none when that door is closed."""
+    repos = {w.split("/.github/", 1)[0] for w in allowed_workflows()}
+    return tuple(f"{r}/.github/workflows/{f}.yml@refs/heads/main" for r in sorted(repos) for f in CHECK_WORKFLOWS)
+
+
+async def verify(token: str, *, check: bool = False) -> dict[str, Any] | None:
+    """The token's claims when it proves our scheduler workflow (``check``: a check workflow), else None."""
+    workflows = check_workflows() if check else allowed_workflows()
+    events = CHECK_EVENTS if check else _EVENTS
     if not workflows:
         return None
     try:
@@ -76,7 +95,7 @@ async def verify(token: str) -> dict[str, Any] | None:
         logger.warning("Scheduler token refused: %s", exc)
         return None
     ref = str(claims.get("workflow_ref"))
-    if (ref not in workflows or claims.get("event_name") not in _EVENTS
+    if (ref not in workflows or claims.get("event_name") not in events
             or claims.get("repository") != ref.split("/.github/", 1)[0]):
         logger.warning("Scheduler token refused: it is for %s (%s)", claims.get("workflow_ref"), claims.get("event_name"))
         return None

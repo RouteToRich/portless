@@ -5,6 +5,8 @@
 - A payout saved but never confirmed as sent, a tranche claimed but not released → a person checks the
   provider first.
 - An inbound e-mail saved but not read to its end → read again.
+- An event whose next steps were cut off → they run again (shared/bus/durable.py).
+- A deal whose records are ahead of its status, or whose next step never started (catch_up.py).
 """
 from __future__ import annotations
 
@@ -83,12 +85,50 @@ async def unread_mail(now: datetime) -> int:
     return n
 
 
+async def lost_events(now: datetime) -> int:
+    from shared.bus import get_publisher
+    replay = getattr(get_publisher(), "replay", None)
+    return sum((await replay(now)).values()) if replay else 0
+
+
+async def behind(now: datetime) -> int:
+    from shared.orchestration import catch_up
+    return await catch_up.sweep(now)
+
+
 async def sweep(now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(timezone.utc)
     out: dict[str, int] = {}
-    for name, job in (("callbacks", lost_callbacks), ("money", lost_money_steps), ("mail", unread_mail)):
+    for name, job in (("callbacks", lost_callbacks), ("money", lost_money_steps), ("mail", unread_mail),
+                      ("events", lost_events), ("behind", behind)):
         try:
             out[name] = await job(now)
         except Exception as exc:  # noqa: BLE001 - the other checks still run
             logger.error("Recovery: %s failed: %s", name, exc)
     return out
+
+
+LOOP_SECONDS = 300.0
+
+
+def recovery_loop_enabled() -> bool:
+    """Off in Automation: its test deals are put at a status on purpose, without the steps before it."""
+    import os
+    return os.getenv("RECOVERY_LOOP_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
+async def run_recovery_loop() -> None:
+    """A long-running server; on Vercel watch_tick.py calls ``sweep``."""
+    import asyncio
+
+    from shared import heartbeat, leader_lock
+    while True:
+        try:
+            await asyncio.sleep(LOOP_SECONDS)
+            if await leader_lock.acquire("recovery", ttl_seconds=LOOP_SECONDS * 3):
+                await sweep()
+                await heartbeat.beat("recovery", LOOP_SECONDS)
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # noqa: BLE001 - never let the loop die
+            logger.warning("Recovery: tick failed: %s", exc)

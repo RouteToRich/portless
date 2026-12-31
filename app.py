@@ -28,10 +28,11 @@ on an isolated port (see ``Makefile`` and ``docker-compose.yml``).
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from shared.config import settings
@@ -249,8 +250,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Makes deal state changes event-driven (NEGOTIATION_AGREED → PI issuance)
     # instead of depending on the dev auto-flow poller staying alive.
     # Backend selected by EVENT_BUS_BACKEND (auto → NATS when a *.creds file /
-    # NATS_CREDS_FILE is present, else in-process). init_event_bus never
-    # raises — any NATS failure degrades loudly to the in-process bus.
+    # NATS_CREDS_FILE is present, else the database, else in-process). init_event_bus
+    # never raises — any failure degrades loudly to the in-process bus.
     try:
         from shared.bus import init_event_bus
         await init_event_bus(consume=True)
@@ -292,6 +293,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:
         logger.error("DealWatcher start failed (parked deals get no reminders): %s", exc)
 
+    # ── Work a crash left half done: lost events, records ahead of their deal ──
+    from shared.orchestration.recovery import recovery_loop_enabled, run_recovery_loop
+    _recovery = _asyncio.create_task(run_recovery_loop()) if _loops and recovery_loop_enabled() else None
+
     # ── Daily operator digest (Telegram / e-mail at DIGEST_HOUR_UTC) ────────
     _digest: _asyncio.Task | None = None
     _hb_monitor: _asyncio.Task | None = None
@@ -314,7 +319,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
     # ── Teardown (reverse order) ──────────────────────────────────────────
-    for task in (_digest, _hb_monitor, _deal_watcher, _escrow_watcher):
+    for task in (_digest, _hb_monitor, _recovery, _deal_watcher, _escrow_watcher):
         if task and not task.done():
             task.cancel()
             try:
@@ -465,9 +470,23 @@ def create_app() -> FastAPI:
             return {"done": True, "job": "watchers", "detail": "this server runs its own loops"}
         return await watch_tick.step()
 
+    @app.post("/scheduled/timer", tags=["meta"])
+    async def scheduled_timer(request: Request, response: Response, _by: str = Depends(require_scheduler)) -> dict:
+        """For an outside timer: start the watchers and the next scan step, and answer at once."""
+        from shared.auth.dependencies import bearer_token
+        from shared.hosting import serverless
+        from shared.orchestration import timer
+        if not serverless():
+            return {"ok": True, "detail": "this server runs its own loops"}
+        out = await timer.start(request.url.netloc, bearer_token(request))
+        if not out["ok"]:
+            response.status_code = 502
+        return out
+
     @app.get("/health", tags=["meta"])
     async def health() -> dict[str, str]:
-        return {"status": "ok", "service": "portless-combined"}
+        commit = os.getenv("VERCEL_GIT_COMMIT_SHA", "").strip()
+        return {"status": "ok", "service": "portless-combined", **({"commit": commit} if commit else {})}
 
     @app.get("/health/readiness", tags=["meta"])
     async def readiness() -> dict:

@@ -2,8 +2,10 @@
 
 Resolves which ``EventPublisher`` backs ``get_publisher()`` for this process:
 
-  EVENT_BUS_BACKEND=auto        (default) NATS when credentials are found,
-                                otherwise the in-process bus
+  EVENT_BUS_BACKEND=auto        (default) NATS when credentials are found (never on a
+                                serverless host: its consumers need a process that stays),
+                                else the database bus when MONGO_URI is set, else in-process
+  EVENT_BUS_BACKEND=mongo       events kept in the database until their steps are done (durable.py)
   EVENT_BUS_BACKEND=nats        require NATS; falls back (loudly) if it
                                 cannot connect
   EVENT_BUS_BACKEND=inprocess   in-process async bus only (single process)
@@ -62,12 +64,16 @@ def _resolve_creds_file() -> str | None:
 
 
 def _resolve_backend() -> tuple[str, str | None]:
-    """→ ("nats"|"inprocess"|"noop", creds_file_or_None)."""
+    """→ ("nats"|"mongo"|"inprocess"|"noop", creds_file_or_None)."""
+    from shared.config import settings
+    from shared.hosting import serverless
     backend = os.getenv("EVENT_BUS_BACKEND", "auto").strip().lower()
     if backend == "noop":
         return "noop", None
     if backend == "inprocess":
         return "inprocess", None
+    if backend == "mongo":
+        return "mongo", None
     creds = _resolve_creds_file()
     if backend == "nats":
         if creds is None:
@@ -81,7 +87,9 @@ def _resolve_backend() -> tuple[str, str | None]:
     # auto
     if backend != "auto":
         logger.warning("EventBus: unknown EVENT_BUS_BACKEND=%r — treating as auto", backend)
-    return ("nats", creds) if creds else ("inprocess", None)
+    if creds and not serverless():
+        return "nats", creds
+    return ("mongo" if settings.mongo_uri else "inprocess"), None
 
 
 def _register_continuations(bus) -> None:
@@ -112,6 +120,9 @@ async def init_event_bus(*, consume: bool = True) -> EventPublisher:
         elif backend == "nats":
             publisher = await _init_nats(creds, consume)
 
+        elif backend == "mongo":
+            publisher = await _init_mongo(consume)
+
         else:
             publisher = _init_inprocess(consume)
 
@@ -125,6 +136,25 @@ def _init_inprocess(consume: bool) -> EventPublisher:
     if consume:
         _register_continuations(bus)
     logger.info("EventBus: InProcessEventBus active (consume=%s)", consume)
+    return bus
+
+
+async def _init_mongo(consume: bool) -> EventPublisher:
+    from shared.mongo import checked, collection
+
+    from .durable import COLLECTION, MongoEventBus
+    try:
+        col = collection(COLLECTION)
+        if col is None:
+            raise RuntimeError("MONGO_URI is not set")
+        bus = MongoEventBus(col, consume=consume)
+        await checked(bus.prepare())
+    except Exception as exc:  # noqa: BLE001
+        logger.error("EventBus: the database bus is not available (%s) — in-process, an event is lost in a crash", exc)
+        return _init_inprocess(consume)
+    if consume:
+        _register_continuations(bus)
+    logger.info("EventBus: MongoEventBus active (consume=%s)", consume)
     return bus
 
 

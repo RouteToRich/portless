@@ -75,18 +75,31 @@ async def put_agent(fields: dict[str, Any], *, by: str) -> dict[str, Any]:
     if not ports:
         raise ValueError("list the ports the CHA files at")
     agent_id = fields.get("agent_id") or f"CHA-{uuid.uuid4().hex[:8].upper()}"
+    if any(a["licence_no"].lower() == licence.lower() and a["agent_id"] != agent_id for a in await agents()):
+        raise ValueError(f"an agent with licence {licence} is already on the list: change that one")
     row = {"agent_id": agent_id, "firm": firm, "licence_no": licence, "licence_valid_until": valid,
            "ports": ports, "email": email, "phone": fields.get("phone"),
            "charges_per_shipment_usd": float(fields.get("charges_per_shipment_usd") or 0) or None,
            "charges_per_container_usd": float(fields.get("charges_per_container_usd") or 0) or None,
            "updated_by": by, "updated_at": datetime.now(timezone.utc).isoformat()}
-    _memory[agent_id] = row
     col = _collection()
     if col is not None:
-        try:
-            await col.replace_one({"agent_id": agent_id}, dict(row), upsert=True)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("CHA: agent %s not stored (kept in memory): %s", agent_id, exc)
+        await col.replace_one({"agent_id": agent_id}, dict(row), upsert=True)   # not stored is not saved: it raises
+    _memory[agent_id] = row
+    return row
+
+
+async def remove_agent(agent_id: str) -> dict[str, Any]:
+    """Take an agent off the list. A deal already handed to it goes on: the deal keeps its own copy."""
+    row = next((a for a in await agents() if a["agent_id"] == agent_id), None)
+    if row is None:
+        raise LookupError(f"agent {agent_id} is not on the list")
+    for name in ("cha_agents", "cha_kyc"):
+        col = _collection(name)
+        if col is not None:
+            await col.delete_one({"agent_id": agent_id})
+    _memory.pop(agent_id, None)
+    _kyc.pop(agent_id, None)
     return row
 
 
@@ -95,8 +108,8 @@ async def agents() -> list[dict[str, Any]]:
     if col is not None:
         try:
             rows = [d async for d in col.find({}, {"_id": 0})]
-            for r in rows:
-                _memory[r["agent_id"]] = r
+            _memory.clear()   # one removed on another instance is gone here too
+            _memory.update({r["agent_id"]: r for r in rows})
         except Exception as exc:  # noqa: BLE001
             logger.warning("CHA: agent list unreadable: %s", exc)
     return sorted(_memory.values(), key=lambda r: r["firm"])
@@ -109,9 +122,34 @@ def licence_ok(agent: dict[str, Any], today: date | None = None) -> bool:
     return date.fromisoformat(str(valid)) >= (today or datetime.now(timezone.utc).date())
 
 
+def licence_state(agent: dict[str, Any], today: date | None = None) -> dict[str, Any]:
+    """``ok``, ``soon`` (within ``REGISTRATION_WARN_DAYS``), ``lapsed`` or ``no_date``. The last two are never used."""
+    today = today or datetime.now(timezone.utc).date()
+    valid = agent.get("licence_valid_until")
+    if not valid:
+        return {"state": "no_date", "days_left": None}
+    left = (date.fromisoformat(str(valid)) - today).days
+    warn = int(os.getenv("REGISTRATION_WARN_DAYS", "30") or 30)
+    return {"state": "lapsed" if left < 0 else "soon" if left <= warn else "ok", "days_left": left}
+
+
+async def overview() -> list[dict[str, Any]]:
+    """The list for the console: each agent with its licence state and what it holds of our papers."""
+    return [{**a, "licence": licence_state(a), "kyc": await kyc_status(a["agent_id"])} for a in await agents()]
+
+
+def _port_code(port: str) -> str | None:
+    """"Nhava Sheva", "INNSA" and the customs code "INNSA1" are one port."""
+    from shared.orchestration.trade_brief import unlocode
+    return port[:5] if re.fullmatch(r"[A-Z]{5}\d", port) else unlocode(port)
+
+
 def _port_matches(agent: dict[str, Any], port: str | None) -> bool:
     p = (port or "").strip().upper()
-    return bool(p) and any(p == x or p in x or x in p for x in agent.get("ports") or [])
+    if not p:
+        return False
+    code = _port_code(p)
+    return any(p == x or p in x or x in p or (code and code == _port_code(x)) for x in agent.get("ports") or [])
 
 
 async def choose(port: str | None, today: date | None = None) -> dict[str, Any] | None:
@@ -128,13 +166,10 @@ async def record_kyc(agent_id: str, *, sent_on: str, authorisation_ref: str, by:
         raise ValueError("the signed authorisation letter reference is required")
     row = {"agent_id": agent_id, "sent_on": sent_on, "authorisation_ref": authorisation_ref.strip(),
            "recorded_by": by, "recorded_at": datetime.now(timezone.utc).isoformat()}
-    _kyc[agent_id] = row
     col = _collection("cha_kyc")
     if col is not None:
-        try:
-            await col.replace_one({"agent_id": agent_id}, dict(row), upsert=True)
-        except Exception:  # noqa: BLE001
-            pass
+        await col.replace_one({"agent_id": agent_id}, dict(row), upsert=True)
+    _kyc[agent_id] = row
     return row
 
 
@@ -144,11 +179,11 @@ async def kyc_status(agent_id: str) -> dict[str, Any]:
     missing = [k for k in KYC_FIELDS if k in issuer.missing(KYC_FIELDS)]
     row = _kyc.get(agent_id)
     col = _collection("cha_kyc")
-    if row is None and col is not None:
+    if col is not None:
         try:
             row = await col.find_one({"agent_id": agent_id}, {"_id": 0})
-        except Exception:  # noqa: BLE001
-            row = None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("CHA: papers sent to %s unreadable: %s", agent_id, exc)
     resend = False
     if row:
         try:
@@ -159,6 +194,7 @@ async def kyc_status(agent_id: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             resend = False
     return {"agent_id": agent_id, "sent": bool(row), "sent_on": (row or {}).get("sent_on"),
+            "authorisation_ref": (row or {}).get("authorisation_ref"),
             "missing_facts": missing, "resend_needed": resend,
             "ok": bool(row) and not missing and not resend}
 
@@ -244,7 +280,7 @@ async def send_pack(deal_id: str, *, by: str, port: str | None = None) -> dict[s
     port = port or cha.get("port") or _port_of_loading(deal)
     agent = await choose(port)
     if agent is None:
-        raise LookupError(f"no CHA with a valid licence at {port or 'the port of loading'} — add one (PUT /deals/cha/agents)")
+        raise LookupError(f"no CHA with a valid licence at {port or 'the port of loading'} — add one on the Customs & Freight page")
     kyc = await kyc_status(agent["agent_id"])
     schemes = await incentives_to_declare(getattr(deal, "hs_code", None))
     body = pack_body(deal, agent, await _documents(deal_id), schemes, await _loading(deal_id))

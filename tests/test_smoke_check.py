@@ -57,6 +57,35 @@ async def test_unreachable_backend():
     assert report["unreachable"] and not report["ok"]
 
 
+async def test_a_failed_check_tells_and_a_late_deploy_is_a_failure(monkeypatch):
+    told = []
+
+    async def alert(text, *_a):
+        told.append(text)
+
+    async def fine(*_a, **_k):
+        return {"ok": True, "unreachable": False, "results": [{"check": "health", "ok": True, "detail": ""}]}
+    monkeypatch.setattr(smoke, "alert", alert)
+    monkeypatch.setattr(smoke, "run", fine)
+    assert (await smoke._all("https://api.x", None, True, None))["ok"] and not told
+    report = await smoke._all("https://api.x", None, True, "commit abc is not live")
+    assert not report["ok"] and "commit abc is not live" in told[0]
+
+
+def test_waiting_for_the_pushed_commit():
+    answers = iter([httpx.ConnectError("x"), httpx.Response(200, json={"status": "ok"}), httpx.Response(200, json={"commit": "abc"})])
+
+    def get(url, timeout):
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    assert smoke.wait_for("https://b/", "abc", get=get, sleep=lambda s: None) is None
+    clock = iter([0.0, 9999.0]).__next__
+    out = smoke.wait_for("https://b", "abcdefghij", get=lambda u, timeout: httpx.Response(200, json={"commit": "old"}), sleep=lambda s: None, clock=clock)
+    assert "abcdefg is not live" in out and "running: old" in out
+
+
 def test_exit_codes(monkeypatch):
     # main() runs the async check with asyncio.run; the test replaces that seam (never
     # asyncio.run inside the suite).

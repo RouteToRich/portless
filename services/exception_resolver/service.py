@@ -67,13 +67,20 @@ async def raise_exception(payload: RaiseExceptionRequest) -> ExceptionResponse:
     """
     repo = get_repository()
 
+    # An event delivered again after a crash goes on with its record instead of opening a second one.
+    earlier = next((r for r in await repo.list_by_deal(payload.deal_id) if r.event_id == payload.event_id),
+                   None) if payload.event_id else None
+    if earlier is not None and earlier.status not in (ExceptionStatus.OPEN, ExceptionStatus.ANALYZING):
+        return ExceptionResponse.from_record(earlier)
+
     # 1. Create audit record immediately
-    record = ExceptionRecord(
+    record = earlier or ExceptionRecord(
         deal_id=payload.deal_id,
         source_event=payload.source_event,
         source_service=payload.source_service,
         raw_detail=payload.detail,
         context=payload.context,
+        event_id=payload.event_id,
         status=ExceptionStatus.OPEN,
     )
     await repo.save(record)

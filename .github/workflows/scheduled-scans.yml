@@ -9,7 +9,7 @@ name: scheduled-scans
 
 on:
   schedule:
-    - cron: "20 1,7,13,19 * * *"   # after 00:00 UTC, when the day's Apify runs start again
+    - cron: "20 1,13 * * *"   # after 00:00 UTC, when the day's Apify runs start again; the timer of Y03 scans too
   workflow_dispatch:
 
 permissions:

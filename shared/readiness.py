@@ -121,16 +121,19 @@ def evaluate() -> dict[str, Any]:
     ))
 
     # ── Event bus ──────────────────────────────────────────────────────────
+    from shared.hosting import serverless
     creds = os.getenv("NATS_CREDS_FILE", "").strip()
     creds_present = bool(creds and Path(creds).is_file()) or any(
         Path(__file__).resolve().parent.parent.glob("*.creds")
     )
     backend = os.getenv("EVENT_BUS_BACKEND", "auto").strip().lower()
-    durable = backend == "nats" or (backend == "auto" and creds_present)
+    on_nats = backend == "nats" or (backend == "auto" and creds_present and not serverless())
+    durable = on_nats or (backend in ("auto", "mongo") and bool(settings.mongo_uri))
     checks.append(_check(
-        "event_bus", "bus", "Durable event bus (NATS JetStream)", durable,
+        "event_bus", "bus", "Next steps survive a crash (event store)", durable,
         warn_only=not prod,
-        ok_detail="NATS credentials present — continuations replay after a restart",
+        ok_detail=("NATS credentials present — continuations replay after a restart" if on_nats else
+                   "events are kept in the database until their steps are done, and run again after a crash"),
         fail_detail="in-process bus — an event published during a crash is lost (deal watcher catches the stall later)",
     ))
 
