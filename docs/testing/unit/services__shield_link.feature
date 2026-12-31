@@ -573,7 +573,7 @@ Feature: services/shield_link — unit tests
       And from services.shield_link import service as sl
       And from services.shield_link.qc import goods_not_ready
       And from services.shield_link.schemas import QcNotReadyRequest
-      And … 18 more setup step(s)
+      And … 19 more setup step(s)
       When await goods_not_ready('T1', QcNotReadyRequest(notes='empty hall', new_ready_date='soon'))
       And out = await goods_not_ready('T1', QcNotReadyRequest(notes='empty hall', fee_usd=300))
       And wasted = next((o for o in await repo.list_by_deal('D') if o.tpo_id == 'T1'))

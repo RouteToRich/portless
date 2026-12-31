@@ -185,7 +185,9 @@ async def run_iteration(case: Case, row: dict[str, str], client: httpx.AsyncClie
                 await outcome
         from shared.orchestration import kill_switch
         await kill_switch.resume("automation", "scenario finished")
-        if ctx.extra.get("shared_changed"):
+        from shared.orchestration import compliance
+        # an export policy confirmed on the way (by a step or by an approval) would answer the next chapter's question
+        if ctx.extra.get("shared_changed") or compliance._mem_policy:
             from .steps import reset_shared_settings
             await reset_shared_settings()
         try:

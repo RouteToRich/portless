@@ -8,7 +8,7 @@ This is the only task list. `TRACKER.html` shows the same tasks as a page with f
 
 Last checked: 2026-12-31
 
-- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,939 automatic tests pass.
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,940 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
 - **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
 - **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
@@ -447,7 +447,7 @@ Do these one by one, each after a few trades without a surprise.
 - **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
-- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,939 automatic tests.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,940 automatic tests.
 
 # Apify actors in PortLess
 

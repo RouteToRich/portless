@@ -175,6 +175,20 @@ def test_catalogue_plan_and_a_dead_worker(monkeypatch, tmp_path):
     assert ct.run_phase("risk", "", {}, tmp_path)[0]["error"].endswith("crashed")
 
 
+async def test_a_case_leaves_no_export_policy_behind(monkeypatch):
+    from services.automation import engine, seed, steps  # noqa: F401 - steps registers the reset
+    from shared.orchestration import compliance
+    monkeypatch.setenv("MONGO_URI", "")
+
+    async def confirms(ctx):
+        await seed.confirm_hs()
+    monkeypatch.setattr(engine, "find_step", lambda text: (confirms, ()))
+    case = SimpleNamespace(tc_id="T", steps=[engine.Step("Given", "rice may be exported")])
+    for _ in range(2):  # the second case can confirm it again
+        out = await engine.run_iteration(case, {}, None, set(), [], [])
+        assert out["status"] == "passed" and not compliance._mem_policy and seed._hs_confirmed is False
+
+
 def test_one_failed_check_does_not_hide_the_next():
     said = []
 

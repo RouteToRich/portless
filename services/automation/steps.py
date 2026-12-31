@@ -916,4 +916,5 @@ async def reset_shared_settings() -> None:
             await db[name].delete_many({})
     autonomy_policy.reset_for_tests()
     compliance._mem_policy.clear()
+    fx._hs_confirmed = False
     product_catalogue.reset_for_tests()
