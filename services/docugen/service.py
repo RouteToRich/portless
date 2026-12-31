@@ -502,8 +502,13 @@ async def _settlement(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
             movements.append({"date": t.released_at, "label": f"Released to seller — {t.tranche_id} ({t.pct:.0%}): {milestones.get(t.trigger, t.trigger).lower()}",
                               "ref": t.ext_ref, "released": t.amount or round(hold.amount * t.pct, 2)})
     refunded = float(getattr(hold, "refunded_total", 0.0) or 0.0)
-    if refunded:
-        movements.append({"date": getattr(hold, "updated_at", None), "label": "Refunded to the buyer", "ref": None, "released": refunded})
+    parts = [m for m in getattr(hold, "money_back", None) or [] if m.status == "PAID" and m.paid_by == "escrow"]
+    for m in parts:
+        movements.append({"date": m.paid_at, "ref": m.ref, "released": m.amount, "label": "Returned to the buyer: " + (
+            "less loaded than ordered" if m.kind == "short_loaded" else "part of the goods was bad")})
+    if refunded - sum(m.amount for m in parts) > 0.01:
+        movements.append({"date": getattr(hold, "updated_at", None), "label": "Refunded to the buyer", "ref": None,
+                          "released": round(refunded - sum(m.amount for m in parts), 2)})
     funded = float(getattr(hold, "funded_amount", None) or getattr(hold, "amount", 0.0) or 0.0)
     released = sum(m.get("released", 0.0) for m in movements if m["label"].startswith("Released"))
     c.update(movements=movements, funded=funded, released=released, refunded=refunded,

@@ -148,13 +148,13 @@ async def api_get_escrow(escrow_id: str) -> EscrowResponse:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
 
 
-async def _require_approved_gate(approval_id: str | None, action: str, expect: dict[str, Any]) -> None:
+async def _require_approved_gate(approval_id: str | None, action: str, expect: dict[str, Any]) -> dict[str, Any]:
     """Release, acceptance and payout run from their approval gate. Over HTTP
     they are only a retry of that gate, naming it and the same money."""
     from services.hitl_approval.service import GateNotApproved, assert_gate_approved  # type: ignore[import]
 
     try:
-        await assert_gate_approved(approval_id, action, expect)
+        return await assert_gate_approved(approval_id, action, expect)
     except GateNotApproved as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
 
@@ -273,15 +273,106 @@ async def api_request_refund(escrow_id: str, req: RefundRequest, request: Reques
 @router.post("/escrows/{escrow_id}/refund", response_model=EscrowResponse)
 async def api_refund_escrow(escrow_id: str, req: RefundRequest) -> EscrowResponse:
     """Retry the refund of an approved REFUND_ESCROW gate (403 without one)."""
-    await _require_approved_gate(req.approval_id, "REFUND_ESCROW", {"escrow_id": escrow_id})
+    gate = await _require_approved_gate(req.approval_id, "REFUND_ESCROW",
+                                        {"escrow_id": escrow_id, "money_back_id": req.money_back_id})
     try:
-        return await refund(escrow_id, req)
+        if req.money_back_id:
+            from . import money_back
+            return EscrowResponse.from_record(
+                await money_back.approved(escrow_id, req.money_back_id, float(gate.get("amount") or 0)))
+        # the approved question decides whether it is the overpayment or everything that is left
+        return await refund(escrow_id, req.model_copy(update={"excess_only": bool(gate.get("excess_only"))}))
     except HoldNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
     except InvalidDealState as exc:
         raise HTTPException(422, detail=str(exc))
     except ConnectorCallError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
+# -- part of the money back (less loaded, part of the goods bad) ----------------
+
+class ClaimRelayed(BaseModel):
+    reason: str = Field(min_length=10, max_length=2000, description="what the buyer said")
+    quantity_mt: float | None = Field(None, gt=0, description="the bad tonnes, when known")
+
+
+class ClaimChange(BaseModel):
+    quantity_mt: float | None = Field(None, gt=0)
+    amount: float | None = Field(None, gt=0)
+    supplier_amount: float | None = Field(None, ge=0, description="how much of it the supplier pays")
+    leg_id: str | None = None
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class OfferAnswer(BaseModel):
+    agrees: bool
+    reason: str = Field(min_length=5, max_length=500, description="how the buyer answered")
+
+
+class MoneyBackRecorded(BaseModel):
+    outcome: Literal["escrow", "bank", "not_paid"]
+    reference: str = Field(min_length=4, max_length=80, description="provider or bank reference")
+    reason: str = Field(min_length=10, max_length=500)
+
+
+async def _money_back(user: AuthUser, what: str, escrow_id: str, work: Any, **detail: Any) -> EscrowResponse:
+    from shared.audit_log import staff_relay
+    try:
+        hold = await work
+    except HoldNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InvalidDealState as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
+    except ConnectorCallError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    await staff_relay(user, f"escrow.money_back_{what}", hold.deal_id, escrow_id=escrow_id, **detail)
+    return EscrowResponse.from_record(hold)
+
+
+@router.post("/escrows/{escrow_id}/money-back", response_model=EscrowResponse)
+async def api_relay_claim(escrow_id: str, req: ClaimRelayed, user: AuthUser = Depends(require_portless)) -> EscrowResponse:
+    """The buyer said on the phone that part of the goods is bad: the same steps as on its page."""
+    from . import money_back
+    return await _money_back(user, "claim", escrow_id, money_back.relay(
+        escrow_id, req.reason, user.email or user.user_id, req.quantity_mt), reason=req.reason, quantity_mt=req.quantity_mt)
+
+
+@router.post("/escrows/{escrow_id}/money-back/{money_back_id}/change", response_model=EscrowResponse)
+async def api_change_claim(escrow_id: str, money_back_id: str, req: ClaimChange,
+                           user: AuthUser = Depends(require_portless)) -> EscrowResponse:
+    """Correct the bad quantity, the amount or what the supplier pays; the approval is asked again."""
+    from . import money_back
+    return await _money_back(user, "change", escrow_id, money_back.change(
+        escrow_id, money_back_id, quantity_mt=req.quantity_mt, amount=req.amount, supplier_amount=req.supplier_amount,
+        leg_id=req.leg_id), money_back_id=money_back_id, **req.model_dump(exclude_none=True))
+
+
+@router.post("/escrows/{escrow_id}/money-back/{money_back_id}/answer", response_model=EscrowResponse)
+async def api_relay_answer(escrow_id: str, money_back_id: str, req: OfferAnswer,
+                           user: AuthUser = Depends(require_portless)) -> EscrowResponse:
+    """The buyer answered the approved offer by e-mail or phone."""
+    from . import money_back
+    return await _money_back(user, "answer", escrow_id, money_back.answer(
+        escrow_id, money_back_id, agrees=req.agrees, by=f"relayed by {user.email or user.user_id}"),
+        money_back_id=money_back_id, agrees=req.agrees, reason=req.reason)
+
+
+@router.post("/escrows/{escrow_id}/money-back/{money_back_id}/record", response_model=EscrowResponse)
+async def api_record_money_back(escrow_id: str, money_back_id: str, req: MoneyBackRecorded, request: Request,
+                                user: AuthUser = Depends(require_portless)) -> EscrowResponse:
+    """A money approver records how an approved return ended: at the provider, by bank transfer, or not."""
+    from shared.auth import money_network
+    from shared.auth.roles import is_money_approver
+
+    from . import money_back
+    if not is_money_approver(user.email):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            detail="recording money returned to a buyer needs a money approver (AUTH_MONEY_APPROVER_EMAILS)")
+    if refused := money_network.check(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=refused)
+    return await _money_back(user, "recorded", escrow_id, money_back.record(
+        escrow_id, money_back_id, outcome=req.outcome, reference=req.reference), money_back_id=money_back_id, **req.model_dump())
 
 
 # ---------------------------------------------------------------------------

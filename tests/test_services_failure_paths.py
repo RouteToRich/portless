@@ -487,7 +487,7 @@ class TestDeliveryReply:
     @staticmethod
     def _hold():
         tranche = SimpleNamespace(trigger="ACCEPTED", status="PENDING", amount=100.0)
-        return SimpleNamespace(escrow_id="E", tranches=[tranche], amount=1000.0, disputed=False)
+        return SimpleNamespace(escrow_id="E", tranches=[tranche], amount=1000.0, disputed=False, money_back=[])
 
     async def test_not_accepted_and_no_complaint_falls_through(self, inbox):
         repo = MagicMock(get_hold_by_deal=AsyncMock(return_value=self._hold()))

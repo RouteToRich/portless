@@ -266,8 +266,8 @@ class TestRefundNotice:
         from services.escrow_guard.schemas import RefundRequest
         hold = SimpleNamespace(
             escrow_id="ESC-R", deal_id=DEAL, status="FUNDED", ext_ref="x", amount=30000.0, currency="USD",
-            provider="tazapay", provider_payload={}, released_total=0.0, tranches=[],
-            model_copy=lambda update: SimpleNamespace(**update),
+            provider="tazapay", provider_payload={}, released_total=0.0, tranches=[], money_back=[], refunded_total=0.0,
+            model_copy=lambda update: SimpleNamespace(money_back=[], **update),
         )
         repo = SimpleNamespace(get_hold=AsyncMock(return_value=hold), save_hold=AsyncMock(),
                                claim_money=AsyncMock(return_value=True), release_money_claim=AsyncMock())

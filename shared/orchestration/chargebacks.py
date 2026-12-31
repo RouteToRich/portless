@@ -1,6 +1,7 @@
 """Amounts charged back to the supplier: deducted from what PortLess owes it.
 
-Today one kind: a **re-inspection** after the supplier's own failed QC (review board B-17).
+``short_loaded``: less was loaded than its order says. ``partly_bad``: staff decided that the supplier
+pays for a part that arrived bad (both from ``escrow_guard/money_back.py``). A **re-inspection** after the supplier's own failed QC (review board B-17).
 The first inspection is in the price; a second one, booked because the lot failed, is the
 supplier's cost (``SUPPLIER_REINSPECTION_CHARGE``, default on). The rework notice says so,
 and the amount — the inspection order's own fee, else the cost sheet's estimate for one
@@ -9,7 +10,7 @@ inspection — is recorded here.
 Everything that decides how much the supplier is paid reads ``total(deal_id)``: the escrow
 ledger's ``supplier_owed`` / ``supplier_balance``, the payout cap, the PAID rule and the
 continuations' payout gates use PO value − chargebacks. The journal posts each one as a
-recovery (Dr supplier_payable, Cr trade_costs).
+recovery (Dr supplier_payable, Cr trade_costs; less loaded: Cr cogs).
 
 Mongo collection ``supplier_chargebacks`` (memory without Mongo). Reads never raise.
 """
@@ -23,7 +24,7 @@ from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("reinspection",)
+KINDS = ("reinspection", "short_loaded", "partly_bad")
 _memory: list[dict[str, Any]] = []
 _col: Any = None
 _resolved = False
@@ -53,19 +54,19 @@ def reinspection_charged() -> bool:
 
 
 async def record(deal_id: str, kind: str, amount_usd: float, *, reason: str, ref: str | None = None,
-                 by: str = "system") -> dict[str, Any] | None:
-    """Record one chargeback; the same (deal, kind, ref) is recorded once."""
+                 by: str = "system", leg_id: str | None = None) -> dict[str, Any] | None:
+    """Record one chargeback; the same (deal, kind, ref, leg) is recorded once."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     amount = round(float(amount_usd or 0.0), 2)
     if amount <= 0:
         return None
     for r in await listed(deal_id):
-        if r["kind"] == kind and ref and r.get("ref") == ref:
+        if r["kind"] == kind and ref and r.get("ref") == ref and r.get("leg_id") == leg_id:
             return r
     row = {"chargeback_id": f"CB-{uuid4().hex[:10].upper()}", "deal_id": deal_id, "kind": kind,
            "amount_usd": amount, "reason": reason, "ref": ref, "by": by,
-           "at": datetime.now(timezone.utc).isoformat()}
+           "at": datetime.now(timezone.utc).isoformat(), **({"leg_id": leg_id} if leg_id else {})}
     col = _collection()
     if col is None:
         _memory.append(row)
@@ -88,6 +89,23 @@ async def listed(deal_id: str) -> list[dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Chargebacks: %s unreadable: %s", deal_id, exc)
         return []
+
+
+async def withdraw(deal_id: str, ref: str) -> None:
+    """The reason for a charge turned out wrong (a corrected weight): it no longer counts."""
+    _memory[:] = [r for r in _memory if not (r["deal_id"] == deal_id and r.get("ref") == ref)]
+    col = _collection()
+    if col is not None:
+        await col.delete_many({"deal_id": deal_id, "ref": ref})
+
+
+async def by_leg(deal_id: str) -> dict[str, float]:
+    """What each supplier of a several-suppliers order is charged."""
+    out: dict[str, float] = {}
+    for r in await listed(deal_id):
+        if r.get("leg_id"):
+            out[r["leg_id"]] = round(out.get(r["leg_id"], 0.0) + float(r["amount_usd"]), 2)
+    return out
 
 
 async def total(deal_id: str) -> float:

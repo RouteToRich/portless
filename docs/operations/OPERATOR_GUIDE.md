@@ -70,6 +70,13 @@ verified before its first payout.
   date if known). The visit stays in the costs and the next one is booked for the new date.
 - **An approval says the deal moved on** (cancelled, refunded, disputed): reject it, or resolve the deal first.
 - **The buyer paid too much**: a refund of only the excess is waiting for your approval; the order goes on.
+- **Less was loaded than ordered**: PortLess works out the difference from the inspector's weight and asks you once. Approve,
+  and the escrow company returns it to the buyer. The supplier is owed only for what was loaded, and both are told.
+- **Part of the goods is bad**: the buyer reports it on its page or by e-mail. The rest of the money is held, the buyer is asked
+  for the quantity and photos, then you approve an offer. If the buyer agrees, that part goes back and the rest is released. If it
+  refuses, is silent for 7 days, or sends no photos within 3 days, it becomes a full dispute. The escrow card of the deal shows it: there you can change the
+  quantity, the amount and the supplier's share, or write down what was said on the phone.
+- **Escrow.com cannot return a part**: pay the buyer from the bank, then record the bank reference on the same card.
 
 **Never** release money outside its approval; if something looks wrong, pause with the Kill
 Switch first (see `RUNBOOKS.md`).

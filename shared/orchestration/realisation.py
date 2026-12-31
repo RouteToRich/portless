@@ -63,6 +63,11 @@ def assess(invoice: float, realised: float, sb_date: date | None, today: date) -
             "days_left": (deadline - today).days if deadline else None, "status": status}
 
 
+def _went_back(hold: Any) -> float:
+    """Less loaded or part of the goods bad: the buyer owes that much less for the shipment."""
+    return sum(m.amount for m in getattr(hold, "money_back", None) or [] if m.status == "PAID" and m.paid_by == "escrow")
+
+
 async def for_deal(deal_id: str, today: date | None = None) -> dict[str, Any]:
     today = today or datetime.now(timezone.utc).date()
     out: dict[str, Any] = {"deal_id": deal_id, "shipping_bills": []}
@@ -78,7 +83,7 @@ async def for_deal(deal_id: str, today: date | None = None) -> dict[str, Any]:
         from services.escrow_guard.repository import get_repository as eg_repo  # type: ignore[import]
         hold = await eg_repo().get_hold_by_deal(deal_id)
         if hold is not None:
-            invoice, realised, currency = float(hold.amount), float(hold.released_total or 0.0), hold.currency
+            invoice, realised, currency = float(hold.amount) - _went_back(hold), float(hold.released_total or 0.0), hold.currency
     except Exception as exc:  # noqa: BLE001
         logger.debug("Realisation: escrow of %s unavailable: %s", deal_id, exc)
     for o in orders:

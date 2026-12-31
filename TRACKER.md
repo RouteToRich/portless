@@ -8,7 +8,7 @@ This is the only task list. `TRACKER.html` shows the same tasks as a page with f
 
 Last checked: 2026-12-31
 
-- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,940 automatic tests pass.
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 7,000 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
 - **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
 - **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
@@ -59,7 +59,7 @@ Last checked: 2026-12-31
 
 - [ ] **Y01 · Make the PortLess mailbox work** `now` `setting`
   - Why: without it no buyer or supplier can be written to and no reply is read. Nothing else matters until this works.
-  - Do: in the Google account, switch on 2-step verification and create an app password. In Vercel set `IMAP_USER`, `IMAP_PASSWORD`, `GMAIL_SENDER_ADDRESS` and `GMAIL_APP_PASSWORD` (no spaces), then redeploy.
+  - Do: Google refuses the password that is set now. In the Google account of the mailbox, switch on 2-step verification and create a new app password. In Vercel set `IMAP_USER`, `IMAP_PASSWORD`, `GMAIL_SENDER_ADDRESS` and `GMAIL_APP_PASSWORD` (no spaces), then redeploy.
   - Done when: System Health shows "inbound mail" as running and a test e-mail arrives.
 - [ ] **Y02 · Close the code and change old keys** `now` `account`
   - Why: both GitHub repositories are public, so anyone can read how you trade.
@@ -113,7 +113,8 @@ Last checked: 2026-12-31
   - Do: recommended at the start: buy only "FOB", so the supplier delivers to the port.
 - [ ] **Y15 · Rules for unusual cases** `first trade` `decision`
   - Why: PortLess needs your rule before it can handle these alone.
-  - Do: decide: less is loaded than ordered, for example 19.8 of 20 tonnes (today the buyer still pays for 20; suggested: give the difference back); an inspection during production fails; a second inspection fails; part of the goods is bad; the buyer clears the goods late; space on the ship is booked before or after loading.
+  - Do: four are still open: an inspection during production fails; a second inspection fails; the buyer clears the goods late; space on the ship is booked before or after loading.
+  - Result: decided on 2026-12-31 and built so far: when less is loaded than ordered, the buyer gets the difference back and the supplier is paid for what was loaded. When part of the goods is bad, PortLess asks for photos and offers part of the money back. You approve each payment.
 - [ ] **Y16 · Careful or wide start** `first trade` `decision`
   - Why: these switches are built but wait for your choice.
   - Do: suggested: write only to checked buyers (`OUTREACH_VERIFIED_ONLY`), ask all suppliers, close untouched prospects after 60 days (`PROSPECT_CLEANUP_ENABLED`), aim for a 12 % margin and never below 8 %, first orders up to 150,000 USD.
@@ -226,7 +227,7 @@ After each one: put the keys in Vercel, redeploy, and press "Check sign-in" on S
   - Do: create an OAuth client in Google Cloud, run `python scripts/google_drive_authorize.py` once, set the three `GOOGLE_DRIVE_*` keys.
 - [ ] **Y46 · Database backup and model budget** `first trade` `setting`
   - Why: the database holds every deal and payment.
-  - Do: in MongoDB Atlas switch on continuous backup. Set a monthly budget and warning for the shared model gateway.
+  - Do: in MongoDB Atlas switch on continuous backup. This week, do one practice restore: the short steps are in `docs/operations/DISASTER_RECOVERY.md` under "Practice restore". Set a monthly budget and warning for the shared model gateway.
 - [ ] **Y47 · Free data keys** `first trade` `account`
   - Why: better prices on the radar before anyone has quoted.
   - Do: `DATA_GOV_IN_API_KEY` (Indian market prices, the most useful), `COMTRADE_SUBSCRIPTION_KEY`, `CENSUS_API_KEY`, `MACMAP_API_KEY`, `TAVILY_API_KEY`. `.env.example` says where to get each.
@@ -373,7 +374,8 @@ Do these one by one, each after a few trades without a surprise.
 - [ ] **C13 · Trial of WhatsApp and Escrow.com** `grow` `test`
   - After: Y49, Y50
 - [ ] **C14 · Set your rules in the code** `first trade` `build`
-  - Why: overpaid escrow, failed inspection during production, partly bad goods, and booking before loading follow your decision.
+  - Why: a failed inspection during production, a second failed one, late customs clearance and booking before loading follow your decision.
+  - Result: built so far: the difference back when less is loaded, part of the money back for partly bad goods, and the return of an overpayment.
   - After: Y15
 - [x] **C15 · Track the last paper certificates** `first trade` `build`
   - Do: insurance and fumigation certificates, e-way bill, and who hands over the original bill of lading and when.
@@ -386,7 +388,7 @@ Do these one by one, each after a few trades without a surprise.
 
 - [x] **C17 · Finish the automatic test cases** `first trade` `test`
   - Why: 216 of 1,076 test runs still had a step nobody had automated, 56 of them forms of the console.
-  - Result: every case now runs by itself on each change, except one that waits for your rule on goods that are partly bad (Y15). Along the way more than 30 faults were fixed, among them: prices per kilo or in dirhams read wrongly, a refund and a payment at the same moment counting the same money, and money for a cancelled order that nobody sent back.
+  - Result: every case now runs by itself on each change. Along the way more than 30 faults were fixed, among them: prices per kilo or in dirhams read wrongly, a refund and a payment at the same moment counting the same money, and money for a cancelled order that nobody sent back.
 - [x] **C18 · Run the browser tests on every change** `first trade` `test`
   - Why: a page that breaks was only noticed when somebody started the test by hand.
   - Result: every browser case runs on GitHub on each change of the app or the console, including the private pages, Today, requests, agreements and several suppliers. Cases whose form has no step yet are part of C17.
@@ -443,11 +445,11 @@ Do these one by one, each after a few trades without a surprise.
 - **Finding trades:** scans, a radar ranked by expected profit with real prices, company checks, buyer and supplier list, prospect desk.
 - **Selling and buying:** first e-mails, price requests, negotiation with a price floor, matching, several suppliers per order, reorders, standing orders, yearly agreements.
 - **Papers:** invoice, purchase order and 13 trade documents on one design, compared with each other and with the files partners send.
-- **Money:** staged escrow, two-person approval, payout limits, books in Tally and Zoho layout, daily comparison with the providers.
+- **Money:** staged escrow, two-person approval, payout limits, part of the money back when less is loaded or part of the goods is bad, books in Tally and Zoho layout, daily comparison with the providers.
 - **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
-- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,940 automatic tests.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 7,000 automatic tests.
 
 # Apify actors in PortLess
 

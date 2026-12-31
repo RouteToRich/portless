@@ -382,13 +382,47 @@ async def flagged_gate(ctx: Ctx, action: str, level: str, flag: str) -> None:
 
 
 @step(r"the buyer claims (\d+)% of the lot is damaged with photos")
-async def partial_claim(ctx: Ctx, _pct: str) -> None:
-    raise NotAutomated("DEC-10 is open: whether a partial claim proposes a part refund by itself is the owner's decision")
+async def partial_claim(ctx: Ctx, pct: str) -> None:
+    import base64
+
+    from services.email_processor.schemas import EmailAttachment
+    photo = base64.b64encode(b"\xff\xd8\xff" + b"0" * 60_000).decode()
+    await mail(ctx, ctx.ids["buyer_mail"], f"[NEG:{ctx.ids['N']}] Damaged goods", f"{pct}% of the lot is damaged, photos attached.",
+               attachments=[EmailAttachment(filename="bags.jpg", content_type="image/jpeg", content_b64=photo)])
 
 
 @step(r'a pending gate "([^"]+)" exists at level "([^"]+)" proposing a partial refund of ([\d.]+)')
-async def proposing(ctx: Ctx, action: str, _level: str, amount: str) -> None:
-    assert any(amount in g.summary for g in await _gates(ctx, action, "PENDING"))
+async def proposing(ctx: Ctx, action: str, level: str, amount: str) -> None:
+    assert any(g.autonomy_level == level and g.financial_impact_usd == float(amount) for g in await _gates(ctx, action, "PENDING"))
+
+
+@step(r"the buyer (accepts|refuses) the offer on its private page")
+async def answers_offer(ctx: Ctx, how: str) -> None:
+    from services.portal import actions, links
+    hold = await _hold(ctx)
+    item = hold.money_back[-1]
+    page = links.Page(deal=await _deal(ctx), role="buyer", email=ctx.ids["buyer_mail"], path="")
+    ctx.extra["acted"] = True
+    await actions.answer_offer(page, {"name": "Ali Buyer", "answer": "yes" if how == "accepts" else "no",
+                                      "offer": item.money_back_id, "amount": f"{hold.currency} {item.amount:,.2f}"})
+    await ctx.settle()
+
+
+@step(r"([\d.,]+) went back to the buyer from the escrow")
+async def went_back(ctx: Ctx, amount: str) -> None:
+    assert abs((await _hold(ctx)).refunded_total - float(amount.replace(",", ""))) < 0.01, (await _hold(ctx)).refunded_total
+
+
+@step(r"the escrow is not in dispute")
+async def no_dispute(ctx: Ctx) -> None:
+    assert not (await _hold(ctx)).disputed
+
+
+@step(r"the supplier is owed ([\d.,]+)")
+async def supplier_owed(ctx: Ctx, amount: str) -> None:
+    from services.escrow_guard.service import _owed_now
+    owed = await _owed_now(_deal_id(ctx), None)
+    assert owed is not None and abs(owed - float(amount.replace(",", ""))) < 0.01, owed
 
 
 # --- 9.9 restarts, clocks and infrastructure --------------------------------------

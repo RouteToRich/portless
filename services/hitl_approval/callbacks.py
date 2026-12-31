@@ -412,6 +412,11 @@ async def _cb_refund_escrow(deal_id: str, payload: dict[str, Any]) -> dict | Non
     from services.escrow_guard.schemas import RefundRequest  # type: ignore[import]
     from services.escrow_guard.service import refund  # type: ignore[import]
 
+    if payload.get("money_back_id"):  # one part of the money, not all that is left
+        from services.escrow_guard import money_back  # type: ignore[import]
+        hold = await money_back.approved(payload["escrow_id"], payload["money_back_id"], payload["amount"])
+        return {"escrow_id": payload["escrow_id"], "money_back_id": payload["money_back_id"],
+                "money_back": money_back.find(hold, payload["money_back_id"]).status, "refunded_total": hold.refunded_total}
     result = await refund(payload["escrow_id"], RefundRequest(
         reason=payload.get("reason") or "", excess_only=bool(payload.get("excess_only"))))
     return {"escrow_id": payload["escrow_id"], "refunded_total": result.refunded_total, "status": result.status}
@@ -581,6 +586,14 @@ async def _execute_callback(
 # Reject dispatcher (soft-reject actions)
 # ---------------------------------------------------------------------------
 
+async def _rcb_refund_escrow(deal_id: str, payload: dict[str, Any]) -> dict | None:
+    if not payload.get("money_back_id"):
+        return await _rcb_log_only(deal_id, payload)
+    from services.escrow_guard import money_back  # type: ignore[import]
+    await money_back.rejected(payload["escrow_id"], payload["money_back_id"])
+    return {"money_back_id": payload["money_back_id"], "refused": True}
+
+
 _REJECT_CALLBACK_MAP = {
     "SEND_NEGOTIATION_EMAIL": _rcb_send_negotiation_email,
     "CONFIRM_NEGOTIATION_AGREEMENT": _rcb_confirm_negotiation_agreement,
@@ -594,7 +607,7 @@ _REJECT_CALLBACK_MAP = {
     # "Not actually an acceptance" — the inspection window keeps running.
     "CONFIRM_BUYER_ACCEPTANCE": _rcb_log_only,
     # The refund is not given; the money and the deal stay where they are.
-    "REFUND_ESCROW": _rcb_log_only,
+    "REFUND_ESCROW": _rcb_refund_escrow,
     # Operator does not want this buyer contacted — move to the next candidate.
     "SEND_BUYER_OUTREACH": _rcb_send_buyer_outreach,
     # Prospect stays open: no offer sent / pair not taken — the board keeps the rest.

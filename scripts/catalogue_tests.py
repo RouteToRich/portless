@@ -29,8 +29,8 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-NOT_AUTOMATED_MAX = 1
-"""TC-RSK-066 waits for the owner's decision DEC-10. Never raise this number."""
+NOT_AUTOMATED_MAX = 0
+"""Every case runs. Never raise this number."""
 PHASE_LIMIT_MINUTES = 15
 _LOCAL = {"localhost", "127.0.0.1", "::1"}
 

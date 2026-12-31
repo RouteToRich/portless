@@ -1997,6 +1997,9 @@ async def _after_loading_check(deal, *, stage: str) -> None:
             )
         return
     rec = await compliance.get_record(deal_id)
+    from services.escrow_guard import money_back  # type: ignore[import]
+    await _best_effort(f"{stage}→LESS_LOADED", deal_id,
+                       money_back.check_loading(deal, getattr(rec.loading, "loaded_quantity_mt", None)))
     await _qc_tranche_and_freight(deal, await _qc_proof(deal_id), loading=rec.loading)
 
 

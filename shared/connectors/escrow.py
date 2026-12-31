@@ -363,6 +363,10 @@ class TazapayEscrowConnector(Connector):
         return {"ext_ref": ext_ref, "status": "SUBMITTED", "tranche_id": request.get("tranche_id"),
                 "amount": request.get("amount"), "documents": uploaded}
 
+    async def refund_part(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Part of the money back while the escrow goes on (``amount`` is what goes back)."""
+        return await self.refund(request)
+
     async def refund(self, request: dict[str, Any]) -> dict[str, Any]:
         """Undisbursed money back to the buyer (``POST /v3/refund``)."""
         ext_ref = request.get("ext_ref", "")
@@ -621,6 +625,13 @@ class EscrowComConnector(Connector):
             raise _error("Escrow.com", "ship-milestone", resp)
         return {"ext_ref": ext_ref, "status": "SUBMITTED", "tranche_id": request.get("tranche_id"),
                 "item_id": item_id, "amount": request.get("amount")}
+
+    async def refund_part(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Escrow.com can only cancel a whole transaction from here, which would end the order."""
+        if self._stubbed():
+            return {"ext_ref": request.get("ext_ref", ""), "status": "refunded", "amount": request.get("amount", 0), "stub": True}
+        raise ConnectorError("Escrow.com cannot return part of a payment through its API. Return it on Escrow.com or by "
+                             "bank transfer, then record it on the deal page")
 
     async def refund(self, request: dict[str, Any]) -> dict[str, Any]:
         """Cancel the transaction; Escrow.com returns the undisbursed funds to the buyer.

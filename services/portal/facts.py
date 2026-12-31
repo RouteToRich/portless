@@ -196,6 +196,8 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         v["payment"] = {"paid": hold.status in ("FUNDED", "RELEASED"), "partly": hold.status == "PARTIALLY_FUNDED",
                         "refunded": hold.status == "REFUNDED", "due": money(due or 0, hold.currency),
                         "received": money(hold.funded_amount or 0, hold.currency),
+                        "returned": [{"amount": money(m.amount, hold.currency), "date": day(m.paid_at), "less": m.kind == "short_loaded"}
+                                     for m in hold.money_back if m.status == "PAID"],
                         "url": url if url.startswith("https://") and hold.status in ("PENDING", "PARTIALLY_FUNDED") else None}
 
     plan = await inspection_plan.plan_for(page.deal_id)
@@ -219,7 +221,12 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
     goods = None
     if hold is not None and hold.inspection_opened_at:
         checking = any(a.action == "CONFIRM_BUYER_ACCEPTANCE" and a.status == "PENDING" for a in approvals)
+        from services.escrow_guard import money_back  # type: ignore[import]
+        claim = money_back.claim_of(hold)
         goods = {"accepted": day(hold.buyer_accepted_at), "disputed": hold.disputed, "waiting": checking,
+                 "claim": claim and {"id": claim.money_back_id, "status": claim.status, "total": f"{claim.loaded_mt:g}",
+                                     "quantity": f"{claim.quantity_mt:g}" if claim.quantity_mt else None,
+                                     "amount": money(claim.amount, hold.currency)},
                  "until": day(hold.inspection_deadline),
                  "open": hold.status in ("FUNDED", "RELEASED") and not hold.buyer_accepted_at and not hold.disputed
                  and not checking and any(t.trigger == "ACCEPTED" and t.status == "PENDING" for t in hold.tranches)}

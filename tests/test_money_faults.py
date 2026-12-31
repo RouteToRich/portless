@@ -323,7 +323,7 @@ async def test_money_already_being_decided(emitted, monkeypatch):  # noqa: F811
 async def test_a_refused_refund_of_the_excess_changes_nothing(emitted, gates, monkeypatch):  # noqa: F811
     esc = await _open(amount=25000.0)
     await _fund(esc, amount=26000.0)
-    provider = SimpleNamespace(refund=AsyncMock(side_effect=svc.ConnectorError("down")))
+    provider = SimpleNamespace(refund_part=AsyncMock(side_effect=svc.ConnectorError("down")))
     monkeypatch.setattr(svc, "_payment_connector", lambda p: provider)
     monkeypatch.setattr(svc, "_fetch_deal", AsyncMock(return_value=_deal(status="ESCROW_FUNDED")))
     with pytest.raises(svc.ConnectorCallError):

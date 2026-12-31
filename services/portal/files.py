@@ -60,6 +60,12 @@ async def save(page: Page, name: str, data: bytes, *, via: str = "page") -> dict
     await links.change(page.deal_id, page.role, push={"files": {
         "id": digest[:16], "name": shown, "mime": mime, "size": len(data), "sha256": digest, "uri": uri,
         "by": page.email, "at": links.now().isoformat(), "via": via, "reading": reading}})
+    if page.side == links.BUYER:
+        from services.escrow_guard import money_back  # type: ignore[import]
+        try:  # photos of a bad part: the offer can be worked out now
+            await money_back.advance(page.deal_id)
+        except Exception as exc:  # noqa: BLE001 - the file is kept; the sweep reports a claim that stands still
+            logger.error("Portal files: claim of %s not moved on: %s", page.deal_id, exc)
     from shared import audit_log, telegram
     from shared.leader_lock import once
     await audit_log.record("private_page.file", page.email, page.deal_id, {

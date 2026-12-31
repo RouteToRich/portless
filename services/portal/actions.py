@@ -156,9 +156,8 @@ async def accept_goods(page: Page, form: Form) -> str:
 
 
 async def report_problem(page: Page, form: Form) -> str:
+    from services.escrow_guard import money_back  # type: ignore[import]
     from services.escrow_guard.repository import get_repository  # type: ignore[import]
-    from services.escrow_guard.schemas import DisputeEscrowRequest  # type: ignore[import]
-    from services.escrow_guard.service import dispute_escrow  # type: ignore[import]
     name, what = _name(form), form.get("text", "").strip()[:2000]
     goods = (await facts.buyer(page, {}))["goods"]
     if goods and goods["disputed"]:
@@ -168,10 +167,55 @@ async def report_problem(page: Page, form: Form) -> str:
     hold = await get_repository().get_hold_by_deal(page.deal_id)
     assert hold is not None
     n = len(facts.files_of(await links.state(page.deal_id, page.role), page.email))
-    await dispute_escrow(hold.escrow_id, DisputeEscrowRequest(
-        reason=f"{name} on the private page: {what}" + (f" ({n} file(s) sent)" if n else ""), raised_by=page.email))
+    handled = await money_back.complain(
+        hold, f"{name} on the private page: {what}" + (f" ({n} file(s) sent)" if n else ""), page.email, _tonnes(form))
     await _audit(page, "problem_reported", name=name)
-    return "problem_reported"
+    return "problem_reported" if handled == "dispute" else "claim_reported"
+
+
+def _tonnes(form: Form) -> float | None:
+    """The bad quantity as typed ("1.5" or "1,5"); empty is allowed on the first report."""
+    typed = form.get("quantity", "").strip().replace(",", ".")
+    if not typed:
+        return None
+    try:
+        value = float(typed)
+    except ValueError:
+        value = 0.0
+    _need(0 < value < 1_000_000, "Please write the quantity in tonnes as a number, for example 1.5.")
+    return value
+
+
+async def bad_quantity(page: Page, form: Form) -> str:
+    from services.escrow_guard import money_back  # type: ignore[import]
+    from services.escrow_guard.repository import get_repository  # type: ignore[import]
+    hold = await get_repository().get_hold_by_deal(page.deal_id)
+    claim, tonnes = money_back.claim_of(hold), _tonnes(form)
+    _need(claim)
+    _need(tonnes, "Please write the quantity in tonnes as a number, for example 1.5.")
+    if claim.quantity_mt:
+        return "quantity_saved"  # a second press
+    _need(await money_back.set_quantity(hold, tonnes))
+    await _audit(page, "bad_quantity", quantity_mt=tonnes)
+    return "quantity_saved"
+
+
+async def answer_offer(page: Page, form: Form) -> str:
+    """Exactly the offer on the page (its amount), accepted or refused."""
+    from services.escrow_guard import money_back  # type: ignore[import]
+    from services.escrow_guard.repository import get_repository  # type: ignore[import]
+    name, agrees = _name(form), form.get("answer") == "yes"
+    _need(agrees or form.get("answer") == "no")
+    hold = await get_repository().get_hold_by_deal(page.deal_id)
+    item = next((m for m in (hold.money_back if hold else []) if m.money_back_id == form.get("offer")), None)
+    _need(item)
+    done = "offer_accepted" if agrees else "offer_refused"
+    if item.status in (("AGREED", "PAYING", "PAID") if agrees else ("REFUSED",)):
+        return done  # a second press
+    _need(item.status == "OFFERED" and form.get("amount") == facts.money(item.amount, hold.currency))
+    await money_back.answer(hold.escrow_id, item.money_back_id, agrees=agrees, by=f"{name} <{page.email}>")
+    await _audit(page, done, name=name, amount=item.amount)
+    return done
 
 
 async def accept_contract(page: Page, form: Form) -> str:
@@ -347,7 +391,8 @@ def _of(side: str) -> dict[str, Callable[[Page, Form], Awaitable[str]]]:
 
 _ACTIONS: dict[str, dict[str, Callable[[Page, Form], Awaitable[str]]]] = {
     "buyer": {"accept-invoice": accept_invoice, "escrow": choose_escrow, "inspection": choose_inspection,
-              "accept-goods": accept_goods, "problem": report_problem, "accept-contract": accept_contract},
+              "accept-goods": accept_goods, "problem": report_problem, "bad-quantity": bad_quantity,
+              "answer-offer": answer_offer, "accept-contract": accept_contract},
     "supplier": {"confirm": confirm_order, "decline": decline_order, "acknowledge": acknowledge_order, "site": save_site},
 }
 _BOTH = {"ask": ask, "whatsapp-on": whatsapp_on, "whatsapp-off": whatsapp_off}
@@ -360,6 +405,10 @@ DONE = {
     "inspection_same": "This is the inspection already planned, so nothing changed.",
     "goods_accepted": "Thank you. Your acceptance of the goods is recorded.",
     "problem_reported": "We have your report. The remaining payment is on hold and a person will contact you.",
+    "claim_reported": "We have your report. The remaining payment is on hold while we work out an offer for you.",
+    "quantity_saved": "Thank you. The quantity is recorded.",
+    "offer_accepted": "Thank you. Your answer is recorded and the money goes back to you.",
+    "offer_refused": "Your answer is recorded. A person will contact you.",
     "order_confirmed": "Thank you. Your confirmation is recorded, and the purchase order follows once the payment is secured.",
     "order_declined": "Thank you for telling us. The order is withdrawn.",
     "po_acknowledged": "Thank you. The purchase order is accepted.",

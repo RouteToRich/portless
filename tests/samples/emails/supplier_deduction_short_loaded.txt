@@ -1,0 +1,17 @@
+Subject: Your payment for deal D-1: USD 200.00 less
+
+Dear Cauvery Mills team,
+
+The inspector recorded a lower loaded quantity than our purchase order. We pay for the quantity that was loaded, so your payment for this order is USD 200.00 less than the order value.
+
+Please issue your invoice for the lower amount. If your own weight record says something else, reply to this e-mail and attach it.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

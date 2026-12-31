@@ -17,6 +17,15 @@
 {% if v.goods and (v.goods.open or v.goods.waiting or v.goods.disputed or v.goods.accepted) %}
 <section class="{{ 'next' if v.goods.open }}"><h2>{{ _("The goods") }}</h2>
 {% if v.goods.accepted %}<p>{{ _("You accepted the goods on {date}.", date=v.goods.accepted) }}</p>
+{% elif v.goods.disputed and v.goods.claim %}{% set c = v.goods.claim %}
+{% if c.quantity %}<p>{{ _("You reported {quantity} of {total} MT as bad.", quantity=c.quantity, total=c.total) }}</p>{% endif %}
+{% if c.status == "OFFERED" %}<p>{{ _b("We offer you {amount} back for the bad part. If you agree, the money goes back to the account it came from, and the rest of the goods count as accepted.", amount=c.amount) }}</p>
+<form method="post" action="{{ v.path }}/answer-offer"><input type="hidden" name="offer" value="{{ c.id }}"><input type="hidden" name="amount" value="{{ c.amount }}">{{ s.who() }}
+<button type="submit" name="answer" value="yes">{{ _("I accept the offer") }}</button> <button class="quiet" type="submit" name="answer" value="no">{{ _("I do not accept it") }}</button></form>
+{% elif c.status in ("AGREED", "PAYING") %}<p>{{ _b("You accepted our offer. {amount} is on its way back to you.", amount=c.amount) }}</p>
+{% elif c.status == "ASKED" %}<p>{{ _("We have your report and your photos. Our offer follows here and by e-mail.") }}</p>
+{% else %}<p>{{ _("The remaining payment is on hold. Please send photos of the bad goods below, so that we can make you an offer.") }}</p>
+{% if not c.quantity %}<form method="post" action="{{ v.path }}/bad-quantity"><label>{{ _("How many tonnes are bad?") }}<input name="quantity" inputmode="decimal" required maxlength="12"></label><button type="submit">{{ _("Save") }}</button></form>{% endif %}{% endif %}
 {% elif v.goods.disputed %}<p>{{ _("You reported a problem. The remaining payment is on hold while we solve it with you. Photos help: send them below.") }}</p>
 {% else %}
 {% if v.goods.waiting %}<p>{{ _("Your acceptance has reached us.") }}</p>{% else %}
@@ -24,6 +33,7 @@
 <form method="post" action="{{ v.path }}/accept-goods">{{ s.who() }}{{ s.tick(_("The goods arrived as ordered and we accept them.")) }}<button type="submit">{{ _("Accept the goods") }}</button></form>{% endif %}
 <details><summary>{{ _("There is a problem with the goods") }}</summary>
 <form method="post" action="{{ v.path }}/problem">{{ s.who() }}<label>{{ _("What is wrong?") }}<textarea name="text" required minlength="10" maxlength="2000"></textarea></label>
+<label>{{ _("How many tonnes are bad? (if you know)") }}<input name="quantity" inputmode="decimal" maxlength="12"></label>
 <p class="small soft">{{ _("This stops the release of the remaining payment until it is solved.") }}</p><button class="quiet" type="submit">{{ _("Report the problem") }}</button></form></details>
 {% endif %}</section>{% endif %}
 
@@ -53,7 +63,8 @@
 {% elif v.payment.paid %}<p>{{ _b("Received: {amount}. {holder} holds it and releases it step by step.", amount=v.payment.received, holder=v.escrow.name) }}</p>
 {% else %}{% if v.payment.partly %}<p>{{ _b("{received} has arrived. Still open: {due}.", received=v.payment.received, due=v.payment.due) }}</p>
 {% else %}<p>{{ _b("Please pay {amount} to {holder}. It holds the money and releases it only as each step is proven.", amount=v.payment.due, holder=v.escrow.name) }}</p>{% endif %}
-{% if v.payment.url %}<p><a class="button" href="{{ v.payment.url }}" rel="noopener noreferrer">{{ _("Pay at {holder}", holder=v.escrow.name) }}</a></p>{% else %}<p class="soft">{{ _("The payment link follows by e-mail.") }}</p>{% endif %}{% endif %}</section>{% endif %}
+{% if v.payment.url %}<p><a class="button" href="{{ v.payment.url }}" rel="noopener noreferrer">{{ _("Pay at {holder}", holder=v.escrow.name) }}</a></p>{% else %}<p class="soft">{{ _("The payment link follows by e-mail.") }}</p>{% endif %}{% endif %}
+{% for r in v.payment.returned %}<p>{% if r.less %}{{ _b("Less was loaded than ordered. {amount} went back to you on {date}.", amount=r.amount, date=r.date) }}{% else %}{{ _b("{amount} for the bad part of the goods went back to you on {date}.", amount=r.amount, date=r.date) }}{% endif %}</p>{% endfor %}</section>{% endif %}
 
 <section><h2>{{ _("Inspection") }}</h2>
 {% if v.inspection.rows %}{{ s.inspections(v.inspection.rows) }}{% else %}<p>{{ v.inspection.plan }}</p>{% endif %}

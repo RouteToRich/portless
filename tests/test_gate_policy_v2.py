@@ -245,7 +245,7 @@ class TestAutoSourceAndQuantity:
 class TestDeliveryReply:
     def _hold(self, disputed=False, pending=True):
         return SimpleNamespace(
-            escrow_id="ESC-1", currency="USD", disputed=disputed, inspection_deadline=NOW,
+            escrow_id="ESC-1", deal_id="DEAL-1", currency="USD", disputed=disputed, inspection_deadline=NOW, money_back=[],
             tranches=[SimpleNamespace(tranche_id="T4", trigger="ACCEPTED", status="PENDING" if pending else "RELEASED", amount=3750.0)],
         )
 

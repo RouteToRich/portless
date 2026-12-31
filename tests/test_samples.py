@@ -113,9 +113,11 @@ CTX = {
     "retained_until_acceptance": 2000.0, "deadline": "2027-05-01", "location": "Jebel Ali", "charge_usd": 300.0, "notes": "moisture 15 %",
     "reason": "the quantity changed", "refunded": 25000.0,
     "handover": {"form": "original", "originals": 3, "courier": "DHL", "tracking": "123", "sent_on": "2027-04-12"},
+    "money_back": NS(kind="partly_bad", quantity_mt=2.0, ordered_mt=20.0, loaded_mt=20.0, amount=2500.0, supplier_amount=500.0, paid_by="escrow",
+                     ref="RF-1"),
     "clock": {"kind": "demurrage", "stage": "running", "days_used": 6.0, "free_days": 5.0, "days_left": -1.0}}
 TO_SUPPLIER = {"order_confirmed_supplier", "po_issued", "supplier_order_request", "qc_readiness_request", "facility_address_request",
-               "facility_address_reminder", "qc_booked", "po_reminder", "qc_readiness_reminder", "qc_rework_notice", "payout_sent", "goods_delivered"}
+               "facility_address_reminder", "qc_booked", "po_reminder", "qc_readiness_reminder", "qc_rework_notice", "payout_sent", "goods_delivered", "supplier_deduction"}
 
 
 def _mail(name: str, subject: str, body: str) -> None:
@@ -135,6 +137,13 @@ def test_order_emails(kind):
         assert "Gulf" not in text and "25,000" not in text and "1,250" not in text
     else:
         assert "Cauvery" not in text and "20,000.00" not in text.replace("USD 20,000.00 for escrow", "").replace("USD 20,000.00 received", "")
+
+
+def test_emails_about_a_short_load():
+    short = NS(kind="short_loaded", quantity_mt=0.2, ordered_mt=20.0, loaded_mt=19.8, amount=250.0, supplier_amount=200.0, paid_by="bank", ref=None)
+    for kind in ("money_back", "supplier_deduction"):
+        _mail(f"{kind}_short_loaded", *notifications._TEMPLATES[kind]({**CTX, "money_back": short}))
+    _mail("claim_facts_no_quantity", *notifications._TEMPLATES["claim_facts"]({**CTX, "money_back": NS(quantity_mt=None)}))
 
 
 def test_emails_before_the_order():

@@ -45,6 +45,20 @@ async def test_chargebacks_in_mongo_and_store_failures():
     cb.set_collection_for_tests(None)
 
 
+async def test_a_withdrawn_charge_and_the_charges_per_supplier_in_mongo():
+    from shared.orchestration import chargebacks as cb
+    cb.set_collection_for_tests(AsyncMongoMockClient()["t"]["supplier_chargebacks"])
+    try:
+        await cb.record("D", "short_loaded", 40, reason="less loaded", ref="MB-1", leg_id="L1")
+        await cb.record("D", "short_loaded", 60, reason="less loaded", ref="MB-1", leg_id="L2")
+        await cb.record("D", "reinspection", 300, reason="QC failed", ref="QC-2")
+        assert await cb.by_leg("D") == {"L1": 40.0, "L2": 60.0}
+        await cb.withdraw("D", "MB-1")
+        assert await cb.by_leg("D") == {} and await cb.total("D") == 300.0
+    finally:
+        cb.set_collection_for_tests(None)
+
+
 async def test_reinspection_cost_sources():
     from shared.orchestration import chargebacks as cb
     assert await cb.reinspection_cost("D", SimpleNamespace(provider_payload={"total_usd": 410})) == 410.0

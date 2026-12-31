@@ -12,9 +12,9 @@ scope: The Gherkin catalogue (TEST_CASES.md) run by the automation worker, backe
 
 | | Backend | Browser (`@ui`) |
 |---|---:|---:|
-| Passed | 938 | 151 |
-| Known defect | 1 (TC-RSK-096, DEF-22) | 0 |
-| Not automated | 1 (TC-RSK-066, DEC-10) | 0 |
+| Passed | 942 | 152 |
+| Known defect | 0 | 0 |
+| Not automated | 0 | 0 |
 
 `scripts/real_db_checks.py` runs four copies of the app on one database: the same payment reported many times,
 one approval pressed everywhere, two signatures, payouts and refunds at the same moment, the audit log, a lost

@@ -66,6 +66,13 @@ def compute(hold: Any) -> tuple[EscrowStatus | None, str | None]:
     if hold.status == "PARTIALLY_FUNDED":
         return EscrowStatus.PARTIALLY_FUNDED, (f"{who} holds {_money(hold.funded_amount or 0.0, cur)} of "
                                                 f"{_money(hold.amount, cur)} — short {_money(hold.shortfall or 0.0, cur)}")
+    claim = next((m for m in getattr(hold, "money_back", None) or []
+                  if m.kind == "partly_bad" and m.status in ("NEEDS_FACTS", "ASKED", "OFFERED", "AGREED", "PAYING")), None)
+    if hold.disputed and claim is not None:
+        step = {"NEEDS_FACTS": "waiting for the bad quantity and photos", "ASKED": "your approval of the offer is needed",
+                "OFFERED": f"waiting for the buyer's answer to {_money(claim.amount, cur)} back"}.get(
+                    claim.status, f"{_money(claim.amount, cur)} is going back")
+        return EscrowStatus.DISPUTED, f"{who} · part of the goods is bad, the rest is held: {step}"
     if hold.disputed:
         return EscrowStatus.DISPUTED, f"{who} · buyer dispute — releases stopped ({_money(released, cur)} paid out)"
     tranches = list(hold.tranches or [])

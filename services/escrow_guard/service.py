@@ -167,6 +167,13 @@ class MoneyDecisionInProgress(InvalidDealState):
         super().__init__(deal_id, "another refund or payout of this escrow is in progress", "try again in a moment")
 
 
+class MoneyBackWaits(InvalidDealState):
+    """The last stages cannot leave the escrow while part of them may have to go back to the buyer."""
+
+    def __init__(self, deal_id: str, amount: float) -> None:
+        super().__init__(deal_id, f"{amount:.2f} may go back to the buyer", "decide the REFUND_ESCROW approval first")
+
+
 class HoldNotFoundError(Exception):
     def __init__(self, escrow_id: str) -> None:
         super().__init__(f"Escrow hold {escrow_id!r} not found")
@@ -646,11 +653,19 @@ async def _net_owed(deal_id: str, owed: float | None) -> float | None:
         return owed
 
 
+async def _owed_now(deal_id: str, given: float | None) -> float | None:
+    """The order's value less every charge to the supplier. ``given`` (the figure an approval carried) already
+    has the charges taken off, so it counts only when there is no order to read."""
+    value = await _supplier_owed(deal_id)
+    return given if value is None else await _net_owed(deal_id, value)
+
+
 def _net_received(hold: EscrowHoldRecord) -> float:
     """Cash PortLess holds from this escrow: released tranches net of fees, or —
     for a legacy Stripe hold (no tranches) — the funded principal."""
     if hold.tranches:
-        return round(hold.released_total - hold.fees_total, 2)
+        return round(hold.released_total - hold.fees_total
+                     - sum(m.amount for m in hold.money_back if m.status == "PAID" and m.paid_by == "bank"), 2)
     if hold.status in ("FUNDED", "RELEASED"):
         return round(hold.funded_amount if hold.funded_amount is not None else hold.amount, 2)
     return 0.0
@@ -711,6 +726,10 @@ async def _settle_if_complete(hold: EscrowHoldRecord, now: datetime) -> EscrowHo
     await _patch_deal_realized_margin(hold.deal_id)
     logger.info("EscrowGuard: escrow %s settled for deal %s (released %.2f, fees %.2f)",
                 hold.escrow_id, hold.deal_id, settled.released_total, settled.fees_total)
+    if (hold.money_back and owed is not None and not pending and completed >= owed - _FUNDING_TOLERANCE
+            and await _deal_status(hold.deal_id) == "CLEARED"):
+        # A charge to the supplier can leave nothing to pay at the end: no payout will close the order.
+        await _transition_deal(hold.deal_id, "PAID", "The supplier has everything it is owed")
     return settled
 
 
@@ -737,7 +756,7 @@ async def _assert_payout_room(hold: EscrowHoldRecord, amount: float, total_owed:
             "amount <= available_for_payout",
         )
     # The last part of the supplier's money waits for the buyer's acceptance.
-    owed = await _net_owed(deal_id, total_owed if total_owed is not None else await _supplier_owed(deal_id))
+    owed = await _owed_now(deal_id, total_owed)
     if owed is not None and completed + pending + amount > owed + _FUNDING_TOLERANCE:
         raise InvalidDealState(
             deal_id,
@@ -929,8 +948,7 @@ async def _payout_completed(payout: PayoutRecord, ext_ref: str, events: list[str
     # PAID means the supplier received everything they are owed — not
     # merely that *a* payout went through. Partial payouts (capped by the
     # escrow releases) leave the deal CLEARED until the balance is paid.
-    owed = await _net_owed(payout.deal_id, updated.total_owed if updated.total_owed is not None
-                           else await _supplier_owed(payout.deal_id))
+    owed = await _owed_now(payout.deal_id, updated.total_owed)
     all_payouts = await repo.list_payouts_by_deal(payout.deal_id)
     completed, pending = _payout_totals(all_payouts)
     fully_paid = owed is None or completed >= owed - _FUNDING_TOLERANCE
@@ -1367,6 +1385,8 @@ async def release_tranche(escrow_id: str, req: ReleaseTrancheRequest) -> EscrowR
             f"<= principal {hold.amount}",
         )
 
+    _refuse_if_money_back_waits(hold, {tranche.tranche_id})
+
     # Claim the tranche before the provider is asked (DEF-13): two operators, two instances or
     # a retried callback releasing the same tranche at once — only one reaches the provider.
     repo = get_repository()
@@ -1407,6 +1427,15 @@ async def release_tranche(escrow_id: str, req: ReleaseTrancheRequest) -> EscrowR
         proof_refs=req.proof_refs, source="provider",
     )
     return EscrowResponse.from_record(updated)
+
+
+def _refuse_if_money_back_waits(hold: EscrowHoldRecord, releasing: set[str]) -> None:
+    waiting = round(sum(m.amount for m in hold.money_back
+                        if m.status in ("AGREED", "PAYING") or (m.kind == "short_loaded" and m.status == "ASKED")), 2)
+    left = sum(t.amount if t.amount is not None else hold.amount * t.pct
+               for t in hold.tranches if t.status == "PENDING" and t.tranche_id not in releasing)
+    if waiting and left < waiting - _FUNDING_TOLERANCE:
+        raise MoneyBackWaits(hold.deal_id, waiting)
 
 
 async def _release_note(hold: EscrowHoldRecord, tranche: TrancheSpec) -> str:
@@ -1559,7 +1588,7 @@ def _undisbursed_or_refuse(hold: EscrowHoldRecord) -> float:
     # A stage the provider is paying out right now is not there to give back; under a dispute the
     # provider holds it.
     leaving = 0.0 if hold.disputed else sum((t.amount or 0.0) for t in hold.tranches if t.status == "SUBMITTED")
-    undisbursed = round(received - hold.released_total - leaving, 2)
+    undisbursed = round(received - hold.released_total - hold.refunded_total - leaving, 2)
     if undisbursed <= _FUNDING_TOLERANCE:
         raise InvalidDealState(
             hold.deal_id,
@@ -1588,7 +1617,7 @@ async def request_refund(escrow_id: str, req: RefundRequest) -> dict[str, Any]:
     from shared.orchestration.autonomy_policy import resolve_gate
 
     waiting = [a for a in await list_approvals(status="PENDING", deal_id=hold.deal_id)
-               if a.action == "REFUND_ESCROW"]
+               if a.action == "REFUND_ESCROW" and not (a.callback_payload or {}).get("money_back_id")]
     if waiting:
         return {"approval_id": waiting[0].approval_id, "status": waiting[0].status,
                 "deal_id": hold.deal_id, "escrow_id": escrow_id}
@@ -1632,6 +1661,9 @@ async def refund(escrow_id: str, req: RefundRequest) -> EscrowResponse:
                    and datetime.now(timezone.utc) - t.claim_at < CLAIM_LIFE]
         if running:
             raise TrancheReleaseInProgress(hold.deal_id, ", ".join(running))
+        if any(m.status == "PAYING" for m in hold.money_back):
+            raise InvalidDealState(hold.deal_id, "a partial refund was started and not confirmed",
+                                   "record how it ended on the deal page")
         if req.excess_only:
             return await _refund_excess(hold, req)
         return await _refund_undisbursed(hold, req)
@@ -1641,7 +1673,7 @@ async def _refund_excess(hold: EscrowHoldRecord, req: RefundRequest) -> EscrowRe
     """What the buyer paid above the invoice goes back; the order keeps its money and goes on."""
     excess = _excess_or_refuse(hold)
     try:
-        result = await _payment_connector(hold.provider).refund({  # type: ignore[union-attr]
+        result = await _payment_connector(hold.provider).refund_part({  # type: ignore[union-attr]
             "ext_ref": hold.ext_ref, "amount": excess, "currency": hold.currency, "reason": req.reason})
     except ConnectorError as exc:
         raise ConnectorCallError(f"Refund of the overpayment failed for {hold.escrow_id}: {exc}") from exc
@@ -1671,11 +1703,14 @@ async def _refund_undisbursed(hold: EscrowHoldRecord, req: RefundRequest) -> Esc
     now = datetime.now(timezone.utc)
     updated = hold.model_copy(update={
         "status": "REFUNDED",
-        "refunded_total": undisbursed,
+        "refunded_total": round(hold.refunded_total + undisbursed, 2),
         "updated_at": now,
         "provider_payload": {**hold.provider_payload, "refund": result},
     })
     await repo.save_hold(updated)
+    if updated.money_back:
+        from . import money_back
+        updated = await money_back.close_open(updated, "the whole escrow went back to the buyer")
 
     # A refund closes the dispute path: DISPUTE → REFUNDED (terminal). Any other
     # deal status is left alone — the refund is recorded on the hold either way.
@@ -1809,6 +1844,9 @@ async def clear_dispute(escrow_id: str, *, reason: str = "resolved") -> EscrowRe
         "provider_payload": {**hold.provider_payload, "dispute_cleared": {"at": now.isoformat(), "reason": reason}},
     })
     await repo.save_hold(updated)
+    if updated.money_back:
+        from . import money_back
+        updated = await money_back.close_open(updated, f"the dispute was closed: {reason}"[:200])
     logger.info("EscrowGuard: dispute cleared on %s (deal %s): %s", escrow_id, hold.deal_id, reason)
     return EscrowResponse.from_record(updated)
 
@@ -1823,6 +1861,7 @@ async def _release_final_tranches(hold: EscrowHoldRecord, note: str) -> tuple[li
     out only after its own check answers SUBMITTED — those tranches are left
     ``SUBMITTED`` and confirmed later (``confirm_tranche_release``). Raises
     ConnectorCallError on provider failure."""
+    _refuse_if_money_back_waits(hold, {t.tranche_id for t in hold.tranches if t.trigger == "ACCEPTED"})
     connector = _payment_connector(hold.provider)
     now = datetime.now(timezone.utc)
     new_tranches = list(hold.tranches)
@@ -1876,7 +1915,7 @@ async def _submit_final_to_provider(hold: EscrowHoldRecord, reason: str) -> Escr
     try:
         new_tranches, released_total, _ = await _release_final_tranches(
             hold, f"Goods delivered — buyer to accept on {hold.provider} ({reason})")
-    except (ConnectorCallError, TrancheReleaseInProgress) as exc:
+    except (ConnectorCallError, TrancheReleaseInProgress, MoneyBackWaits) as exc:
         logger.warning("EscrowGuard: final milestone not delivered to %s for %s: %s", hold.provider, hold.escrow_id, exc)
         return hold
     if released_total > hold.released_total + _FUNDING_TOLERANCE:
@@ -2053,11 +2092,13 @@ async def request_buyer_acceptance(escrow_id: str, req: AcceptEscrowRequest, *,
             "deal_id": hold.deal_id, "escrow_id": escrow_id}
 
 
-async def dispute_escrow(escrow_id: str, req: DisputeEscrowRequest, *, category: str | None = None) -> EscrowResponse:
+async def dispute_escrow(escrow_id: str, req: DisputeEscrowRequest, *, category: str | None = None,
+                         announce: bool = True) -> EscrowResponse:
     """Buyer raises a dispute within the window — blocks any auto/manual release.
 
     Resolution then proceeds via ``refund`` (undisbursed → buyer) or, once
     resolved in PortLess's favour, ``accept_escrow`` after the flag is cleared.
+    ``announce=False``: the money is held, but nobody is called (a claim PortLess handles itself).
     """
     repo = get_repository()
     hold = await repo.get_hold(escrow_id)
@@ -2069,6 +2110,9 @@ async def dispute_escrow(escrow_id: str, req: DisputeEscrowRequest, *, category:
     now = datetime.now(timezone.utc)
     updated = hold.model_copy(update={"disputed": True, "disputed_at": now, "updated_at": now})
     await repo.save_hold(updated)
+    if not announce:
+        await _sync_status(hold.deal_id)
+        return EscrowResponse.from_record(updated)
 
     await _emit(EventTopic.DEAL_EXCEPTION, hold.deal_id, {
         "source": "escrow_guard",
@@ -2112,7 +2156,7 @@ async def check_inspection_windows(now: datetime | None = None) -> int:
             new_tranches, released_total, all_released = await _release_final_tranches(
                 hold, f"Auto-release: inspection window lapsed for deal {hold.deal_id}"
             )
-        except (ConnectorCallError, TrancheReleaseInProgress) as exc:
+        except (ConnectorCallError, TrancheReleaseInProgress, MoneyBackWaits) as exc:
             logger.warning("EscrowGuard: window auto-release failed for %s: %s", hold.escrow_id, exc)
             continue
         final_amount = round(released_total - hold.released_total, 2)
@@ -2137,7 +2181,10 @@ async def check_inspection_windows(now: datetime | None = None) -> int:
 async def watch_once() -> dict[str, Any]:
     """One pass: lapsed acceptance windows, what the providers did, the books, the daily comparison."""
     from shared.orchestration import provider_reconciliation
+
+    from . import money_back
     return {
+        "claims": await money_back.sweep(),
         "windows": await check_inspection_windows(),
         "polled": await poll_open_escrows(),
         "unreconciled": await check_reconciliation(),
@@ -2284,7 +2331,8 @@ async def _patch_deal_realized_margin(deal_id: str) -> None:
         interest = await _interest_income(deal_id)
         realized = round(_net_received(hold) - payouts_total - sum(costs.values()) + fx + interest, 2)
         # As a % of what the buyer pays (the escrow principal = the PI total).
-        pct = round(realized / hold.amount * 100.0, 2) if hold.amount else None
+        sold = hold.amount - sum(m.amount for m in hold.money_back if m.status == "PAID")
+        pct = round(realized / sold * 100.0, 2) if sold > 0 else None
 
         from services.deals.schemas import UpdateFinancialsRequest  # type: ignore[import]
         from services.deals.service import update_financials  # type: ignore[import]
@@ -2314,9 +2362,7 @@ async def _check_closed_margin(deal_id: str, hold: EscrowHoldRecord, payouts: li
     if not hold.tranches or not all(t.status == "RELEASED" for t in hold.tranches):
         return False
     owed = next((p.total_owed for p in payouts if p.total_owed is not None), None)
-    if owed is None:
-        owed = await _supplier_owed(deal_id)
-    owed = await _net_owed(deal_id, owed)
+    owed = await _owed_now(deal_id, owed)
     completed, _pending = _payout_totals(payouts)
     if owed is None or completed < owed - _FUNDING_TOLERANCE:
         return False
@@ -2481,9 +2527,7 @@ async def _ledger_for(hold: EscrowHoldRecord, payouts: list[PayoutRecord]) -> De
     completed, pending = _payout_totals(payouts)
     net = _net_received(hold)
     owed = next((p.total_owed for p in payouts if p.total_owed is not None), None)
-    if owed is None:
-        owed = await _supplier_owed(hold.deal_id)
-    owed = await _net_owed(hold.deal_id, owed)
+    owed = await _owed_now(hold.deal_id, owed)
     retained = _retained_until_acceptance(hold, owed)
     payable_ceiling = min(net, owed - retained) if retained else net
     costs, basis = await _portless_costs(hold.deal_id, hold.amount, fees_estimated=hold.fees_total)

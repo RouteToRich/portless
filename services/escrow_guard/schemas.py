@@ -68,6 +68,38 @@ class TrancheSpec(BaseModel):
 # Persisted records
 # ---------------------------------------------------------------------------
 
+class MoneyBack(BaseModel):
+    """Part of the buyer's money that goes back while the order goes on (money_back.py)."""
+
+    money_back_id: str
+    kind: Literal["short_loaded", "partly_bad"]
+    status: Literal["NEEDS_FACTS", "ASKED", "OFFERED", "AGREED", "PAYING", "PAID", "REFUSED", "WITHDRAWN"]
+    """ASKED: a person has to approve. OFFERED: approved, the buyer has to answer. PAYING: the provider was
+    asked and has not answered."""
+    amount: float = 0.0
+    supplier_amount: float = 0.0
+    """How much less the supplier is owed because of it."""
+    supplier_shares: dict[str, float] = Field(default_factory=dict)
+    """The same per supplier leg ("" = the only supplier)."""
+    quantity_mt: float | None = None
+    """The missing or the bad tonnes."""
+    ordered_mt: float | None = None
+    loaded_mt: float | None = None
+    reason: str = ""
+    approval_id: str | None = None
+    version: int = 1
+    paid_by: Literal["escrow", "bank"] | None = None
+    ref: str | None = None
+    note: str | None = None
+    told: str | None = None
+    """The status a person was told about because the buyer did not answer."""
+    created_at: datetime
+    offered_at: datetime | None = None
+    answered_at: datetime | None = None
+    answered_by: str | None = None
+    paid_at: datetime | None = None
+
+
 class EscrowHoldRecord(Remembering):
     """One escrow hold — maps to a single buyer payment intent / escrow txn."""
 
@@ -109,6 +141,8 @@ class EscrowHoldRecord(Remembering):
     tranches: list[TrancheSpec] = Field(default_factory=list)
     released_total: float = 0.0
     refunded_total: float = 0.0
+    money_back: list[MoneyBack] = Field(default_factory=list)
+    """Parts of the money that went back, or are being decided, while the order goes on."""
     fee_pct: float | None = None
     """Provider fee (%) quoted when the escrow was opened — deducted from every release."""
     fees_total: float = 0.0
@@ -252,6 +286,8 @@ class RefundRequest(BaseModel):
     reason: str = ""
     excess_only: bool = False
     """Only what the buyer paid above the PI goes back; the order goes on."""
+    money_back_id: str | None = None
+    """HTTP retry of a gate about one part of the money (money_back.py)."""
     approval_id: str | None = None
     """The approved REFUND_ESCROW gate this call carries out (HTTP retry only)."""
     requested_by: str | None = None
@@ -320,6 +356,7 @@ class EscrowResponse(BaseModel):
     buyer_accepted_at: datetime | None = None
     disputed: bool = False
     disputed_at: datetime | None = None
+    money_back: list[MoneyBack] = Field(default_factory=list)
     provider_display: str | None = None
     provider_status: str | None = None
     provider_checked_at: datetime | None = None
@@ -357,6 +394,7 @@ class EscrowResponse(BaseModel):
             buyer_accepted_at=r.buyer_accepted_at,
             disputed=r.disputed,
             disputed_at=r.disputed_at,
+            money_back=r.money_back,
             provider_display=display_name(r.provider),
             provider_status=r.provider_status,
             provider_checked_at=r.provider_checked_at,

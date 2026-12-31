@@ -49,6 +49,27 @@ async def press_as(ctx: Ctx, console: Any, button: str, name: str) -> None:
     await console.page.wait_for_load_state("domcontentloaded")
 
 
+@step(r"the buyer sent a photo of the goods")
+async def photo_sent(ctx: Ctx) -> None:
+    from services.deals.repository import get_repository
+    from services.portal import files, links
+    deal = await get_repository().get(ctx.ids["D"])
+    page = links.Page(deal=deal, role="buyer", email=ctx.ids["buyer_mail"], path="")
+    assert (await files.save(page, "bags.jpg", b"\xff\xd8\xff" + b"0" * 60_000))["saved"]
+
+
+@ui(r'I report ([\d.]+) tonnes? as bad as "([^"]+)"')
+async def report_bad(ctx: Ctx, console: Any, tonnes: str, name: str) -> None:
+    page = console.page
+    await page.get_by_text("There is a problem with the goods").click(timeout=_TIMEOUT)
+    form = page.locator("form").filter(has=page.get_by_role("button", name="Report the problem", exact=True))
+    await form.locator('input[name="name"]').fill(name, timeout=_TIMEOUT)
+    await form.locator('textarea[name="text"]').fill("Some bags are wet inside", timeout=_TIMEOUT)
+    await form.locator('input[name="quantity"]').fill(tonnes, timeout=_TIMEOUT)
+    await form.get_by_role("button", name="Report the problem", exact=True).click(timeout=_TIMEOUT)
+    await page.wait_for_load_state("domcontentloaded")
+
+
 @ui(r'the page does not contain "([^"]+)"')
 async def not_in_source(ctx: Ctx, console: Any, text: str) -> None:
     """Not only not visible: not in what was sent to the browser either."""

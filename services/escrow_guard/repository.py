@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol, runtime_checkable
 
-from shared.record_merge import SAVE_TRIES, SaveConflict, changes, load, merged, remember, save_document
+from shared.record_merge import SAVE_TRIES, SaveConflict, changes, load, merge, merged, remember, save_document
 
 from .config import settings
 from .schemas import EscrowHoldRecord, PayoutRecord
@@ -62,6 +62,8 @@ def merge_hold(hold: EscrowHoldRecord, current: dict[str, Any]) -> dict[str, Any
             new = diff.pop(k)
             if k == "refunded_total" or not booked_already:
                 out[k] = round(float(current.get(k) or 0) + float(new or 0) - float(base.get(k) or 0), 2)
+    if "money_back" in diff:  # each part by its id: two of them can change at the same time
+        out["money_back"] = merge(base.get("money_back") or [], diff.pop("money_back"), current.get("money_back") or [])
     if "processed_events" in diff:
         have = list(current.get("processed_events") or [])
         out["processed_events"] = have + [e for e in diff.pop("processed_events") if e not in have]

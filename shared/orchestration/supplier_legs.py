@@ -216,16 +216,19 @@ async def issue_pos(deal_id: str, base: dict[str, Any]) -> dict[str, Any]:
 
 
 async def owed_by_leg(deal_id: str, deal: Any | None = None) -> dict[str, float]:
-    """leg_id → what that supplier is owed (its PO value, else quantity × price)."""
+    """leg_id → what that supplier is owed (its PO value, else quantity × price, less its own charges)."""
     from services.dealmaker.repository import get_repository as dm_repo  # type: ignore[import]
     if deal is None:
         from services.deals.service import get_deal  # type: ignore[import]
         deal = await get_deal(deal_id)
     pos = {p.leg_id: p for p in await dm_repo().list_pos_by_deal(deal_id) if p.leg_id}
+    from shared.orchestration import chargebacks
+    charged = await chargebacks.by_leg(deal_id)
     out = {}
     for x in active_legs(deal):
         po = pos.get(x.leg_id)
-        out[x.leg_id] = round(float(po.total_value) if po else x.price_usd_per_mt * x.quantity_mt, 2)
+        value = float(po.total_value) if po else x.price_usd_per_mt * x.quantity_mt
+        out[x.leg_id] = round(max(0.0, value - charged.get(x.leg_id, 0.0)), 2)
     return out
 
 
@@ -269,6 +272,26 @@ async def notify_pos(deal_id: str) -> int:
                                 delivered=outcome != "logged")
         sent += 1
     return sent
+
+
+async def tell(deal: Any, x: Any, subject: str, body: str, *, kind: str, ref: str) -> bool:
+    """One e-mail to one supplier of the order on its own thread; never sent when it names anybody else."""
+    from agents.negotiation_agent.email_history import record_deal_email  # type: ignore[import]
+    from agents.negotiation_agent.email_safety import prospect_leak_findings  # type: ignore[import]
+    from services.email_gateway.schemas import SendEmailRequest  # type: ignore[import]
+    from services.email_gateway.sender import send_email  # type: ignore[import]
+    from shared.orchestration.composition import leg_token
+    if not x.email or prospect_leak_findings(body, x.email, "supplier", deal):
+        logger.error("SupplierLegs: %s to leg %s not sent (no address, or it names another party)", kind, x.leg_id)
+        return False
+    subject = f"{leg_token(deal.deal_id, x.leg_id)} {subject}"
+    result = await send_email(SendEmailRequest(
+        to_address=x.email, subject=subject, body=body, negotiation_id="", round_no=0,
+        email_id=f"LEG{deal.deal_id.replace('-', '')[-6:]}{x.leg_id.replace('-', '')[-8:]}{ref}"))
+    outcome = str(getattr(getattr(result, "outcome", None), "value", getattr(result, "outcome", "sent")))
+    await record_deal_email(deal_id=deal.deal_id, direction="outbound", party="supplier", to_address=x.email,
+                            from_address="PortLess", subject=subject, body=body, kind=kind, delivered=outcome != "logged")
+    return True
 
 
 # ---------------------------------------------------------------------------

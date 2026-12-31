@@ -37,6 +37,9 @@ NEWS = {
     "cargo_cleared": "the goods have arrived", "goods_delivered": "the goods are delivered",
     "free_days_warning": "the container's free days are running out",
     "inspection_window_open": "please check the goods and tell us if they are fine",
+    "claim_facts": "please send photos and the quantity of the bad goods",
+    "claim_offer": "our offer for the bad goods is waiting for your answer",
+    "money_back": "a part of your payment is on its way back to you",
     "payout_sent": "a payment to you is on its way", "deal_completed": "the order is complete",
     "yearly_agreement": "your yearly agreement is ready to read and accept",
 }

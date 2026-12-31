@@ -255,7 +255,7 @@ async def test_payout_never_pays_more_than_owed():
     with patch.object(svc, "_assert_platform_running", new=AsyncMock()), \
             patch.object(svc, "_fetch_deal", new=AsyncMock(return_value=SimpleNamespace(status="CLEARED"))), \
             patch.object(svc, "_refuse_if_compliance_blocked", new=AsyncMock()), \
-            patch.object(svc, "_net_owed", new=AsyncMock(return_value=5000.0)):
+            patch.object(svc, "_owed_now", new=AsyncMock(return_value=5000.0)):
         with pytest.raises(svc.InvalidDealState, match="more than it is owed"):
             await svc.request_payout(PayoutRequest(deal_id="D1", payee_id="SUP", amount=6000.0, idempotency_key="P1"))
 

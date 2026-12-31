@@ -6455,6 +6455,23 @@ Feature: Today, requests, agreements and the private pages
     Then I see "Your acceptance is recorded"
     And deal "D" has status "ESCROW_PENDING"
 
+  @TC-UI-212 @P0 @money @positive
+  Scenario: The buyer reports bad goods on its page and takes the offer there
+    Given a deal "D" at status "CLEARED" from fixture "FX-STD" with the window open
+    And the buyer sent a photo of the goods
+    When I open the private page of the "buyer"
+    And I report 1 tonne as bad as "Ali Buyer"
+    Then I see "Our offer follows here"
+    When "staff" approves the pending "REFUND_ESCROW" gate
+    And I open the private page of the "buyer"
+    Then I see "We offer you USD 1,250.00 back"
+    When I press "I accept the offer" as "Ali Buyer"
+    Then I see "the money goes back to you"
+    And I see "USD 1,250.00 for the bad part of the goods went back to you"
+    When I open "/deals/{D}"
+    And I open the tab "Payments"
+    Then I see "Bad goods: 1 of 20 MT"
+
   @TC-UI-203 @P0 @positive
   Scenario: The supplier accepts the purchase order on its private page
     Given a deal "D" at status "PO_ISSUED" from fixture "FX-STD"
@@ -7327,11 +7344,27 @@ Feature: The ship, the container and the delivery behave like real shipping
     When the buyer replies "We accept the goods."
     Then a pending gate "CONFIRM_BUYER_ACCEPTANCE" exists at level "L0" with risk flag "not_delivered"
 
-  @TC-RSK-066 @P1 @edge @decision-needed
-  Scenario: A partial quality claim after delivery
+  @TC-RSK-066 @P0 @money @positive
+  Scenario: Part of the goods is bad and the buyer takes our offer
     Given deal "D" is driven to "CLEARED" and delivered
     When the buyer claims 5% of the lot is damaged with photos
-    Then a pending gate "RESOLVE_EXCEPTION" exists at level "L0" proposing a partial refund of 1250
+    Then a pending gate "REFUND_ESCROW" exists at level "L0" proposing a partial refund of 1250
+    And the escrow is in dispute
+    When "staff" approves the pending "REFUND_ESCROW" gate
+    And the buyer accepts the offer on its private page
+    Then 1,250.00 went back to the buyer from the escrow
+    And the escrow is not in dispute
+    And a pending gate "CONFIRM_BUYER_ACCEPTANCE" exists at level "L0" with risk flag "money_movement"
+
+  @TC-RSK-097 @P0 @money @negative
+  Scenario: The buyer refuses the offer for the bad part
+    Given deal "D" is driven to "CLEARED" and delivered
+    When the buyer claims 5% of the lot is damaged with photos
+    And "staff" approves the pending "REFUND_ESCROW" gate
+    And the buyer refuses the offer on its private page
+    Then 0.00 went back to the buyer from the escrow
+    And the escrow is in dispute
+    And no gate "CONFIRM_BUYER_ACCEPTANCE" exists
 ```
 
 ### 9.9 Restarts, clocks and infrastructure
@@ -7475,9 +7508,17 @@ Feature: The documents agree with each other and with the books
     When the PI and the PO are rendered
     Then both names appear unchanged
 
-  @TC-RSK-096 @P0 @money @known-defect
+  @TC-RSK-096 @P0 @money
   Scenario: The buyer pays only for what was loaded
+    When "staff" approves the pending "REFUND_ESCROW" gate
     Then the money the buyer pays is the invoice value 24,750.00
+    And the supplier is owed 19,800.00
+
+  @TC-RSK-098 @P0 @money @negative
+  Scenario: The difference is not approved
+    When "staff" rejects the pending "REFUND_ESCROW" gate
+    Then 0.00 went back to the buyer from the escrow
+    And the supplier is owed 20,000.00
 ```
 
 ### 9.12 Currency and the supplier's address
@@ -7620,8 +7661,8 @@ These came from reading the code. They are not changes already made.
 | DEF-21 | Missing feature | Suppliers cannot be added by hand; a hand-made deal gets no RFQ; a staff-entered offer is not verified or scored. | TC-RSK-040, TC-RSK-041, TC-RSK-089 to TC-RSK-095 | Fixed 2026-11-18 (manual suppliers, hand-made deal RFQ, staff offers checked and scored; pre-arranged trade 2026-11-19) |
 | DEC-08 | Decision | What happens to the excess when the buyer overpays the escrow. | TC-RSK-010 | Decided: the excess goes back through its own REFUND_ESCROW gate and the order goes on |
 | DEC-09 | Decision | A failed during-production inspection: stop, rework, or continue to the PSI. | TC-RSK-056 | As built: a person decides on the exception; the inspection before shipment still has to pass |
-| DEC-10 | Decision | Partial quality claims after delivery (partial refund vs full dispute). | TC-RSK-066 | Open, owner decision (tracker Y15). TC-RSK-066 stays without a step until then |
-| DEF-22 | Defect, money | When less is loaded than ordered, the buyer still pays the ordered amount: the invoice says 24,750, the escrow keeps 25,000. | TC-RSK-096 | Open, owner decision (tracker Y15): give the difference back, or ship it later |
+| DEC-10 | Decision | Partial quality claims after delivery (partial refund vs full dispute). | TC-RSK-066, 097, TC-UI-212 | Decided 2026-12-31: PortLess asks for photos and the quantity and proposes part of the money back; a person approves; if the buyer refuses, it is a full dispute |
+| DEF-22 | Defect, money | When less is loaded than ordered, the buyer still pays the ordered amount: the invoice says 24,750, the escrow keeps 25,000. | TC-RSK-096, 098 | Fixed 2026-12-31: the difference goes back to the buyer after one approval, and the supplier is owed only for the loaded quantity |
 | DEF-23 | Defect, money | On a real database no running cost per deal was booked, and settling an insurance claim or booking a sample courier answered 500. | `test_real_db.py` | Fixed 2026-12-31 |
 | DEF-24 | Defect, money | A step is announced twice (by the service and by the deal status). Side by side, the inspection was ordered twice and the buyer got "inspection passed" twice. | `test_real_db.py`, TC-E2E-001 | Fixed 2026-12-31: one event at a time per step and deal, one order at a time across copies of the app |
 | DEF-25 | Defect, money | Two refunds or two payouts asked for at the same moment both counted the same money. | `test_money_faults.py`, `scripts/real_db_checks.py` | Fixed 2026-12-31: one money decision per escrow at a time |

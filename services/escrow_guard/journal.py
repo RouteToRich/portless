@@ -21,7 +21,10 @@ Events → entries
                          Dr buyer_deposits        Cr sales_revenue    gross
   refund                 Dr buyer_deposits        Cr escrow_trust     refunded
   supplier payout done   Dr supplier_payable      Cr portless_cash    amount
+  part of the money back Dr buyer_deposits        Cr escrow_trust     less loaded, or part of the goods bad
+                         Dr sales_revenue         Cr portless_cash    the same, paid by bank transfer
   supplier chargeback     Dr supplier_payable      Cr trade_costs      re-inspection after its failed QC
+                         Dr supplier_payable      Cr cogs             less loaded than its order says
   FX on a payout (gain)  Dr supplier_payable      Cr fx_gain_loss     INR at PO rate − USD paid
   FX on a payout (loss)  Dr fx_gain_loss          Cr supplier_payable the opposite
                          (only when the PO rate and the payout's bank rate are recorded — fx_book.py)
@@ -165,17 +168,23 @@ def journal_from(hold: Any, ledger: Any, *, po_issued_at: datetime | None = None
         b.add(t.released_at, f"revenue_recognised:{t.tranche_id}", "buyer_deposits", "sales_revenue", gross,
               ref=ref, memo=f"{t.tranche_id} earned")
 
-    if hold.refunded_total:
+    parts = [m for m in getattr(hold, "money_back", None) or [] if m.status == "PAID"]
+    for m in parts:
+        debit, credit = ("sales_revenue", "portless_cash") if m.paid_by == "bank" else ("buyer_deposits", "escrow_trust")
+        b.add(m.paid_at, f"money_back:{m.kind}", debit, credit, m.amount, ref=m.ref or m.money_back_id, memo=m.reason[:200])
+    whole = round(hold.refunded_total - sum(m.amount for m in parts if m.paid_by != "bank"), 2)
+    if whole > 0:
         refund_at = None
         try:
             refund_at = datetime.fromisoformat(str((hold.provider_payload or {}).get("refund", {}).get("refunded_at")))
         except Exception:  # noqa: BLE001
             refund_at = hold.updated_at if hold.status == "REFUNDED" else None
-        b.add(refund_at, "refund_to_buyer", "buyer_deposits", "escrow_trust", hold.refunded_total,
+        b.add(refund_at, "refund_to_buyer", "buyer_deposits", "escrow_trust", whole,
               memo="Undisbursed balance refunded to the buyer")
 
     for c in chargebacks or []:
-        b.add(None, f"supplier_chargeback:{c.get('kind')}", "supplier_payable", "trade_costs", c.get("amount_usd"),
+        b.add(None, f"supplier_chargeback:{c.get('kind')}", "supplier_payable",
+              "cogs" if c.get("kind") == "short_loaded" else "trade_costs", c.get("amount_usd"),
               ref=c.get("ref"), memo=f"Charged to the supplier: {c.get('reason')}")
 
     for i in interest or []:

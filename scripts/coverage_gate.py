@@ -19,6 +19,7 @@ OVERALL_MIN = 91.5
 MONEY_MIN: dict[str, float] = {
     "services/escrow_guard/service.py": 100.0,
     "services/escrow_guard/journal.py": 100.0,
+    "services/escrow_guard/money_back.py": 100.0,
     "shared/orchestration/trade_costs.py": 100.0,
     "agents/negotiation_agent/pricing.py": 100.0,
     "shared/currency.py": 100.0,

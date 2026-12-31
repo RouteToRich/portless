@@ -141,7 +141,7 @@ async def check_margin(deal_id: str, found: dict[str, Any] | None = None) -> dic
         if not found["over"]:
             return None
         ledger, deal = await get_deal_ledger(deal_id), await get_deal(deal_id)
-        principal = float(ledger.principal or 0)
+        principal = float(ledger.principal or 0) - float(ledger.refunded_total or 0)
         if principal <= 0:
             return None
         escrow = next(ln for ln in found["lines"] if ln["kind"] == "escrow")

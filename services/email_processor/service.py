@@ -1157,6 +1157,14 @@ def _reports_a_problem(text: str) -> bool:
     return bool(_DISPUTE_PATTERN.search(_NO_PROBLEM.sub(" ", _new_reply_text(text or "") or (text or ""))))
 
 
+async def _handled(record: InboundEmailRecord, message: str) -> ProcessingResult:
+    now = datetime.now(timezone.utc)
+    record = record.model_copy(update={"status": InboundEmailStatus.PROCESSED, "processed_at": now, "updated_at": now})
+    await get_repository().save(record)
+    return ProcessingResult(inbound_id=record.inbound_id, status=InboundEmailStatus.PROCESSED,
+                            negotiation_id=record.negotiation_id, message=message)
+
+
 async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmail, accepted: bool):
     """Buyer reply after CLEARED: acceptance → CONFIRM_BUYER_ACCEPTANCE gate;
     complaint → escrow dispute (blocks the inspection-window auto-release) +
@@ -1171,17 +1179,23 @@ async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmai
     if hold is None:
         return None
     pending_final = [t for t in (hold.tranches or []) if t.trigger == "ACCEPTED" and t.status == "PENDING"]
+    from agents.negotiation_agent.guards import _new_reply_text
+    from services.escrow_guard import money_back  # type: ignore[import]
+    words = _new_reply_text(raw.body_text or "") or (raw.body_text or "")
+    claim = money_back.claim_of(hold)
+    if claim is not None and claim.status == "NEEDS_FACTS":
+        qty = claim.quantity_mt or money_back.bad_quantity(words, claim.loaded_mt or 0.0)
+        # the photos of this e-mail are already kept (files.from_email)
+        if (qty and not claim.quantity_mt and await money_back.set_quantity(hold, qty)) or await money_back.advance(hold.deal_id):
+            return await _handled(record, "The buyer's answer about the bad part of the goods is taken over.")
     if not pending_final or hold.disputed:
         return None
     final_amount = round(sum((t.amount or 0.0) for t in pending_final), 2)
 
     if _reports_a_problem(raw.body_text or ""):
         try:
-            from services.escrow_guard.schemas import DisputeEscrowRequest  # type: ignore[import]
-            from services.escrow_guard.service import dispute_escrow  # type: ignore[import]
-            await dispute_escrow(hold.escrow_id, DisputeEscrowRequest(
-                reason=f"Buyer e-mail: {raw.body_text[:300]}", raised_by=record.from_address,
-            ))
+            if await money_back.complain(hold, f"Buyer e-mail: {words[:300]}", record.from_address) == "claim":
+                return await _handled(record, "Part of the goods is bad: the rest of the money is held, an offer is prepared.")
         except Exception as exc:  # noqa: BLE001
             logger.error("Delivery reply: could not raise dispute on %s: %s", hold.escrow_id, exc)
         hitl_id = await _create_price_hitl(

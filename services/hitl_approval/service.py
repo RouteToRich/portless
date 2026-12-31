@@ -656,16 +656,17 @@ async def retry_callback(approval_id: str, by: str) -> ApprovalResponse:
 # Internal auto-resolve (called by timeout watcher)
 # ---------------------------------------------------------------------------
 
-async def withdraw_pending(deal_id: str, actions: set[str] | frozenset[str], reason: str) -> list[str]:
+async def withdraw_pending(deal_id: str, actions: set[str] | frozenset[str], reason: str,
+                           only: set[str] | None = None) -> list[str]:
     """Close a deal's PENDING gates of these actions because a decision made
     them moot (e.g. the match was confirmed: the other proposed pairs are no
     longer open questions). Recorded as REJECTED by ``system:superseded`` —
-    no callback runs and no deal exception is raised. Returns their ids."""
+    no callback runs and no deal exception is raised. ``only``: just these approval ids. Returns their ids."""
     repo = get_repository()
     now = datetime.now(timezone.utc)
     closed: list[str] = []
     for response in await list_approvals(status="PENDING", deal_id=deal_id):
-        if response.action not in actions:
+        if response.action not in actions or (only is not None and response.approval_id not in only):
             continue
         record = await repo.get(response.approval_id)
         if record is None or record.status != "PENDING":
@@ -785,9 +786,9 @@ async def get_approval(approval_id: str) -> ApprovalResponse:
     return ApprovalResponse.from_record(record)
 
 
-async def assert_gate_approved(approval_id: str | None, action: str, expect: dict[str, Any]) -> None:
+async def assert_gate_approved(approval_id: str | None, action: str, expect: dict[str, Any]) -> dict[str, Any]:
     """Money moves over HTTP only as the execution of an approved gate: it must
-    exist, be approved, be for this action, and name exactly this money."""
+    exist, be approved, be for this action, and name exactly this money. Returns what was approved."""
     if not approval_id:
         raise GateNotApproved(f"{action} needs an approved gate — it cannot be called directly")
     try:
@@ -802,6 +803,7 @@ async def assert_gate_approved(approval_id: str | None, action: str, expect: dic
     for field, value in expect.items():
         if payload.get(field) != value:
             raise GateNotApproved(f"Approval {approval_id!r} does not cover this {field}")
+    return payload
 
 
 async def list_approvals(

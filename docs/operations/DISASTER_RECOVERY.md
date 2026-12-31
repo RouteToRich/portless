@@ -49,6 +49,23 @@ database or the document store. Targets are proposals until the founder signs th
    note it in the incident report.
 5. Re-import mail received since the restore point (IMAP poll starts from the mailbox).
 
+## Practice restore (about 30 minutes, nothing live is touched)
+
+1. In MongoDB Atlas open the live cluster, tab "Backup". If there is no backup yet, switch it on (it needs a paid
+   cluster) and come back the next day.
+2. Choose a snapshot of today, "Restore", and pick **another** cluster as the target: a new one named
+   `portless-drill`. Never choose the live cluster, a restore overwrites its target.
+3. On your computer, in the portless folder, put both addresses in the environment and compare. The script only reads:
+
+   ```powershell
+   $env:RESTORED_URI = "<address of portless-drill>"
+   $env:LIVE_URI = "<address of the live cluster>"
+   python -X utf8 scripts/restore_check.py env:RESTORED_URI --against env:LIVE_URI
+   ```
+
+4. A few records fewer than live are normal: they were written after the snapshot. A broken audit log is not.
+5. Write down how long it took, then delete `portless-drill` in Atlas so it costs nothing. Check the name twice.
+
 ## Document store lost
 
 Documents are re-rendered from the deal facts (`POST /docugen/…` per type, idempotent per deal ×

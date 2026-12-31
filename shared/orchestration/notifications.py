@@ -872,7 +872,63 @@ def _tpl_escrow_refunded(ctx: dict[str, Any]) -> tuple[str, str]:
     return subject, body
 
 
+def _tpl_money_back(ctx: dict[str, Any]) -> tuple[str, str]:
+    item, cur = ctx["money_back"], ctx.get("currency") or "USD"
+    short = item.kind == "short_loaded"
+    why = (f"the inspector recorded {item.loaded_mt:g} MT loaded instead of the {item.ordered_mt:g} MT you ordered. "
+           "You pay only for what was loaded" if short else
+           f"you accepted our offer for the {item.quantity_mt:g} MT that arrived in bad condition")
+    how = ("We sent it by bank transfer." if item.paid_by == "bank" else
+           "The payment partner that holds your money returns it to the account it came from.")
+    return f"{_fmt_money(item.amount, cur)} goes back to you — deal {ctx['deal_id']}", (
+        f"{_dear(ctx.get('buyer_name'))},\n\n"
+        f"{_fmt_money(item.amount, cur)} goes back to you, because {why}.\n\n"
+        + (f"  Reference: {item.ref}\n\n" if item.ref else "")
+        + f"{how} Please allow the usual bank processing time.\n\n"
+        + ("The commercial invoice states the loaded quantity. Your order goes on as planned." if short else
+           "A credit note is issued for it. Thank you for helping us to solve this quickly.")
+        + _signature())
+
+
+def _tpl_supplier_deduction(ctx: dict[str, Any]) -> tuple[str, str]:
+    item, cur = ctx["money_back"], ctx.get("currency") or "USD"
+    short = item.kind == "short_loaded"
+    return f"Your payment for deal {ctx['deal_id']}: {_fmt_money(item.supplier_amount, cur)} less", (
+        f"{_dear(ctx.get('supplier_name'))},\n\n"
+        + ("The inspector recorded a lower loaded quantity than our purchase order. We pay for the quantity that was loaded, so "
+           if short else f"{item.quantity_mt:g} MT of the goods arrived in bad condition, and part of that loss is charged to you, so ")
+        + f"your payment for this order is {_fmt_money(item.supplier_amount, cur)} less than the order value.\n\n"
+        "Please issue your invoice for the lower amount. "
+        + ("If your own weight record says something else, reply to this e-mail and attach it." if short else
+           "If you see it differently, reply to this e-mail.") + _signature())
+
+
+def _tpl_claim_facts(ctx: dict[str, Any]) -> tuple[str, str]:
+    qty = getattr(ctx["money_back"], "quantity_mt", None)
+    asks = (["How many tonnes are affected?"] if not qty else []) + ["Photos of the bad goods and of the bags or marks on them."]
+    return f"Your report about the goods — deal {ctx['deal_id']}", (
+        f"{_dear(ctx.get('buyer_name'))},\n\n"
+        "We are sorry that not all goods arrived in good condition. The remaining payment is on hold until this is solved.\n\n"
+        "To make you a fair offer quickly we need:\n\n" + "\n".join(f"  {i}. {a}" for i, a in enumerate(asks, 1))
+        + "\n\nPlease reply to this e-mail with them." + _signature())
+
+
+def _tpl_claim_offer(ctx: dict[str, Any]) -> tuple[str, str]:
+    item, cur = ctx["money_back"], ctx.get("currency") or "USD"
+    return f"Our offer: {_fmt_money(item.amount, cur)} back — deal {ctx['deal_id']}", (
+        f"{_dear(ctx.get('buyer_name'))},\n\n"
+        f"Thank you for your report and the photos. For the {item.quantity_mt:g} MT that arrived in bad condition we offer you "
+        f"{_fmt_money(item.amount, cur)} back.\n\n"
+        "If you agree, the money goes back to the account it came from, and the rest of the goods count as accepted. "
+        "If you do not agree, the remaining payment stays on hold and a person contacts you.\n\n"
+        "Please give your answer on your private page, or reply to this e-mail." + _signature())
+
+
 _TEMPLATES = {
+    "money_back": _tpl_money_back,
+    "supplier_deduction": _tpl_supplier_deduction,
+    "claim_facts": _tpl_claim_facts,
+    "claim_offer": _tpl_claim_offer,
     "escrow_funded": _tpl_escrow_funded,
     "qc_passed": _tpl_qc_passed,
     "qc_failed": _tpl_qc_failed,
@@ -1446,6 +1502,38 @@ async def notify_escrow_refunded(deal: Any, escrow_id: str, amount: float, curre
     )
 
 
+async def _money_back_notice(deal: Any, party: str, kind: str, item: Any, currency: str) -> str | None:
+    return await notify_party(deal.deal_id, party, kind, {
+        "money_back": item, "currency": currency, f"{party}_name": _party_name(deal, party)},
+        suffix=item.money_back_id[-6:], deal=deal)
+
+
+async def notify_money_back(deal: Any, item: Any, currency: str) -> str | None:
+    return await _money_back_notice(deal, "buyer", "money_back", item, currency)
+
+
+async def notify_claim_facts(deal: Any, item: Any, currency: str) -> str | None:
+    return await _money_back_notice(deal, "buyer", "claim_facts", item, currency)
+
+
+async def notify_claim_offer(deal: Any, item: Any, currency: str) -> str | None:
+    return await _money_back_notice(deal, "buyer", "claim_offer", item, currency)
+
+
+async def notify_supplier_deduction(deal: Any, item: Any, currency: str) -> str | None:
+    """Several suppliers: each one that is owed less gets its own figure on its own thread."""
+    from shared.orchestration import supplier_legs
+    if not supplier_legs.is_multi(deal):
+        return await _money_back_notice(deal, "supplier", "supplier_deduction", item, currency)
+    for x in supplier_legs.active_legs(deal):
+        if share := item.supplier_shares.get(x.leg_id):
+            subject, body = _tpl_supplier_deduction({
+                "deal_id": deal.deal_id, "supplier_name": x.company_name, "currency": currency,
+                "money_back": item.model_copy(update={"supplier_amount": share})})
+            await supplier_legs.tell(deal, x, subject, body, kind="leg_deduction", ref=item.money_back_id[-6:])
+    return None
+
+
 async def notify_escrow_reminder(deal: Any, escrow: Any, reminder_no: int) -> str | None:
     return await notify_party(
         deal.deal_id, "buyer", "escrow_reminder",
@@ -1493,6 +1581,10 @@ NOTICE_LABELS: dict[str, tuple[str, str]] = {
     "deal_settled": ("Escrow settled", "PAID"),
     "deal_completed": ("Order completed", "PAID"),
     "escrow_refunded": ("Escrow refunded", "REFUNDED"),
+    "money_back": ("Part of the payment returned", "—"),
+    "supplier_deduction": ("Supplier is paid less", "—"),
+    "claim_facts": ("Quantity and photos of bad goods requested", "CLEARED"),
+    "claim_offer": ("Offer for the bad goods", "CLEARED"),
     "deal_cancelled": ("Order cancelled", "CANCELLED"),
 }
 
