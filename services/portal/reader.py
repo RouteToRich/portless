@@ -11,6 +11,7 @@ import io
 import logging
 import re
 import time
+from contextlib import nullcontext
 from datetime import date, datetime
 from typing import Any
 
@@ -47,31 +48,43 @@ _AT_LEAST = re.compile(r"\bmin|at\s+least|≥|>|above|purity|protein|curcumin|oi
 _AT_MOST = re.compile(r"\bmax|at\s+most|up\s+to|≤|<|below|moisture|impurit|foreign|broken|ash|defect", re.IGNORECASE)
 
 
+def _limited() -> Any:
+    """No part of a PDF may unpack beyond MAX_UNPACKED. pypdf 7 takes the limit as a configuration and
+    refuses every file when the old constant was changed; pypdf 5 and 6 know only the constant."""
+    import pypdf
+    from pypdf import filters
+    if hasattr(pypdf, "apply_configuration"):
+        return pypdf.apply_configuration(zlib_maximum_output_length=MAX_UNPACKED, lzw_maximum_output_length=MAX_UNPACKED,
+                                         run_length_maximum_output_length=MAX_UNPACKED)
+    filters.ZLIB_MAX_OUTPUT_LENGTH = MAX_UNPACKED
+    return nullcontext()
+
+
 def pdf_text(data: bytes) -> str | None:
     """The text of a PDF; empty for a scan, None when the file cannot be opened."""
-    from pypdf import PdfReader, filters
+    from pypdf import PdfReader
     # A few kilobytes can unpack into work for minutes: no part may unpack beyond MAX_UNPACKED, and the
     # reading itself stops after MAX_READ_SECONDS (nested parts included). Such a file goes to a person.
-    filters.ZLIB_MAX_OUTPUT_LENGTH = min(filters.ZLIB_MAX_OUTPUT_LENGTH or MAX_UNPACKED, MAX_UNPACKED)
     until = time.monotonic() + MAX_READ_SECONDS
 
     def in_time(*_: Any) -> None:
         if time.monotonic() > until:
             raise TimeoutError("too much work in one file")
     try:
-        reader = PdfReader(io.BytesIO(data), strict=False)
-        if reader.is_encrypted and not reader.decrypt(""):
-            return None
-        parts: list[str] = []
-        for page in reader.pages[:MAX_PAGES]:
-            in_time()
-            contents = page.get_contents()
-            if contents is not None and len(contents.get_data()) > MAX_UNPACKED:
+        with _limited():
+            reader = PdfReader(io.BytesIO(data), strict=False)
+            if reader.is_encrypted and not reader.decrypt(""):
                 return None
-            parts.append(page.extract_text(visitor_operand_before=in_time) or "")
-            in_time()  # pypdf swallows the stop inside a nested part
-            if sum(map(len, parts)) > MAX_TEXT:
-                break
+            parts: list[str] = []
+            for page in reader.pages[:MAX_PAGES]:
+                in_time()
+                contents = page.get_contents()
+                if contents is not None and len(contents.get_data()) > MAX_UNPACKED:
+                    return None
+                parts.append(page.extract_text(visitor_operand_before=in_time) or "")
+                in_time()  # pypdf swallows the stop inside a nested part
+                if sum(map(len, parts)) > MAX_TEXT:
+                    break
     except Exception as exc:  # noqa: BLE001 - any broken file is "cannot be opened"
         logger.info("Portal reader: a PDF could not be opened (%s)", type(exc).__name__)
         return None
