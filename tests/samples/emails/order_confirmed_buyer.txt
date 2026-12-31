@@ -1,0 +1,52 @@
+Subject: Order confirmed — Basmati rice · PI PI-1 · deal D-1
+
+Dear Gulf Staples team,
+
+Thank you — your order is confirmed. Here is everything in one place.
+
+ORDER
+  Proforma Invoice : PI-1
+  Product          : Basmati rice (HS 10063020)
+  Quantity         : 20 MT
+  Price            : USD 1,250.00 / MT CIF — total USD 25,000.00
+  Destination port : Jebel Ali
+  Packing          : 25 kg PP bags
+
+PAYMENT — NEUTRAL ESCROW
+  Escrow provider  : Tazapay
+  Escrow reference : ESC-1
+  Payment link     : https://pay.example/1
+  Pay by           : card, bank transfer or local payment methods on Tazapay's checkout page
+  Released in stages:
+    • 30% when the purchase order is placed with the manufacturer (production advance)
+    • 40% when the independent pre-shipment inspection passes
+    • 20% when the goods arrive at the destination port
+    • 10% when you accept the goods after delivery
+  Who releases     : Tazapay checks PortLess's documents for each stage and pays it out
+
+INDEPENDENT INSPECTION
+    • During Production Inspection (DUPRO) by QIMA — while the goods are in production (about a third produced)
+    • Pre-Shipment Inspection (PSI) by QIMA — when the goods are fully produced and packed, with supervised loading and sealing
+  Every report is shared with you before the next payment stage.
+
+SHIPPING
+  Carrier          : Maersk — booked by PortLess once the goods pass inspection
+  Route            : Tuticorin → Jebel Ali
+  Tracking         : container and vessel milestones are sent to you as they happen
+
+DOCUMENTS YOU WILL RECEIVE
+  Sales contract, commercial invoice, packing list, certificate of origin, inspection report(s), bill of lading, marine insurance declaration.
+
+NEXT STEP
+  Fund the escrow using the details above. Production starts as soon as the funds are confirmed.
+  Reply to this e-mail for anything about the order — it reaches the trade desk handling it.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

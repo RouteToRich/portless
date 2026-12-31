@@ -182,7 +182,7 @@ def test_over_http(monkeypatch):
     from shared.auth.dependencies import require_portless
     client = TestClient(app)
     assert client.get("/health/connections").status_code == 401
-    monkeypatch.setattr("shared.auth.middleware._is_public", lambda p: True)
+    monkeypatch.setattr("shared.auth.middleware._is_public", lambda method, path: True)
     monkeypatch.setitem(app.dependency_overrides, require_portless,
                         lambda: SimpleNamespace(user_id="u", email="ops@portless.test"))
     assert client.get("/health/connections").json()["sandbox"] is True

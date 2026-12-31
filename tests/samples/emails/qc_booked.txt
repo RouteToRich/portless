@@ -1,0 +1,31 @@
+Subject: Pre-shipment inspection booked — deal D-1
+
+Dear Cauvery Mills team,
+
+A pre-shipment quality inspection has been booked for the goods under Purchase Order PO-1.
+
+  Inspection agency : QIMA
+  Booking reference : R-123
+  Inspection date   : 2027-04-01
+  Sampling          : ISO 2859-1, general inspection level II
+
+On the inspection date please have:
+  - 100% of the order quantity produced and at least 80% packed and labelled, the rest available for sampling;
+  - the Purchase Order, the packing list and the product specification at hand;
+  - a person who can open cartons / bags and move goods for the inspector.
+
+The inspector checks the buyer's packing: 25 kg PP bags — weight per unit, marking and condition, with photos.
+
+The inspector also supervises the container stuffing and seals the container, so please plan the loading right after the inspection.
+
+If the goods will not be ready on that date, tell us at once (at least one working day before) so we can move the booking — a wasted visit may be charged. Dispatch proceeds only after a clean inspection report.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

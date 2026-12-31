@@ -1,0 +1,25 @@
+Subject: Payment sent for deal D-1
+
+Dear Cauvery Mills team,
+
+We have sent you a payment of USD 10,000.00 for the goods under deal D-1.
+
+  Payment reference : REF-9
+  Paid so far       : USD 14,000.00
+  Order value       : USD 20,000.00
+
+The balance of USD 6,000.00 follows at the next milestone (the last share after the buyer accepts the goods).
+
+Of that balance, USD 2,000.00 (10 % of the order value) is held until the buyer accepts the goods, as agreed for every PortLess order. It is paid to you as soon as the buyer confirms acceptance, or automatically when the buyer's inspection window closes without a complaint. Nothing is needed from you for it.
+
+Please allow the usual bank processing time and let us know once it is credited.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

@@ -6364,6 +6364,148 @@ Feature: Money, exceptions, settings and health
     Then a toast says "Could not assign user to organization"
 ```
 
+### 7.7 Daily pages and the pages of outside companies
+
+```gherkin
+@phase:ui-daily @ui
+Feature: Today, requests, agreements and the private pages
+
+  Background:
+    Given the browser is signed in as "staff"
+
+  @TC-UI-200 @P0 @positive
+  Scenario: Today lists what waits and leads to it
+    Given a deal "D" at status "QC_PASSED" from fixture "FX-STD"
+    And a pending gate "BOOK_FREIGHT" exists for the deal
+    When I open "/today"
+    Then I see "Everything that waits for you"
+    And I see deal "D"
+    When I open the card "{D}" and press "Open"
+    Then I see "Approvals"
+
+  @TC-UI-201 @P1 @needs:route-mock @exception
+  Scenario: Today says so when the list cannot be read
+    Given the API answers 500 for "GET /hitl-approval/daily-list"
+    When I open "/today"
+    Then I see "The list could not be read"
+    And I do not see "Nothing waits for you."
+
+  @TC-UI-202 @P0 @positive
+  Scenario: The buyer accepts the invoice on its private page
+    Given a deal "D" at status "PI_SENT" from fixture "FX-STD"
+    When I open the private page of the "buyer"
+    And I press "Accept the invoice" as "Ali Buyer"
+    Then I see "Your acceptance is recorded"
+    And deal "D" has status "ESCROW_PENDING"
+
+  @TC-UI-203 @P0 @positive
+  Scenario: The supplier accepts the purchase order on its private page
+    Given a deal "D" at status "PO_ISSUED" from fixture "FX-STD"
+    When I open the private page of the "supplier"
+    And I press "Accept the purchase order" as "Ravi Mill"
+    Then I see "The purchase order is accepted."
+
+  @TC-UI-204 @P0 @compliance @negative
+  Scenario Outline: A private page never names the other company
+    Given a deal "D" at status "<status>" from fixture "FX-STD"
+    When I open the private page of the "<side>"
+    Then I see "Order {D}"
+    And the page does not name the <other>
+
+    Examples:
+      | status     | side     | other    |
+      | PI_SENT    | buyer    | supplier |
+      | IN_TRANSIT | buyer    | supplier |
+      | CLEARED    | buyer    | supplier |
+      | PO_ISSUED  | supplier | buyer    |
+      | IN_TRANSIT | supplier | buyer    |
+
+  @TC-UI-205 @P1 @positive
+  Scenario: A private page in Arabic reads from right to left
+    Given a deal "D" at status "PI_SENT" from fixture "FX-STD"
+    When I open the private page of the "buyer"
+    And I click "العربية"
+    Then the page reads from right to left
+
+  @TC-UI-206 @P0 @negative
+  Scenario: A changed link opens nothing
+    Given a deal "D" at status "PI_SENT" from fixture "FX-STD"
+    When I open "/p/{D}/buyer/0000000000000000000000000000000000000000"
+    Then I see "This link is not valid"
+    And the page does not contain "Accept the invoice"
+
+  @TC-UI-207 @P0 @positive
+  Scenario: A buyer asks on the public page, confirms its mailbox and staff see it
+    When I open "/request"
+    And I fill "Which product, grade or quality?" with "Tamarind paste {uid}"
+    And I fill "Quantity in tonnes (MT)" with "20"
+    And I choose "United Arab Emirates" in "Country the goods go to"
+    And I fill the box "Port" with "Jebel Ali"
+    And I fill "Company name" with "Asking Foods {uid}"
+    And I fill "Your name" with "Ali"
+    And I fill "E-mail address at your company" with "desk@asking-{uid}.invalid"
+    And I tick "may check my company"
+    And I wait like a person who fills in a form
+    And I click "Send the request"
+    Then I see "Please open your mailbox"
+    When I open the link in the last e-mail
+    And I click "Yes, look for an offer"
+    Then the page does not contain "Yes, look for an offer"
+    When I open "/prospects"
+    And I open the card "Asking Foods {uid}" and press "Refuse"
+    And in the dialog I fill the reason "Not a product we trade"
+    And in the dialog I press "Refuse"
+    Then a toast says "Refused"
+
+  @TC-UI-208 @P1 @positive
+  Scenario: A yearly agreement is prepared, sent and accepted by the buyer
+    Given the exporter facts are set
+    And a deal "D" at status "PAID" from fixture "FX-STD"
+    When I open "/deals/{D}"
+    And I open the tab "Logistics"
+    And I click "Yearly agreement"
+    And in the dialog I fill "Quantity of each delivery" with "20"
+    And in the dialog I fill "First order on" with "{in 40 days}"
+    And in the dialog I fill "Until" with "{in 300 days}"
+    And in the dialog I fill "Price per MT, USD" with "1250"
+    And in the dialog I press "Prepare the agreement"
+    Then a toast says "prepared"
+    When I click "Send"
+    And in the dialog I press "Send to the buyer"
+    Then I see "waiting for the buyer"
+    When I open the private page of the "buyer"
+    And I press "Accept the agreement" as "Ali Buyer"
+    Then I see "The yearly agreement is accepted."
+    When I open "/deals/{D}"
+    And I open the tab "Logistics"
+    Then I see "accepted"
+
+  @TC-UI-209 @P1 @positive
+  Scenario: The several-suppliers switch is turned on and off with a reason
+    Given a deal "D" at status "MATCHING" from fixture "FX-STD" with buyer "C1" and supplier offer "OF1"
+    When I open "/deals/{D}"
+    And I click "Switch on"
+    And in the dialog I fill the reason "Buyers need more than one mill"
+    And in the dialog I press "Switch on"
+    Then a toast says "Switched on for every prospect"
+    When I click "Switch off"
+    And in the dialog I fill the reason "Back to one supplier"
+    And in the dialog I press "Switch off"
+    Then a toast says "Switched off"
+
+  @TC-UI-210 @P1 @positive
+  Scenario: The original bill of lading has its own card on a shipped order
+    Given a deal "D" at status "IN_TRANSIT" from fixture "FX-STD"
+    When I open "/deals/{D}"
+    And I open the tab "Logistics"
+    Then I see "Bill of lading"
+
+  @TC-UI-211 @P1 @compliance @positive
+  Scenario: System Health shows when India's warning lists were read
+    When I open "/health"
+    Then I see "India's warning lists (Home Ministry)"
+```
+
 ## 8. End-to-end journeys
 
 Each journey starts from an empty automation database and uses the console for every operator decision.

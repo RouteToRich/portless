@@ -41,6 +41,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from shared import csv_safe
+
 ACCOUNTS: dict[str, str] = {
     "escrow_trust": "Escrow (provider trust account)",
     "buyer_deposits": "Buyer deposits (liability)",
@@ -261,8 +263,8 @@ def journal_csv(journal: DealJournal) -> str:
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(["deal_id", "seq", "at", "event", "debit_account", "credit_account", "amount", "currency", "ref", "memo"])
     for e in journal.entries:
-        w.writerow([journal.deal_id, e.seq, e.at.isoformat() if e.at else "", e.event, e.debit, e.credit,
-                    f"{e.amount:.2f}", e.currency, e.ref or "", e.memo or ""])
+        w.writerow(csv_safe.row([journal.deal_id, e.seq, e.at.isoformat() if e.at else "", e.event, e.debit, e.credit,
+                    f"{e.amount:.2f}", e.currency, e.ref or "", e.memo or ""]))
     return buf.getvalue()
 
 
@@ -295,12 +297,12 @@ def accounting_csv(journals: list[DealJournal], target: str) -> str:
             amount = f"{e.amount:.2f}"
             if target == "tally":
                 day = e.at.strftime("%d-%m-%Y") if e.at else ""
-                w.writerow([day, "Journal", number, ledger_name(e.debit), amount, "", narration])
-                w.writerow([day, "Journal", number, ledger_name(e.credit), "", amount, narration])
+                w.writerow(csv_safe.row([day, "Journal", number, ledger_name(e.debit), amount, "", narration]))
+                w.writerow(csv_safe.row([day, "Journal", number, ledger_name(e.credit), "", amount, narration]))
             else:
                 day = e.at.strftime("%Y-%m-%d") if e.at else ""
-                w.writerow([day, number, e.ref or j.deal_id, narration, ledger_name(e.debit), amount, "", e.currency])
-                w.writerow([day, number, e.ref or j.deal_id, narration, ledger_name(e.credit), "", amount, e.currency])
+                w.writerow(csv_safe.row([day, number, e.ref or j.deal_id, narration, ledger_name(e.debit), amount, "", e.currency]))
+                w.writerow(csv_safe.row([day, number, e.ref or j.deal_id, narration, ledger_name(e.credit), "", amount, e.currency]))
     return buf.getvalue()
 
 

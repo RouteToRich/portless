@@ -69,6 +69,7 @@
 {% if f.etd %}<dt>{{ _("Leaves") }}</dt><dd>{{ f.etd }}</dd>{% endif %}{% if f.eta %}<dt>{{ _("Arrives") }}</dt><dd>{{ f.eta }}</dd>{% endif %}
 {% if f.delivered %}<dt>{{ _("Delivered") }}</dt><dd>{{ f.delivered }}</dd>{% endif %}
 {% if f.bill_of_lading %}<dt>{{ _("Bill of lading") }}</dt><dd>{{ f.bill_of_lading }}</dd>{% endif %}
+{% if f.released %}<dt>{{ _("Release of the goods") }}</dt><dd>{% if f.released.form == "original" %}{{ _("Originals sent to you by courier") }}: <bdi>{{ f.released.courier }} {{ f.released.tracking }}</bdi>, {{ f.released.received or f.released.sent }}{% elif f.released.form == "telex_release" %}{{ _("The carrier releases the goods to you without an original bill of lading") }}{% else %}{{ _("The carrier hands the goods to you; no original is needed") }}{% endif %}</dd>{% endif %}
 {% if f.containers %}<dt>{{ _("Containers") }}</dt><dd><bdi>{{ f.containers|join(", ") }}</bdi></dd>{% endif %}</dl>
 {% if f.events %}<ul class="list">{% for e in f.events %}<li>{{ _(e.what) }}{% if e.where %}, {{ e.where }}{% endif %} <span class="soft small">{{ e.date }}</span></li>{% endfor %}</ul>{% endif %}</section>{% endif %}
 

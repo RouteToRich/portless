@@ -54,15 +54,14 @@ _NON_PORTLESS_ALLOWED = frozenset({
 # Paths where the browser's native EventSource API is the only client (SSE) —
 # it cannot set an Authorization header, so these accept a ?token= query
 # param as a narrow, path-scoped exception rather than weakening auth
-# elsewhere. Suffix-matched since this runs the same behind a gateway prefix
-# and directly at /hitl-approval depending on deployment.
-_QUERY_TOKEN_PATH_SUFFIXES = ("/hitl-approval/stream",)
+# elsewhere.
+_QUERY_TOKEN_PATHS = ("/hitl-approval/stream",)
 
 # Provider callbacks: the sender has no PortLess identity and proves itself
 # with a signature instead (shared/webhooks.py). A call without a valid token
 # passes marked ``anonymous_webhook``, and the route refuses it unless it is
 # correctly signed — so an unset secret never means "open to anyone".
-_PROVIDER_WEBHOOK_PATH_SUFFIXES = (
+_PROVIDER_WEBHOOK_PATHS = (
     "/escrow-guard/webhooks/escrow-funded",
     "/escrow-guard/webhooks/payout",
     "/escrow-guard/webhooks/tazapay",
@@ -82,7 +81,7 @@ _PROVIDER_WEBHOOK_PATH_SUFFIXES = (
 # any call whose ``exp`` / ``sig`` query parameters do not verify
 # (shared/orchestration/escrow_proof.py), signed in or not.
 # Meta proves the WhatsApp webhook address with a GET that carries our verify token.
-_SIGNED_LINK_PATH_MARKERS = ("/escrow-guard/proof/", "/whatsapp/webhook")
+_SIGNED_LINK_PATHS = ("/escrow-guard/proof/", "/whatsapp/webhook")
 # A buyer's or supplier's private page (services/portal): the signed link is the key, and the
 # route checks it before it shows or does anything.
 _PRIVATE_PAGE_PREFIX = "/p/"
@@ -93,9 +92,16 @@ _REQUEST_PAGE = "/request"
 _SIGNED_FORM_PATHS = ("/trade-min/unsubscribe",)
 
 
+MAX_ANONYMOUS_BYTES = 5_000_000
+"""No provider call, file or form of an outside party is larger (the hosted backend takes 4.5 MB)."""
+
+
 def _limited(request: Request) -> JSONResponse | None:
     """429 when an anonymous caller exceeds the public rate limit (shared/rate_limit.py)."""
     from shared import rate_limit
+    size = request.headers.get("content-length", "")
+    if size.isdigit() and int(size) > MAX_ANONYMOUS_BYTES:
+        return JSONResponse(status_code=413, content={"detail": "too large"})
     client = rate_limit.client_address(request.headers.get("x-forwarded-for"),
                                        request.client.host if request.client else None)
     ok, retry = rate_limit.allow(f"{client}|{rate_limit.door(request.url.path)}")
@@ -105,29 +111,38 @@ def _limited(request: Request) -> JSONResponse | None:
                         headers={"Retry-After": str(retry)})
 
 
-def _is_public(path: str) -> bool:
-    # "/health" and any "<service>/health" liveness endpoint are public.
+def _route(request: Request) -> str:
+    """The path as the app routes it, without a prefix the server is mounted under. The public doors
+    below are compared with the whole of it: a path that only ends like one is not public."""
+    path, root = request.url.path, request.scope.get("root_path") or ""
+    return path[len(root):] if root and path.startswith(root + "/") else path
+
+
+def _is_public(method: str, path: str) -> bool:
+    # "/health" and any "<service>/health" liveness endpoint are public (reading only).
     # The deeper reports (/health/downstream, /health/readiness — which names
     # every integration that is or is not configured) need a bearer token.
-    if path == "/health" or path.endswith("/health"):
+    if method not in ("GET", "HEAD"):
+        return False
+    if path.endswith("/health") and path.count("/") <= 2:
         return True
-    return any(path.startswith(p) for p in _PUBLIC_PREFIXES)
+    return any(path == p or path.startswith(p + "/") for p in _PUBLIC_PREFIXES)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        path = _route(request)
         # CORS preflight carries no auth header.
-        if request.method == "OPTIONS" or _is_public(request.url.path):
+        if request.method == "OPTIONS" or _is_public(request.method, path):
             return await call_next(request)
-        if request.method == "GET" and any(m in request.url.path for m in _SIGNED_LINK_PATH_MARKERS):
+        if request.method == "GET" and path.startswith(_SIGNED_LINK_PATHS):
             return _limited(request) or await call_next(request)
-        if request.method in ("GET", "POST") and (request.url.path.rstrip("/").endswith(_SIGNED_FORM_PATHS)
-                                                  or request.url.path.startswith((_PRIVATE_PAGE_PREFIX, _REQUEST_PAGE + "/"))
-                                                  or request.url.path == _REQUEST_PAGE):
+        if request.method in ("GET", "POST") and (path.rstrip("/") in _SIGNED_FORM_PATHS or path == _REQUEST_PAGE
+                                                  or path.startswith((_PRIVATE_PAGE_PREFIX, _REQUEST_PAGE + "/"))):
             return _limited(request) or await call_next(request)
 
         # The scheduled jobs: our GitHub workflows prove themselves with GitHub's signed token.
-        if request.method == "POST" and request.url.path.endswith(scheduler_token.PATH_SUFFIXES):
+        if request.method == "POST" and path in scheduler_token.PATHS:
             token = bearer_token(request)
             if scheduler_token.is_scheduler_secret(token):
                 request.state.scheduler = {"sub": "cron"}
@@ -144,7 +159,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 return await call_next(request)
 
         # The uptime, after-deploy and nightly checks: the same proof, read-only, a fixed list of pages.
-        if request.method == "GET" and request.url.path in scheduler_token.CHECK_PATHS:
+        if request.method == "GET" and path in scheduler_token.CHECK_PATHS:
             token = bearer_token(request)
             if scheduler_token.is_github_token(token):
                 if await scheduler_token.verify(token, check=True) is None:
@@ -153,11 +168,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 request.state.user = AuthUser(user_id="github-checks", name="GitHub checks", is_portless=True)
                 return await call_next(request)
 
-        allow_query = any(request.url.path.endswith(s) for s in _QUERY_TOKEN_PATH_SUFFIXES)
+        allow_query = path in _QUERY_TOKEN_PATHS
         try:
             user = await resolve_user(request, allow_query_token=allow_query)
         except IdentityError as exc:
-            if request.method == "POST" and request.url.path.endswith(_PROVIDER_WEBHOOK_PATH_SUFFIXES):
+            if request.method == "POST" and path in _PROVIDER_WEBHOOK_PATHS:
                 request.state.anonymous_webhook = True
                 return _limited(request) or await call_next(request)
             return JSONResponse(
@@ -167,7 +182,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             )
         request.state.user = user
 
-        if not user.is_portless and (request.method, request.url.path) not in _NON_PORTLESS_ALLOWED:
+        if not user.is_portless and (request.method, path) not in _NON_PORTLESS_ALLOWED:
             return JSONResponse(
                 status_code=403,
                 content={"detail": "This feature is restricted to Portless platform staff."},

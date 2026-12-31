@@ -273,6 +273,21 @@ def existence(v: CounterpartyValidation, s: _Subject | None = None, now: datetim
     return out
 
 
+async def _india(subjects: list[_Subject]) -> None:
+    """India's own lists (free, stored): a possible match sends the company to the screening review."""
+    from shared.orchestration import india_lists
+    try:
+        lists = await india_lists.stored()
+    except Exception as exc:  # noqa: BLE001 - the paid screening's answer stands
+        logger.warning("Validation: India's lists not read: %s", exc)
+        return
+    for s in subjects:
+        hit = india_lists.match(s.name, lists) or india_lists.match(getattr(s, "legal_name", None), lists)
+        if hit and s.v.sanctions != "block":
+            s.v.sanctions = "review"
+            s.v.sanctions_reason = f"looks like '{hit['entry']}' on India's list of {hit['label']}"[:300]
+
+
 async def _qualify(subjects: list[_Subject]) -> None:
     for s in subjects:
         if not s.email:
@@ -346,6 +361,7 @@ def _registry_word(result: dict | None) -> str:
 
 async def _run(subjects: list[_Subject], now: datetime) -> None:
     await asyncio.gather(_screen(subjects), _qualify(subjects), *(_registries(s) for s in subjects))
+    await _india(subjects)
     from shared import phone_check
     for s in subjects:
         s.v.checked_at = now

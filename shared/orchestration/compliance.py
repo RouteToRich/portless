@@ -683,11 +683,36 @@ async def _dgft_list_findings(deal) -> list[Finding]:
         return []  # an operator chose to trade without the list (pinned in tests)
     if res.get("unchecked"):
         return [Finding(code="dgft_list_not_loaded", severity="review",
-                        message="no DGFT denied-entity list is loaded — the supplier could not be checked")]
+                        message=f"{name} is not checked at DGFT yet — look its exporter code "
+                                f"{getattr(supplier, 'iec', None) or '(ask for it)'} up on dgft.gov.in (View Any IEC) and record the answer")]
     if res.get("list_stale"):
         return [Finding(code="dgft_list_stale", severity="review",
                         message=f"the DGFT denied-entity list is {res.get('list_age_days')} days old — load the current one")]
     return []
+
+
+async def check_india_lists(deal) -> list[Finding]:
+    """Buyer and suppliers against the Home Ministry's lists (india_lists.py): a match asks a person."""
+    from shared.orchestration import india_lists, supplier_legs
+    who = [(str(getattr(p.role, "value", p.role)).lower(), p.legal_name) for p in getattr(deal, "parties", None) or []]
+    who += [("supplier", x.company_name) for x in supplier_legs.active_legs(deal)]
+    try:
+        lists = await india_lists.stored()
+    except Exception as exc:  # noqa: BLE001 - reported as unread, never as clear
+        logger.warning("Compliance: India's lists unreadable: %s", exc)
+        lists = {}
+    if not any(x.get("entries") for x in lists.values()):
+        return [Finding(code="india_lists_not_read", severity="info",
+                        message="India's own warning lists (Home Ministry) are not read yet — not compared")] if india_lists.enabled() else []
+    out: dict[str, Finding] = {}
+    for role, name in who:
+        hit = india_lists.match(name, lists)
+        if hit:  # the company is part of the code: accepting one match never accepts another company's
+            code = f"india_list_{role}_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')[:40]}"
+            out[code] = Finding(code=code, severity="review", data=hit,
+                                message=f"{name} looks like '{hit['entry']}' on India's list of {hit['label']} — "
+                                        "confirm it is not the same before any deal")
+    return list(out.values())
 
 
 async def check_supplier_record(deal) -> list[Finding]:
@@ -781,6 +806,7 @@ async def check_trade(
         from shared.orchestration import supplier_legs
         findings += supplier_legs.compliance_findings(deal)
         findings += await check_supplier_record(deal)
+        findings += await check_india_lists(deal)
         findings += await check_prices(deal, buyer_price=buyer_price, supplier_price=supplier_price)
         findings += await check_registrations(deal)
         findings += check_buyer_permits(deal)
@@ -1038,6 +1064,8 @@ async def check_shipment(deal) -> CheckResult:
     from shared.orchestration import export_certs
     if export_certs.enabled():
         for kind in (await export_certs.status(deal))["missing"]:
+            if kind in export_certs.AFTER_BOOKING:
+                continue
             findings.append(Finding(code=f"shipment_cert_{kind}", severity="review",
                                     message=f"{export_certs.KINDS[kind]} not recorded — record its number before the "
                                             "shipment sails (POST /deals/{id}/export-certificates)"))
@@ -1051,6 +1079,12 @@ async def check_shipment(deal) -> CheckResult:
     await save_record(rec)
     logger.info("Compliance[shipment]: deal %s → %s (%s)", deal.deal_id, result.status, result.summary())
     return result
+
+
+async def recheck_shipment(deal) -> None:
+    """A paper was recorded: the shipment check that asked for it forgets the question."""
+    if (await get_record(deal.deal_id)).shipment is not None:
+        await check_shipment(deal)
 
 
 async def check_seal(deal_id: str, bl_seal_numbers: list[str]) -> Finding | None:

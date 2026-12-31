@@ -1,0 +1,20 @@
+Subject: Goods delivered — please confirm acceptance (deal D-1)
+
+Dear Gulf Staples team,
+
+The shipment under deal D-1 has cleared and the final escrow tranche (USD 2,500.00) is now waiting on your acceptance of the goods.
+
+  Escrow reference : ESC-1
+  Inspection window: until 2027-05-01
+
+Please inspect the goods on receipt. Reply "We accept the goods" to release the final tranche now, or tell us about any issue before the window closes — a dispute raised in time holds the tranche until it is resolved. If we hear nothing by the deadline the tranche is released automatically, as agreed in the Proforma Invoice.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

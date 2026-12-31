@@ -1,0 +1,39 @@
+# The console in a real browser against this backend: every @ui case of docs/testing/TEST_CASES.md.
+# Called by the ci workflow of both repositories (portless and portless-ui), so a change on either side runs it.
+# No database, no key, nothing real: the app runs in memory (scripts/browser_tests.py).
+name: browser
+
+on:
+  workflow_call:
+    inputs:
+      backend_ref: {type: string, default: main}
+      ui_ref: {type: string, default: main}
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {repository: RouteToRich/portless, ref: "${{ inputs.backend_ref }}", path: portless}
+      - uses: actions/checkout@v4
+        with: {repository: RouteToRich/portless-ui, ref: "${{ inputs.ui_ref }}", path: portless-ui}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: portless/requirements*.txt}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22", cache: npm, cache-dependency-path: portless-ui/package-lock.json}
+      - name: Build the console
+        working-directory: portless-ui
+        env: {VITE_PORTLESS_ACCOUNT_ID: qa}
+        run: npm ci && npx vite build --outDir dist-qa
+      - name: Install the backend and the browser
+        working-directory: portless
+        run: pip install -r requirements.txt playwright && python -m playwright install --with-deps chromium
+      - name: Browser cases
+        working-directory: portless
+        run: python scripts/browser_tests.py --workers 3

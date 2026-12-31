@@ -118,7 +118,7 @@ def environment(service_templates: Path | str | None = None) -> Environment:
 def tranche_schedule() -> list[dict[str, Any]]:
     """The staged escrow schedule documents print (same source as the escrow itself)."""
     labels = {"PO_ISSUED": "Purchase Order issued", "QC_PASSED": "Independent inspection passed",
-              "CLEARED": "Export cleared / goods arrived", "ACCEPTED": "Delivery accepted by buyer"}
+              "CLEARED": "Goods arrived at the destination port", "ACCEPTED": "Delivery accepted by buyer"}
     try:
         from services.escrow_guard.service import DEFAULT_TRANCHES  # type: ignore[import]
         return [{"id": t, "trigger": trg, "pct": p, "label": labels.get(trg, trg)} for t, trg, p in DEFAULT_TRANCHES]

@@ -42,7 +42,7 @@ Feature: app — unit tests
       # tests/test_provider_connections.py::test_over_http
       Given from app import app
       And from shared.auth.dependencies import require_portless
-      And monkeypatch.setattr('shared.auth.middleware._is_public', lambda p: True)
+      And monkeypatch.setattr('shared.auth.middleware._is_public', lambda method, path: True)
       When client = TestClient(app)
       And monkeypatch.setitem(app.dependency_overrides, require_portless, lambda: SimpleNamespace(user_id='u', email='ops@portless.test'))
       Then client.get('/health/connections').status_code == 401

@@ -277,7 +277,7 @@ def payment_terms_for(provider: str | None = None) -> str:
         from services.escrow_guard.config import settings as _eg  # type: ignore[import]
         labels = {
             "PO_ISSUED": "on Purchase Order", "QC_PASSED": "on inspection pass",
-            "CLEARED": "on customs clearance / arrival", "ACCEPTED": "on delivery acceptance",
+            "CLEARED": "on arrival at the destination port", "ACCEPTED": "on delivery acceptance",
         }
         parts = [f"{int(round(pct * 100))}% {labels.get(trg, trg)}" for _, trg, pct in DEFAULT_TRANCHES]
         name = (provider or _eg.escrow_default_provider or "escrow").replace("_", ".").title()

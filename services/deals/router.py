@@ -98,6 +98,44 @@ async def dgft_denied_load(body: DgftListUpload, user: AuthUser = Depends(requir
     return meta
 
 
+class DgftLookup(BaseModel):
+    denied: bool
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.put("/compliance/dgft-denied/{iec}")
+async def dgft_lookup(iec: str, body: DgftLookup, user: AuthUser = Depends(require_portless)) -> dict:
+    """Record what DGFT's website says about one exporter code (View Any IEC). Clearing one needs a compliance officer."""
+    from shared.auth.roles import RoleRequired, require_compliance_officer
+    if not body.denied:
+        try:
+            require_compliance_officer(user, "Recording a company as not denied")
+        except RoleRequired as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    from shared.orchestration import denied_list
+    try:
+        row = await denied_list.record_iec(iec, denied=body.denied, by=getattr(user, "email", None) or "staff", note=body.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "compliance.dgft_iec_looked_up", row["iec"], denied=row["denied"], note=row["note"])
+    return row
+
+
+@router.get("/compliance/india-lists")
+async def india_lists_status(user: AuthUser = Depends(require_portless)) -> dict:
+    """The Home Ministry's lists: how many entries, when each was read, what went wrong."""
+    from shared.orchestration import india_lists
+    return await india_lists.status()
+
+
+@router.post("/compliance/india-lists/read")
+async def india_lists_read(user: AuthUser = Depends(require_portless)) -> dict:
+    """Read the lists now."""
+    from shared.orchestration import india_lists
+    return {**await india_lists.run(), **await india_lists.status()}
+
+
 @router.put("/compliance/hs-policy/{hs_code}")
 async def put_hs_policy(hs_code: str, body: HsPolicyUpdate, user: AuthUser = Depends(require_portless)) -> dict:
     """Record the result of checking an HS code against ITC-HS Schedule 2 / SCOMET (compliance officer)."""
@@ -1325,8 +1363,11 @@ async def export_certificates(deal_id: str, user: AuthUser = Depends(get_current
 
 class ExportCertificate(BaseModel):
     kind: str
-    number: str = Field(min_length=3, max_length=60)
+    number: str | None = Field(default=None, max_length=60)
     issued_on: str | None = None
+    valid_until: str | None = None
+    not_needed: str | None = Field(default=None, max_length=300)
+    """Why this shipment does not need the paper (compliance officer), instead of a number."""
     issuer: str | None = None
     evidence: str | None = Field(default=None, max_length=300)
 
@@ -1334,17 +1375,73 @@ class ExportCertificate(BaseModel):
 @router.post("/{deal_id}/export-certificates")
 async def record_export_certificate(deal_id: str, body: ExportCertificate,
                                     user: AuthUser = Depends(require_portless)) -> dict:
-    """Record an issued certificate (number, date, issuer, evidence) — audited."""
+    """Record an issued certificate (number, dates, issuer, evidence), or why it is not needed — audited."""
     deal = await _org_deal(deal_id, user)
-    from shared.orchestration import export_certs
+    from shared.auth.roles import RoleRequired, require_compliance_officer
+    from shared.orchestration import compliance, export_certs
     try:
+        if body.not_needed is not None:
+            require_compliance_officer(user, "Putting a shipping paper aside")
         await export_certs.record(deal_id, body.kind, number=body.number, issued_on=body.issued_on,
-                                  issuer=body.issuer, evidence=body.evidence, by=getattr(user, "email", None) or "staff")
+                                  valid_until=body.valid_until, not_needed=body.not_needed, issuer=body.issuer,
+                                  evidence=body.evidence, by=getattr(user, "email", None) or "staff")
+    except RoleRequired as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     from shared.audit_log import staff_relay
-    await staff_relay(user, "shipment.certificate_recorded", deal_id, kind=body.kind, number=body.number)
+    await staff_relay(user, "shipment.certificate_recorded", deal_id, kind=body.kind, number=body.number, not_needed=body.not_needed)
+    deal = await _org_deal(deal_id, user)
+    await compliance.recheck_shipment(deal)
     return await export_certs.status(deal)
+
+
+class BillHandover(BaseModel):
+    form: str
+    """original · telex_release · sea_waybill"""
+    sent_on: str
+    courier: str | None = Field(default=None, max_length=60)
+    tracking: str | None = Field(default=None, max_length=60)
+    originals: int | None = Field(default=None, ge=1, le=6)
+
+
+class BillReceived(BaseModel):
+    received_on: str
+
+
+async def _bill(deal_id: str, user: Any, act: Any) -> dict:
+    deal = await _org_deal(deal_id, user)
+    try:
+        return await act(deal)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/{deal_id}/bill-of-lading")
+async def bill_of_lading_state(deal_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """The bill of lading: number, whether the buyer may have it, and how it was handed over."""
+    from shared.orchestration import bill_of_lading
+    return await _bill(deal_id, user, bill_of_lading.state)
+
+
+@router.post("/{deal_id}/bill-of-lading/handover")
+async def bill_of_lading_handover(deal_id: str, body: BillHandover, user: AuthUser = Depends(require_portless)) -> dict:
+    """The goods can now be collected: refused until the buyer's whole payment is in escrow (audited, buyer told)."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import bill_of_lading
+    out = await _bill(deal_id, user, lambda d: bill_of_lading.hand_over(d, by=_staff_name(user), **body.model_dump()))
+    await staff_relay(user, "shipment.bill_of_lading_handed_over", deal_id, **body.model_dump())
+    return out
+
+
+@router.post("/{deal_id}/bill-of-lading/received")
+async def bill_of_lading_received(deal_id: str, body: BillReceived, user: AuthUser = Depends(require_portless)) -> dict:
+    """The courier delivered the originals to the buyer."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import bill_of_lading
+    out = await _bill(deal_id, user, lambda d: bill_of_lading.received(d, body.received_on, by=_staff_name(user)))
+    await staff_relay(user, "shipment.bill_of_lading_received", deal_id, received_on=body.received_on)
+    return out
 
 
 @router.get("/{deal_id}/realisation")

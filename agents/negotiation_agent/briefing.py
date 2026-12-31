@@ -305,7 +305,7 @@ async def _load_deal(deal_id: str) -> Any | None:
 _MILESTONE = {
     "PO_ISSUED": "when the purchase order is placed with the manufacturer (production advance)",
     "QC_PASSED": "when the independent pre-shipment inspection passes",
-    "CLEARED": "when the goods clear customs at destination",
+    "CLEARED": "when the goods arrive at the destination port",
     "ACCEPTED": "when the buyer accepts the goods after delivery",
 }
 

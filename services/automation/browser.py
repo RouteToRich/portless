@@ -8,6 +8,7 @@ listens on a port: every request the page makes is answered inside this process 
   gateway headers, exactly as the backend cases call it;
 - ``/auth/*`` → auth-service is replaced by the scenario: a refresh is granted unless the scenario
   refuses it or breaks the network, and a sign-in is refused when the scenario says so;
+- ``/p/*`` and ``/request`` → the backend's own pages for outside companies, without a sign-in;
 - anything else → the file from the bundle, or ``index.html`` for a client-side route.
 
 A scenario can replace one API answer (``the API answers 500 for "GET /deals"``), make one slow, or
@@ -28,7 +29,7 @@ from typing import Any
 
 from .safety import REPO_ROOT
 
-BASE = "http://console.qa"
+BASE = "https://console.qa"  # Chrome turns http into https by itself
 TOKEN_KEY, USER_KEY = "portless_token", "portless_user"
 
 
@@ -131,6 +132,8 @@ class Console:
                 await self._api(route, req, path[len("/api"):])
             elif path.startswith("/auth/"):
                 await self._auth(route, path)
+            elif re.match(r"/(p/|request(?:[/?]|$))", path):
+                await self._outside(route, req, path)
             else:
                 await self._static(route, path)
         except Exception as exc:  # noqa: BLE001 — a routing failure is a 502, never a hung page
@@ -161,6 +164,15 @@ class Console:
         r = await self._backend(self.client.request(method, path, content=body, headers=headers))
         out_headers = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "content-disposition")}
         await route.fulfill(status=r.status_code, body=r.content, headers=out_headers)
+
+    async def _outside(self, route: Any, req: Any, path: str) -> None:
+        """The pages of outside companies come from the backend itself, and nobody is signed in there."""
+        headers = {k: v for k, v in req.headers.items() if k in ("content-type", "accept-language")}
+        r = await self._backend(self.client.request(req.method, path, content=req.post_data_buffer, headers=headers))
+        if r.status_code in (301, 302, 303):  # Chromium would follow it without asking this router again
+            await route.fulfill(status=200, body=f"<script>location.replace({json.dumps(r.headers['location'])})</script>", content_type="text/html")
+            return
+        await route.fulfill(status=r.status_code, body=r.content, headers=dict(r.headers))
 
     async def _auth(self, route: Any, path: str) -> None:
         self.calls.append(f"AUTH {path}")
@@ -213,7 +225,10 @@ class BrowserSession:
         async def launch() -> None:
             from playwright.async_api import async_playwright
             self.pw = await async_playwright().start()
-            self.browser = await self.pw.chromium.launch(headless=True)
+            try:
+                self.browser = await self.pw.chromium.launch(headless=True)
+            except Exception:  # noqa: BLE001 — Playwright's own Chromium is not installed: the machine's Chrome
+                self.browser = await self.pw.chromium.launch(headless=True, channel="chrome")
         await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(launch(), self.loop))
 
     async def stop(self) -> None:

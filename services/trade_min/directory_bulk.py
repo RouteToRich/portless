@@ -21,6 +21,7 @@ from typing import Any, Iterable
 
 from services.trade_min import directory
 from services.trade_min.schemas import CounterpartyRecord
+from shared import csv_safe
 
 logger = logging.getLogger(__name__)
 
@@ -95,10 +96,10 @@ def to_csv(rows: Iterable[CounterpartyRecord]) -> str:
     w.writerow(COLUMNS)
     for r in rows:
         rel = r.relationship or {}
-        w.writerow([
+        w.writerow(csv_safe.row([
             r.id, r.role, r.name, r.country or "", r.email or "", r.phone or "", r.website or "",
             r.validation.status if r.validation else "", rel.get("stage", ""), "" if r.score is None else r.score,
             "yes" if r.do_not_contact else "", " ".join(r.hs_codes), " ".join(r.markets), r.source or "",
             r.first_seen_at.isoformat() if r.first_seen_at else "", r.last_seen_at.isoformat() if r.last_seen_at else "",
-        ])
+        ]))
     return buf.getvalue()

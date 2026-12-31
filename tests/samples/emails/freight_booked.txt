@@ -1,0 +1,23 @@
+Subject: Shipment booked — deal D-1
+
+Dear Gulf Staples team,
+
+The inspection has passed and your shipment has been booked.
+
+  Forwarder        : Qima
+  Booking reference: REF-9
+  Vessel / voyage  : MSC AURORA / FA612W
+  ETD              : 2027-04-10
+  ETA              : 2027-04-20
+
+The commercial invoice, packing list, certificate of origin and shipping bill are being prepared and will be shared once customs clearance is complete.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

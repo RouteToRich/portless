@@ -8,19 +8,19 @@ This is the only task list. `TRACKER.html` shows the same tasks as a page with f
 
 Last checked: 2026-12-31
 
-- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,673 automatic tests pass.
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,846 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
 - **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
 - **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**6 of 110 tasks done.** Still open:
+**11 of 110 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 8 | 0 |
-| Before the first real trade | 47 | 16 |
+| Before the first real trade | 47 | 11 |
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
 <!-- counts:end -->
@@ -253,7 +253,7 @@ After each one: put the keys in Vercel, redeploy, and press "Check sign-in" on S
   - After: Y10, Y11
 - [ ] **Y53 · Confirm that each product may be exported** `first trade` `check`
   - Why: rules change often. Every code shows "unconfirmed" today.
-  - Do: check each HS code against the DGFT list with your customs agent and confirm it on the radar. Name one person who looks at new notices every week.
+  - Do: check each HS code against the DGFT list with your customs agent and confirm it on the radar. Name one person who looks at new notices every week. DGFT has no list of blocked exporters to download: before an order goes to a supplier, look up its exporter code on the DGFT site and press "Record a look-up" on System Health.
 - [ ] **Y54 · What each country asks for** `first trade` `data`
   - Why: goods without the right paper are stopped at the port.
   - Do: check what PortLess has collected per product and country (health certificate, pesticide limits, halal, food registration) with your agent and buyer.
@@ -375,23 +375,28 @@ Do these one by one, each after a few trades without a surprise.
 - [ ] **C14 · Set your rules in the code** `first trade` `build`
   - Why: overpaid escrow, failed inspection during production, partly bad goods, and booking before loading follow your decision.
   - After: Y15
-- [ ] **C15 · Track the last paper certificates** `first trade` `build`
+- [x] **C15 · Track the last paper certificates** `first trade` `build`
   - Do: insurance and fumigation certificates, e-way bill, and who hands over the original bill of lading and when.
-- [ ] **C16 · India's official warning lists** `first trade` `build`
-  - Why: the DGFT denied list is loaded by hand today. Read it and the other Indian lists automatically.
+  - Result: each paper is on the deal page with its number, date and end date. The bill of lading is handed over only when the buyer's whole payment is in escrow.
+- [x] **C16 · India's official warning lists** `first trade` `build`
+  - Why: PortLess answers for whom it buys from and sells to; the lists were loaded by hand.
+  - Result: the Home Ministry's lists (banned organisations, unlawful associations, listed persons) are read every day and every company is compared with them. DGFT no longer publishes its denied list as a file. It answers one exporter code at a time, behind a picture code, so a person looks it up and records the answer (System Health, "Record a look-up"). The SEBI list refuses programs and is left out.
 
 ## C. Safety before real money
 
 - [ ] **C17 · Finish the automatic test cases** `first trade` `test`
-  - Why: 216 of 1,076 test runs still had a step nobody had automated (last full count 2026-11-20). Money, crash and two-people-at-once cases first.
-- [ ] **C18 · Run the browser tests on every change** `first trade` `test`
-  - Why: 79 run today, but only when started by hand. Add the missing forms and the new pages (private pages, Today, requests, agreements).
-- [ ] **C19 · Security test** `first trade` `test`
+  - Why: 216 of 1,076 test runs still had a step nobody had automated (last full count 2026-11-20), 56 of them forms of the console. Money, crash and two-people-at-once cases first.
+- [x] **C18 · Run the browser tests on every change** `first trade` `test`
+  - Why: a page that breaks was only noticed when somebody started the test by hand.
+  - Result: every browser case runs on GitHub on each change of the app or the console, including the private pages, Today, requests, agreements and several suppliers. Cases whose form has no step yet are part of C17.
+- [x] **C19 · Security test** `first trade` `test`
   - Do: sign-in bypass, one company reading another's deal, forged messages, tricks hidden in e-mails and files, limits against floods.
+  - Result: every address of the app is tried as a stranger and as another company on each change. Found and closed: one small PDF could keep the server busy, a spreadsheet export could carry a formula, and a few doors were compared only by the end of their address.
 - [ ] **C20 · Tests on a real database, under load and during failures** `first trade` `test`
   - Do: many deals at once, two people on one approval, a provider that is down or answers twice, long waits, restore from backup.
-- [ ] **C21 · Fixed samples of every document and e-mail** `first trade` `test`
+- [x] **C21 · Fixed samples of every document and e-mail** `first trade` `test`
   - Why: any change to an invoice or contract is then seen before it goes out. Includes how e-mails look in Gmail and Outlook.
+  - Result: 15 documents and every order e-mail are stored as samples; a changed word stops the change until somebody has read it. Our e-mails are plain text, so every mail program shows the same words.
 - [x] **C38 · Protect the other records when two jobs save at once** `first trade` `build`
   - Why: an old copy of an escrow could undo a paid stage. Escrows and deals are fixed; supplier payments, inspection and shipping orders, negotiations, approvals, compliance and supplier confirmations still save the old way.
   - Do: use the same save for them, with a test of two jobs at once for each.
@@ -440,7 +445,7 @@ Do these one by one, each after a few trades without a surprise.
 - **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
-- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,673 automatic tests.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,846 automatic tests.
 
 # Apify actors in PortLess
 

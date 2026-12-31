@@ -35,6 +35,7 @@ from typing import Any
 from uuid import uuid4
 
 from shared.bus import get_publisher
+from shared.documents.countries import country_name
 from shared.documents.facts import deal_facts
 from shared.documents.render import environment as document_environment, render_document
 from shared.connectors.google_drive import GoogleDriveError, get_connector as get_drive_connector
@@ -205,15 +206,6 @@ def _party_iec(deal: Any) -> str | None:
     return settings.portless_entity_iec or None
 
 
-_COUNTRY = {
-    "AE": "United Arab Emirates", "SA": "Saudi Arabia", "QA": "Qatar", "OM": "Oman", "KW": "Kuwait", "BH": "Bahrain",
-    "US": "United States", "GB": "United Kingdom", "DE": "Germany", "NL": "Netherlands", "FR": "France", "IT": "Italy",
-    "ES": "Spain", "BE": "Belgium", "SG": "Singapore", "MY": "Malaysia", "ID": "Indonesia", "VN": "Vietnam",
-    "BD": "Bangladesh", "LK": "Sri Lanka", "NP": "Nepal", "KE": "Kenya", "NG": "Nigeria", "ZA": "South Africa",
-    "EG": "Egypt", "IR": "Iran", "IQ": "Iraq", "TR": "Turkey", "CN": "China", "JP": "Japan", "KR": "South Korea",
-    "AU": "Australia", "CA": "Canada", "BJ": "Benin", "SN": "Senegal", "CI": "Côte d'Ivoire", "GH": "Ghana",
-    "TZ": "Tanzania", "MZ": "Mozambique", "PH": "Philippines", "TH": "Thailand", "IN": "India",
-}
 
 _PREFIX = {
     DocumentType.COMMERCIAL_INVOICE: "CI", DocumentType.PACKING_LIST: "PL", DocumentType.CERTIFICATE_OF_ORIGIN: "COO",
@@ -224,11 +216,6 @@ _PREFIX = {
 }
 
 _QTY_TOLERANCE_PCT = 5
-
-
-def _country_name(code: str | None) -> str:
-    c = (code or "").strip()
-    return _COUNTRY.get(c.upper(), c)
 
 
 def _hs_description(hs_code: str) -> str:
@@ -327,7 +314,7 @@ async def _common(req: GenerateDocumentRequest, f: dict, doc_id: str) -> dict:
     buyer["legal_name"] = req.buyer_name or buyer.get("legal_name") or "Buyer"
     buyer["address"] = req.buyer_address or buyer.get("address") or ""
     buyer["vat_number"] = req.buyer_vat_number or buyer.get("vat_number") or ""
-    buyer["country"] = _country_name(buyer.get("country") or f["market"])
+    buyer["country"] = country_name(buyer.get("country") or f["market"])
     supplier = dict(f["supplier"])
     supplier["legal_name"] = req.supplier_name or supplier.get("legal_name") or "Supplier"
     supplier["address"] = req.supplier_address or supplier.get("address") or ""
@@ -351,7 +338,7 @@ async def _common(req: GenerateDocumentRequest, f: dict, doc_id: str) -> dict:
         "incoterm": req.incoterm or f["incoterm"],
         "port_of_loading": req.port_of_loading or f["port_of_loading"],
         "port_of_destination": destination,
-        "destination_country": _country_name(f["market"]),
+        "destination_country": country_name(f["market"]),
         "containers": f["container_numbers"], "seals": f["seal_numbers"],
         "vessel": req.vessel_name or f["vessel"], "voyage": req.voyage_number or f["voyage"],
         "bl_number": req.bill_of_lading_number or f["bl_number"], "etd": f["etd"], "eta": f["eta"],
@@ -462,7 +449,7 @@ async def _insurance(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     c.update(insurance_certificate=cargo_insurance.certificate_no(f["deal"]))
     c.update(sum_insured=round(c["total_value"] * cargo_insurance.insured_value_pct() / 100.0, 2),
              policy_number=(os.getenv("PORTLESS_MARINE_POLICY") or "").strip(),
-             cover_clauses=(os.getenv("PORTLESS_MARINE_CLAUSES") or "(A)").strip(),
+             cover_clauses=(os.getenv("PORTLESS_MARINE_CLAUSES") or "").strip(),
              place_of_receipt=getattr(route, "city", None) or getattr(route, "state", None))
     return c, ("address",), {"marine open policy number (PORTLESS_MARINE_POLICY)": c["policy_number"]}
 

@@ -8,7 +8,13 @@ Required per deal (``required(deal)``):
   (HS 1006 30 20 / 1006 30 21 / 1006 30 29 — APEDA-notified) before shipment;
 * **certificate_of_origin** — issued by the authorised body (the system only issues the
   application): asked by most importers and needed for any preferential duty;
-* anything the catalogue lists for the product (``ProductLine.export_certificates``).
+* anything the catalogue lists for the product (``ProductLine.export_certificates``);
+* what this order asks for (``_for_this_order``): **insurance** when PortLess insures the voyage (CIF, CIP
+  and the D-terms; the declaration of ``cargo_insurance`` counts), **fumigation** when the buyer wants it or
+  the goods stand on pallets (ISPM 15), **eway_bill** for the truck to the port when the supplier is in India.
+
+A paper that does not apply is put aside with a reason by a compliance officer (``not_needed``): many
+unbranded grains and fresh goods, for example, travel without an e-way bill.
 
 Staff record each issued certificate (``POST /deals/{id}/export-certificates``: kind, number,
 issue date, issuer, evidence — audited). The shipment check (``compliance.check_shipment``,
@@ -20,7 +26,8 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
+import re
+from datetime import date, datetime, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -34,6 +41,8 @@ KINDS = {
     "preferential_coo": "Preferential certificate of origin under the trade agreement",
     "attestation": "Invoice / certificate of origin attested (chamber or embassy)",
     "consular_invoice": "Consular invoice",
+    "insurance": "Marine insurance certificate",
+    "eway_bill": "E-way bill for the truck to the port (GST)",
 }
 
 
@@ -67,6 +76,10 @@ def country_kinds(market: str | None, hs_code: str | None = None) -> list[str]:
         if "consular invoice" in d and "consular_invoice" not in out:
             out.append("consular_invoice")
     return out
+
+
+AFTER_BOOKING = ("insurance",)
+"""Papers that need the ship's name: asked between the booking and the departure, not before the booking."""
 _BASMATI = ("10063020", "10063021", "10063029")
 _memory: list[dict[str, Any]] = []
 
@@ -102,14 +115,56 @@ def _collection() -> Any:
         return None
 
 
-async def record(deal_id: str, kind: str, *, number: str, issued_on: str | None, issuer: str | None,
-                 evidence: str | None, by: str) -> dict[str, Any]:
+async def _for_this_order(deal: Any) -> list[str]:
+    """Papers that follow from the agreed terms, the packing and where the supplier is."""
+    from shared.orchestration import cargo_insurance, compliance, landed_cost, packing
+    out = []
+    pi, _ = await compliance._pi_po(deal.deal_id)
+    if landed_cost.term(getattr(pi, "incoterm", None) or "CIF") in cargo_insurance.INSURED_BY_SELLER:
+        out.append("insurance")
+    try:
+        from services.shield_link.service import _buyer_packing  # type: ignore[import]
+        spec = await _buyer_packing(deal.deal_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ExportCerts: packing of %s unreadable: %s", deal.deal_id, exc)
+        spec = None
+    wants = spec if isinstance(spec, dict) else spec.model_dump() if spec is not None else {}
+    if wants.get("fumigation") or wants.get("palletised"):
+        out.append("fumigation")
+    supplier = next((p for p in getattr(deal, "parties", None) or []
+                     if str(getattr(p.role, "value", p.role)).lower() == "supplier"), None)
+    if (getattr(supplier, "country", None) or "IN").upper() == "IN":
+        out.append("eway_bill")
+    return out
+
+
+async def record(deal_id: str, kind: str, *, number: str | None, issued_on: str | None, issuer: str | None,
+                 evidence: str | None, by: str, valid_until: str | None = None, not_needed: str | None = None) -> dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
-    if not number or len(number.strip()) < 3:
+    number = (number or "").strip()
+    if not_needed is not None:
+        if len(not_needed.strip()) < 10:
+            raise ValueError("say why this shipment does not need the paper")
+        number = ""
+    elif len(number) < 3:
         raise ValueError("the certificate number is required")
-    row = {"deal_id": deal_id, "kind": kind, "number": number.strip(), "issued_on": issued_on, "issuer": issuer,
+    elif kind == "eway_bill" and not re.fullmatch(r"\d{12}", re.sub(r"[\s-]", "", number)):
+        raise ValueError("an e-way bill number has 12 digits")
+    for value in (issued_on, valid_until):
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError(f"{value} is not a date (2027-01-31)") from exc
+    if issued_on and valid_until and valid_until < issued_on:
+        raise ValueError("it cannot end before it was issued")
+    row = {"deal_id": deal_id, "kind": kind, "number": number, "issued_on": issued_on, "issuer": issuer,
+           "valid_until": valid_until, "not_needed": (not_needed or "").strip()[:300] or None,
            "evidence": evidence, "recorded_by": by, "recorded_at": datetime.now(timezone.utc).isoformat()}
+    if kind == "insurance" and number:  # one place for the policy number: the invoice prints it from there
+        from shared.orchestration import cargo_insurance
+        await cargo_insurance.record_declaration(deal_id, certificate_no=number, insurer=issuer, sum_insured_usd=None, by=by)
     col = _collection()
     if col is None:
         _memory[:] = [r for r in _memory if not (r["deal_id"] == deal_id and r["kind"] == kind)] + [row]
@@ -135,9 +190,14 @@ async def recorded(deal_id: str) -> list[dict[str, Any]]:
 
 async def status(deal: Any) -> dict[str, Any]:
     need = required(getattr(deal, "hs_code", None), getattr(deal, "market", None))
+    need += [k for k in await _for_this_order(deal) if k not in need]
     have = {r["kind"]: r for r in await recorded(deal.deal_id)}
+    declared = (getattr(deal, "insurance", None) or {}).get("declaration") or {}
+    if declared.get("certificate_no"):
+        have["insurance"] = {**have.get("insurance", {}), "number": declared["certificate_no"], "issuer": declared.get("insurer"),
+                             "not_needed": None}
     return {"deal_id": deal.deal_id, "required": [{"kind": k, "label": KINDS[k], "certificate": have.get(k)} for k in need],
-            "missing": [k for k in need if k not in have], "enforced": enabled()}
+            "missing": [k for k in need if k not in have], "enforced": enabled(), "after_booking": list(AFTER_BOOKING)}
 
 
 def reset_for_tests() -> None:

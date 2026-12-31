@@ -77,11 +77,12 @@ def _render_pi(*, pi_id: str, deal_id: str, deal: Any, buyer_name: str, buyer_ad
                total_value: float, incoterm: str, port_of_destination: str, payment_terms: str,
                validity_days: int, issued_at: datetime, expires_at: datetime,
                qc_provider: str | None, escrow_provider: str | None, packing: str = "") -> str:
+    from shared.documents.countries import country_name
     from shared.documents.facts import party
     buyer = party(deal, "buyer")
     return render_document(_jinja_env, "pi.html.j2", {
         "pi_id": pi_id, "deal_id": deal_id, "buyer_name": buyer_name, "buyer_address": buyer_address,
-        "buyer_country": buyer.get("country") or "", "buyer_vat_number": buyer_vat_number or "",
+        "buyer_country": country_name(buyer.get("country")), "buyer_vat_number": buyer_vat_number or "",
         "hs_code": deal.hs_code, "product_description": product_description, "quantity_mt": quantity_mt,
         "destination_documents": _destination_documents(deal),
         "agreed_price": agreed_price, "currency": currency, "total_value": total_value, "incoterm": incoterm,

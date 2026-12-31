@@ -32,6 +32,7 @@ NEWS = {
     "qc_booked": "the inspection is booked", "qc_passed": "the goods passed the inspection",
     "qc_rework_notice": "the inspection needs your attention",
     "freight_booked": "the goods are booked on a ship", "bill_of_lading": "the bill of lading is issued",
+    "bill_released": "the bill of lading is released to you",
     "cargo_cleared": "the goods have arrived", "goods_delivered": "the goods are delivered",
     "free_days_warning": "the container's free days are running out",
     "inspection_window_open": "please check the goods and tell us if they are fine",

@@ -1,0 +1,22 @@
+Subject: Bill of lading MAEU123 issued — deal D-1
+
+Dear Gulf Staples team,
+
+The carrier has issued the bill of lading for your order.
+
+  Bill of lading   : MAEU123
+  Vessel / voyage  : MSC AURORA FA612W
+  Container(s)     : MSCU1234565
+  Seal(s)          : SEAL-1
+
+You can follow the container on the carrier's tracking with the B/L number; we send you every milestone too.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

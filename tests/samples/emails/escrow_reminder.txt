@@ -1,0 +1,19 @@
+Subject: Reminder: escrow funding pending — deal D-1
+
+Dear Gulf Staples team,
+
+The escrow for your order (reference ESC-1) is partially funded: USD 20,000.00 received of USD 25,000.00 — a balance of USD 5,000.00 is still outstanding. Production starts as soon as the full amount is held.
+
+  Payment link: https://pay.example/1
+
+Please let us know if you need any assistance with the payment.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

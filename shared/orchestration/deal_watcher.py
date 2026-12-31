@@ -473,6 +473,7 @@ async def sweep_data_jobs(now: datetime | None = None, *, deals: list[Any] | Non
         ("profit_inputs", "services.trade_min.profit_inputs", "weekly", _DAY),
         ("freight_procurement", "shared.orchestration.freight_procurement", "sweep", 0.0),
         ("country_feeds", "shared.country_feeds", "daily", _DAY),
+        ("india_lists", "shared.orchestration.india_lists", "daily", _DAY),
     )
     import importlib
     from shared.hosting import serverless

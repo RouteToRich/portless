@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 ISSUER = "https://token.actions.githubusercontent.com"
 AUDIENCE = "portless-scheduler"
-PATH_SUFFIXES = ("/trade-min/scheduled/run", "/scheduled/watchers", "/scheduled/timer")
+PATHS = ("/trade-min/scheduled/run", "/scheduled/watchers", "/scheduled/timer")
 DEFAULT_WORKFLOWS = ",".join(f"RouteToRich/portless/.github/workflows/{f}.yml@refs/heads/main"
                              for f in ("scheduled-scans", "watchers"))
 _EVENTS = ("schedule", "workflow_dispatch")

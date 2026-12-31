@@ -1,0 +1,19 @@
+Subject: Escrow partially funded — balance due for deal D-1
+
+Dear Gulf Staples team,
+
+Thank you — the escrow provider has confirmed receipt of USD 20,000.00 for escrow ESC-1. The Proforma Invoice total is USD 25,000.00, so a balance of USD 5,000.00 is still outstanding.
+
+  Payment link: https://pay.example/1
+
+Production (and the Purchase Order to the supplier) starts as soon as the full amount is held in escrow. Please let us know if the shortfall is a bank charge or a partial payment so we can reconcile it.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

@@ -1,0 +1,27 @@
+Subject: Proforma Invoice PI-1 for your order — deal D-1
+
+Dear Gulf Staples team,
+
+Please find below the Proforma Invoice for the order we agreed on.
+
+  Proforma Invoice : PI-1
+  Product (HS)     : 10063020
+  Quantity         : 20 MT
+  Unit price       : USD 1,250.00 / MT (CIF)
+  Total value      : USD 25,000.00
+  Destination port : Jebel Ali
+  Payment terms    : 100% into neutral escrow
+  Valid until      : 2027-03-15
+  Document         : https://drive.example/pi
+
+To proceed, simply reply to this email with "We accept the Proforma Invoice". Once accepted we will open a neutral escrow account and send you the funding instructions; your payment stays in escrow and is released in stages — a production advance when the order is placed, the rest against independent inspection, shipping proof and your acceptance of the goods.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

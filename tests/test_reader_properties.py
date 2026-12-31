@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from hypothesis import assume, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
 from agents.negotiation_agent.guards import extract_usd_prices
 from shared.orchestration.qc_schedule import parse_ready_date
 from shared.orchestration.supplier_address import parse as parse_address
 
-SETTINGS = settings(max_examples=300, deadline=None)
+# too_slow: on a busy machine Hypothesis's own first preparation takes up to a minute; every example still runs
+SETTINGS = settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 cents = st.integers(min_value=1000, max_value=9_999_999).map(lambda c: c / 100)  # USD 10.00 … 99,999.99
 TODAY = date(2026, 11, 18)
 

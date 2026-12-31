@@ -5,7 +5,7 @@
     python -X utf8 scripts/tracker.py open Y01         # take a mark back
     python -X utf8 scripts/tracker.py --check          # exit 1 when the page is out of date
 
-A task is ``- [ ] **Y01 · Title** `when` `kind``` with indented ``- Why: / Do: / Done when: / After:``
+A task is ``- [ ] **Y01 · Title** `when` `kind``` with indented ``- Why: / Do: / Done when: / Result: / After:``
 lines. Y = the owner, C = Claude. "After" names the tasks that must be finished first.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ MD, PAGE, SHELL = ROOT / "TRACKER.md", ROOT / "TRACKER.html", ROOT / "scripts" /
 WHEN = {"now": "Now", "first trade": "Before the first real trade", "grow": "After the first trades", "later": "Later"}
 KINDS = ("account", "setting", "decision", "paper", "data", "check", "build", "test")
 TASK = re.compile(r"^- \[([ x])\] \*\*([YC]\d{2,3}) · (.+?)\*\* `([^`]+)` `([^`]+)`$")
-FACT = re.compile(r"^  - (Why|Do|Done when|After): (.+)$")
+FACT = re.compile(r"^  - (Why|Do|Done when|Result|After): (.+)$")
 START, END = "<!-- counts:start -->", "<!-- counts:end -->"
 
 
@@ -121,7 +121,7 @@ def _sentence(text: str) -> str:
 
 
 def _card(t: dict) -> str:
-    facts = "".join(f"<p><b>{name}:</b> {_sentence(t[key])}</p>" for key, name in (("Do", "What to do"), ("Done when", "Done when")) if t.get(key))
+    facts = "".join(f"<p><b>{name}:</b> {_sentence(t[key])}</p>" for key, name in (("Do", "What to do"), ("Done when", "Done when"), ("Result", "Result")) if t.get(key))
     urgent = ' class="now"' if t["when"] == "now" else ""
     return (f'<article class="task {t["who"]}" id="{t["id"]}" data-who="{t["who"]}" data-when="{t["when"]}" data-done="{int(t["done"])}" '
             f'data-after="{" ".join(after(t))}"><input type="checkbox" id="c-{t["id"]}"{" checked" if t["done"] else ""}><div>'

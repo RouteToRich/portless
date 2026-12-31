@@ -10,6 +10,7 @@ import asyncio
 import io
 import logging
 import re
+import time
 from datetime import date, datetime
 from typing import Any
 
@@ -18,6 +19,7 @@ from shared.orchestration import document_check as dc
 logger = logging.getLogger(__name__)
 
 MAX_PAGES, MAX_TEXT, MAX_SECONDS = 25, 60_000, 20.0
+MAX_UNPACKED, MAX_READ_SECONDS = 2_000_000, 5.0
 
 KINDS: tuple[tuple[str, str, str], ...] = (
     # (kind, name shown, words that name it); the first match in the head of the document wins
@@ -47,14 +49,27 @@ _AT_MOST = re.compile(r"\bmax|at\s+most|up\s+to|≤|<|below|moisture|impurit|for
 
 def pdf_text(data: bytes) -> str | None:
     """The text of a PDF; empty for a scan, None when the file cannot be opened."""
-    from pypdf import PdfReader
+    from pypdf import PdfReader, filters
+    # A few kilobytes can unpack into work for minutes: no part may unpack beyond MAX_UNPACKED, and the
+    # reading itself stops after MAX_READ_SECONDS (nested parts included). Such a file goes to a person.
+    filters.ZLIB_MAX_OUTPUT_LENGTH = min(filters.ZLIB_MAX_OUTPUT_LENGTH or MAX_UNPACKED, MAX_UNPACKED)
+    until = time.monotonic() + MAX_READ_SECONDS
+
+    def in_time(*_: Any) -> None:
+        if time.monotonic() > until:
+            raise TimeoutError("too much work in one file")
     try:
         reader = PdfReader(io.BytesIO(data), strict=False)
         if reader.is_encrypted and not reader.decrypt(""):
             return None
         parts: list[str] = []
         for page in reader.pages[:MAX_PAGES]:
-            parts.append(page.extract_text() or "")
+            in_time()
+            contents = page.get_contents()
+            if contents is not None and len(contents.get_data()) > MAX_UNPACKED:
+                return None
+            parts.append(page.extract_text(visitor_operand_before=in_time) or "")
+            in_time()  # pypdf swallows the stop inside a nested part
             if sum(map(len, parts)) > MAX_TEXT:
                 break
     except Exception as exc:  # noqa: BLE001 - any broken file is "cannot be opened"

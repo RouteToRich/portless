@@ -82,6 +82,15 @@ def _voyage(events: list[dict[str, Any]]) -> list[dict[str, str]]:
     return out
 
 
+def _released(deal: Any) -> dict[str, str] | None:
+    """How the buyer gets the bill of lading, once we handed it over."""
+    h = getattr(deal, "bl_handover", None) or {}
+    if not h.get("form"):
+        return None
+    return {"form": h["form"], "sent": day(h.get("sent_on")), "courier": h.get("courier") or "", "tracking": h.get("tracking") or "",
+            "received": day(h.get("received_on"))}
+
+
 def _product(deal: Any) -> str:
     """The product in the reader's language when staff entered that name in the catalogue."""
     from shared import catalogue
@@ -202,7 +211,7 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         v["shipment"] = {
             "carrier": freight.carrier or freight.provider.title(), "vessel": freight.vessel, "from": freight.origin_port,
             "to": freight.destination_port, "etd": day(freight.etd), "eta": day(freight.eta),
-            "bill_of_lading": freight.transport_document_reference, "delivered": day(freight.delivered_at),
+            "bill_of_lading": freight.transport_document_reference, "released": _released(deal), "delivered": day(freight.delivered_at),
             "containers": [c.get("equipment_reference") for c in freight.containers if c.get("equipment_reference")]
             or ([freight.container_number] if freight.container_number else []),
             "events": _voyage(freight.tracking_events)}

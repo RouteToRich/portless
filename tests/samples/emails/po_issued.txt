@@ -1,0 +1,36 @@
+Subject: Purchase Order PO-1 — deal D-1
+
+Dear Cauvery Mills team,
+
+We are pleased to confirm the order. Please find the Purchase Order details below.
+
+  Purchase Order   : PO-1
+  Product (HS)     : 10063020
+  Quantity         : 20 MT
+  Unit price       : INR 96,000 (USD 1,000.00) / MT (FOB)
+  Total value      : INR 1,920,000 (USD 20,000.00)
+  Port of loading  : Tuticorin
+  Delivery by      : 2027-04-05
+  Payment terms    : From escrow, in stages
+  Quality spec     : Broken max 5%
+  Packing          : 25 kg PP bags (checked by the inspector)
+  Document         : https://drive.example/po
+
+INR figures are at 96.00 INR per USD for your reference; the Purchase Order and the payments are in USD.
+
+Please reply to:
+  1. acknowledge this Purchase Order,
+  2. tell us the date the goods will be 100% produced and at least 80% packed (for example "ready for inspection on 15 December 2026"), and
+  3. send us the full address of the facility where the goods are produced and will be inspected (street, town and PIN code) — the inspector is booked for that address.
+
+We book the independent pre-shipment inspection for that date — the agency needs 2 working days' notice — and share the inspector's details with you. The inspector also supervises the container stuffing and seals the container.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

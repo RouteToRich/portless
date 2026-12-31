@@ -535,8 +535,8 @@ class TestWiring:
         assert resolve_gate("SUBMIT_VGM").level == resolve_gate("APPROVE_TRANSPORT_DOCUMENT").level == "L0"
 
     def test_auth_lets_the_carrier_webhook_through_to_its_token_check(self):
-        from shared.auth.middleware import _PROVIDER_WEBHOOK_PATH_SUFFIXES
-        assert "/shield-link/carrier/maersk/webhook" in _PROVIDER_WEBHOOK_PATH_SUFFIXES
+        from shared.auth.middleware import _PROVIDER_WEBHOOK_PATHS
+        assert "/shield-link/carrier/maersk/webhook" in _PROVIDER_WEBHOOK_PATHS
 
     def test_basic_token_form_is_what_the_simulator_expects(self):
         assert base64

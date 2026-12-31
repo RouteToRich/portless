@@ -1,0 +1,29 @@
+Subject: Escrow funding instructions — deal D-1
+
+Dear Gulf Staples team,
+
+Thank you for accepting Proforma Invoice PI-1. A neutral escrow has been opened with Tazapay for this order.
+
+  Escrow provider  : Tazapay
+  Escrow reference : ESC-1 (Tazapay ref TZ-9)
+  Amount to fund   : USD 25,000.00
+  Payment link     : https://pay.example/1
+  Pay by           : card, bank transfer or local payment methods on Tazapay's checkout page
+
+  Staged release schedule:
+    • 30% when the purchase order is placed with the manufacturer (production advance)
+    • 40% when the independent pre-shipment inspection passes
+    • 20% when the goods arrive at the destination port
+    • 10% when you accept the goods after delivery
+
+Funds are held by Tazapay — never by us. Tazapay pays each stage out only after it has checked our documents for that stage (purchase order, inspection report, bill of lading); the last stage waits for your acceptance of the goods. Production starts as soon as the escrow is funded.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

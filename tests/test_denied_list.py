@@ -14,6 +14,7 @@ Bad Exports LLP,,Mumbai,DEL-2025-21,2025-09-12
 @pytest.fixture(autouse=True)
 def _mem(monkeypatch):
     monkeypatch.setattr(dl, "_collection", lambda: None)
+    monkeypatch.setattr(dl, "_iec_collection", lambda: None)
     dl.reset_for_tests()
     yield
     dl.reset_for_tests()
@@ -65,3 +66,19 @@ async def test_compliance_reviews_without_a_list_and_blocks_on_an_iec_match(monk
     monkeypatch.setenv("COMPLIANCE_DGFT_LIST", "allow")
     dl.reset_for_tests()
     assert await compliance.check_supplier_record(deal) == []
+
+
+async def test_a_recorded_look_up_decides_for_its_code(monkeypatch):
+    with pytest.raises(ValueError):
+        await dl.record_iec("123", denied=False, by="co")
+    await dl.record_iec("0400-099999", denied=False, by="co")
+    out = await dl.check("Any Mill", "0400099999")
+    assert out["on_denied_list"] is False and "unchecked" not in out and out["looked_up_at"]
+    assert (await dl.check("Any Mill", "0400000001"))["unchecked"] is True  # another code is still open
+    dl._iec_memory["0400099999"]["looked_up_at"] = "2020-01-01T00:00:00+00:00"
+    assert (await dl.check("Any Mill", "0400099999"))["unchecked"] is True  # too old
+    monkeypatch.setenv("DGFT_IEC_MAX_AGE_DAYS", "x")
+    await dl.record_iec("0400099999", denied=True, by="co", note="DEL-9")
+    dl._iec_memory["0400099999"]["looked_up_at"] = "2020-01-01T00:00:00+00:00"
+    bad = await dl.check("Any Mill", "0400099999")  # a denied answer never expires
+    assert bad["on_denied_list"] and bad["match"] == {"by": "iec", "name": "Any Mill", "order_ref": "DEL-9"}

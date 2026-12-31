@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+import services.escrow_guard.service  # noqa: F401 — loaded before a test replaces its repository, or it keeps the replacement
 from shared.domain.events import DomainEvent, EventTopic
 from shared.orchestration import autonomy_policy as ap
 from shared.orchestration import continuations as c

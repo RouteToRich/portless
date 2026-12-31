@@ -717,7 +717,7 @@ def draft_indicative(deal: Any, cand: Any, pair: PairScore, low: float, high: fl
         f"included.{lead}\n\n"
         "Your payment is protected throughout: you pay into a neutral escrow account, not to us. A "
         "production advance is released when the order is placed, and the balance only after the "
-        "inspection passes, the goods clear customs and you accept them.\n\n"
+        "inspection passes, the goods arrive and you accept them.\n\n"
         "Does this range work for you? If you have a target price, please let me know and I will see how "
         f"close we can come. This indicative price is valid until {offer_valid_until(pair):%d %B %Y}; a firm "
         "proforma invoice follows as soon as you confirm the grade, quantity and destination port."

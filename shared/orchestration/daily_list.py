@@ -26,7 +26,7 @@ Answer = Literal["approve", "look", "reply", "retry", "do"]
 class Item(BaseModel):
     id: str
     kind: str
-    """approval | failed_action | problem | prospect | file | buyer_request | standing_order | agreement | registration"""
+    """approval | failed_action | problem | prospect | file | buyer_request | standing_order | agreement | paper | registration"""
     title: str
     why: str = ""
     deal_id: str | None = None
@@ -226,6 +226,18 @@ async def _repeating(book: _Book, now: datetime) -> list[Item]:
     return out
 
 
+async def _papers(book: _Book, now: datetime) -> list[Item]:
+    """Papers of ships at sea: the insurer told before it leaves, the bill of lading with the buyer before it arrives."""
+    from shared.orchestration import bill_of_lading
+    out = []
+    for deal in [d for d in book.deals.values() if _status(d.status) in ("IN_TRANSIT", "CLEARED")]:
+        for n in await bill_of_lading.open_papers(deal, now):
+            out.append(Item(id=f"{deal.deal_id}:{n['paper']}", kind="paper", deal_id=deal.deal_id, title=n["title"], why=n["why"],
+                            money_usd=await book.worth(deal.deal_id), answer="do" if n["ready"] else "look", suggestion=n["do"],
+                            path=f"/deals/{deal.deal_id}"))
+    return out
+
+
 async def _registrations(book: _Book, now: datetime) -> list[Item]:
     from shared import registrations
     out = []
@@ -246,7 +258,7 @@ async def _registrations(book: _Book, now: datetime) -> list[Item]:
 
 
 _SOURCES: tuple[Callable[[_Book, datetime], Awaitable[list[Item]]], ...] = (
-    _approvals, _failed, _problems, _files, _requests, _repeating, _prospects, _registrations)
+    _approvals, _failed, _problems, _files, _requests, _papers, _repeating, _prospects, _registrations)
 
 
 async def build(now: datetime | None = None) -> dict[str, Any]:

@@ -198,6 +198,9 @@ def _timeline_from(data: dict[str, Any]) -> list[dict[str, Any]]:
         if getattr(o, "last_milestone", None):
             events.append(_ev(o.last_milestone_at, "operations", f"Carrier milestone: {o.last_milestone}",
                               detail=getattr(o, "last_milestone_source", None), ref=o.ext_ref or o.tpo_id, source="shield_link"))
+    given = getattr(deal, "bl_handover", None) or {}
+    events.append(_ev(given.get("recorded_at"), "operations", f"Bill of lading handed over ({str(given.get('form')).replace('_', ' ')})",
+                      detail=" ".join(x for x in (given.get("courier"), given.get("tracking")) if x) or None, actor=given.get("by"), source="deals"))
     hold = data.get("hold")
     if hold:
         events.append(_ev(hold.created_at, "money", f"Escrow opened with {hold.provider} ({hold.amount:,.2f} {hold.currency})", ref=hold.escrow_id, source="escrow"))
@@ -341,6 +344,10 @@ async def _controls(deal: Any, warnings: list[str]) -> dict[str, Any]:
         from shared.orchestration import fx_book
         return await fx_book.summary(deal_id)
 
+    async def shipping_papers():
+        from shared.orchestration import export_certs
+        return {**await export_certs.status(deal), "bill_of_lading_handover": getattr(deal, "bl_handover", None) or None}
+
     async def charged():
         from shared.orchestration import chargebacks
         return await chargebacks.listed(deal_id)
@@ -352,6 +359,7 @@ async def _controls(deal: Any, warnings: list[str]) -> dict[str, Any]:
     await section("fees", fees)
     await section("fx", fx)
     await section("chargebacks", charged)
+    await section("shipping_papers", shipping_papers)
     return out
 
 

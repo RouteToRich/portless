@@ -293,6 +293,26 @@ def _tpl_bill_of_lading(ctx: dict[str, Any]) -> tuple[str, str]:
     return subject, body
 
 
+def _tpl_bill_released(ctx: dict[str, Any]) -> tuple[str, str]:
+    """The buyer may collect the goods: how the bill of lading reaches it."""
+    h = ctx["handover"]
+    subject = f"Bill of lading {ctx.get('bl_number')} released to you — deal {ctx['deal_id']}"
+    if h["form"] == "original":
+        how = (f"We sent you {h.get('originals') or 3} original bill(s) of lading by {h.get('courier')}, "
+               f"tracking number {h.get('tracking')}, on {h['sent_on']}. The carrier hands over the goods against one "
+               "signed original, so please keep them safe.")
+    elif h["form"] == "telex_release":
+        how = ("We gave the originals back to the carrier, which releases the goods to you at the port of arrival "
+               "without paper (telex release). No original will be sent.")
+    else:
+        how = "The shipment travels on a sea waybill: the carrier hands the goods to you as the named consignee, no original is needed."
+    body = (f"{_dear(ctx.get('buyer_name'))},\n\n{how}\n\n"
+            f"  Bill of lading   : {ctx.get('bl_number')}\n\n"
+            "Please ask your customs agent to prepare the import clearance now, so the container does not wait at the port."
+            + _signature())
+    return subject, body
+
+
 def _tpl_po_issued(ctx: dict[str, Any]) -> tuple[str, str]:
     po = ctx["po"]
     subject = f"Purchase Order {po.po_id} — deal {ctx['deal_id']}"
@@ -480,10 +500,14 @@ def _tpl_freight_booked(ctx: dict[str, Any]) -> tuple[str, str]:
 
 
 def _tpl_cargo_cleared(ctx: dict[str, Any]) -> tuple[str, str]:
-    subject = f"Cargo cleared — deal {ctx['deal_id']}"
+    cleared = ctx.get("milestone") == "CLEARED"
+    subject = f"Cargo {'cleared' if cleared else 'arrived'} — deal {ctx['deal_id']}"
     body = (
         f"{_dear(ctx.get('buyer_name'))},\n\n"
-        "Your cargo has cleared customs at destination. The complete document pack for this "
+        + ("Your cargo has cleared customs at destination." if cleared else
+           "Your cargo has arrived at the port of destination. Please clear it through customs and collect it "
+           "before the carrier's free days end.")
+        + " The complete document pack for this "
         "shipment (commercial invoice, packing list, certificate of origin and shipping bill) "
         "is available on request.\n\n"
         "Please inspect the goods on receipt. Unless a dispute is raised within the "
@@ -735,7 +759,7 @@ def _tpl_qc_failed(ctx: dict[str, Any]) -> tuple[str, str]:
 _TRANCHE_STAGE = {
     "PO_ISSUED": "the production advance (order placed with the supplier)",
     "QC_PASSED": "the stage released on a clean independent inspection",
-    "CLEARED": "the stage released on shipping and customs clearance",
+    "CLEARED": "the stage released when the goods arrive at the destination port",
     "ACCEPTED": "the final stage (acceptance of the goods)",
 }
 
@@ -850,6 +874,7 @@ _TEMPLATES = {
     "order_confirmed_supplier": _tpl_order_confirmed_supplier,
     "inspection_phase": _tpl_inspection_phase,
     "bill_of_lading": _tpl_bill_of_lading,
+    "bill_released": _tpl_bill_released,
     "po_issued": _tpl_po_issued,
     "qc_readiness_request": _tpl_qc_readiness_request,
     "facility_address_request": _tpl_facility_address_request,
@@ -1141,6 +1166,11 @@ async def notify_bill_of_lading(deal: Any, payload: dict[str, Any]) -> str | Non
                               {**payload, "buyer_name": _party_name(deal, "buyer")}, deal=deal)
 
 
+async def notify_bill_released(deal: Any, bl_number: str, handover: dict[str, Any]) -> str | None:
+    return await notify_party(deal.deal_id, "buyer", "bill_released",
+                              {"bl_number": bl_number, "handover": handover, "buyer_name": _party_name(deal, "buyer")}, deal=deal)
+
+
 async def notify_po_issued(deal: Any, po: Any) -> str | None:
     return await notify_party(
         deal.deal_id, "supplier", "po_issued",
@@ -1407,6 +1437,7 @@ NOTICE_LABELS: dict[str, tuple[str, str]] = {
     "order_confirmed_supplier": ("Order confirmed — full plan", "PI_ACCEPTED"),
     "inspection_phase": ("Inspection phase result", "—"),
     "bill_of_lading": ("Bill of lading issued", "IN_TRANSIT"),
+    "bill_released": ("Bill of lading released to the buyer", "IN_TRANSIT"),
     "escrow_reminder": ("Escrow funding reminder", "ESCROW_PENDING"),
     "funding_shortfall": ("Escrow partially funded", "ESCROW_PENDING"),
     "escrow_funded": ("Payment received in escrow", "ESCROW_FUNDED"),
@@ -1422,7 +1453,7 @@ NOTICE_LABELS: dict[str, tuple[str, str]] = {
     "qc_failed": ("Inspection did not pass", "QC_FAILED"),
     "qc_rework_notice": ("Rework + re-inspection", "DISPUTE"),
     "freight_booked": ("Shipment booked", "IN_TRANSIT"),
-    "cargo_cleared": ("Cargo cleared customs", "CLEARED"),
+    "cargo_cleared": ("Cargo arrived", "CLEARED"),
     "goods_delivered": ("Goods delivered", "CLEARED"),
     "inspection_window_open": ("Acceptance window open", "CLEARED"),
     "free_days_warning": ("Container free days warning", "CLEARED"),

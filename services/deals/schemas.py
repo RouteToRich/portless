@@ -373,6 +373,8 @@ class DealRecord(Remembering):
     buyer_permits: dict[str, dict[str, Any]] = Field(default_factory=dict)
     """Import permits the buyer holds (name → number, valid until, who recorded it); the PI waits for
     the ones the catalogue marks ``buyer:`` (compliance ``buyer_import_permit_missing``)."""
+    bl_handover: dict[str, Any] = Field(default_factory=dict)
+    """How the bill of lading reaches the buyer (bill_of_lading.py): form, courier, sent and received dates."""
     insurance: dict[str, Any] = Field(default_factory=dict)
     """Cargo insurance (cargo_insurance.py): the per-shipment ``declaration`` (certificate number)
     and ``claims`` (opened → notified → surveyed → filed → settled / rejected)."""

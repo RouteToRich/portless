@@ -151,7 +151,8 @@ def test_supplier_reply_while_buyer_owes_one_goes_back_to_the_supplier():
 
 def test_cargo_cleared_never_prints_none():
     _s, body = nf._tpl_cargo_cleared({"deal_id": "D1", "buyer_name": "Gulf LLC", "milestone": None})
-    assert "None" not in body and "cleared customs at destination" in body
+    assert "None" not in body and "arrived at the port of destination" in body and "cleared" not in body
+    assert "cleared customs at destination" in nf._tpl_cargo_cleared({"deal_id": "D1", "milestone": "CLEARED"})[1]
 
 
 def test_escrow_schedule_is_in_words_not_codes():

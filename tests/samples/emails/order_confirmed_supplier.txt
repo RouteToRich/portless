@@ -1,0 +1,41 @@
+Subject: Order confirmed — Basmati rice · 20 MT · deal D-1
+
+Dear Cauvery Mills team,
+
+Thank you for confirming. The order is now confirmed on our side too — here is the full plan.
+
+ORDER
+  Product          : Basmati rice (HS 10063020)
+  Quantity         : 20 MT
+  Price            : INR 96,000 (USD 1,000.00) / MT FOB Tuticorin
+  Packing          : 25 kg PP bags
+  Purchase order   : issued as soon as the buyer's payment is secured in escrow (within days)
+
+INSPECTION AT YOUR FACILITY
+    • During Production Inspection (DUPRO) by QIMA — while the goods are in production (about a third produced)
+    • Pre-Shipment Inspection (PSI) by QIMA — when the goods are fully produced and packed, with supervised loading and sealing
+  Please tell us your goods-ready date when you acknowledge the PO; the inspector also supervises
+  the container stuffing and fixes the seal.
+
+SHIPPING
+  PortLess books the container with Maersk; the empty container is released to you
+  for stuffing under the inspector's supervision. You deliver FOB at the port of loading.
+
+PAYMENT TO YOU
+  Paid from the escrow in stages as the trade advances — production advance after the PO, then
+  after the inspection passes and the shipment clears; the last share once the buyer accepts the goods.
+
+DOCUMENTS WE NEED FROM YOU
+  Tax invoice (GST), packing list, mill / test certificate if any, and the goods-ready date.
+
+Reply to this e-mail for anything about the order — it reaches the trade desk handling it.
+
+Kind regards,
+
+Asha Example
+Trade Manager
+PortLess Trade Solutions Pvt Ltd
+Merchant exporter, India
+IEC 0412345678 | GSTIN 33AAACP1234Q1Z5
+desk@portless.example | portless.example
+4th Floor, 1 Anna Salai, Chennai 600002

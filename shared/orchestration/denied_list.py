@@ -1,6 +1,9 @@
 """DGFT denied-entity list (DEF-17): the real list, not a stub that always says "not denied".
 
-DGFT publishes the list as a document (dgft.gov.in → Denied Entity List), not an API. Staff
+DGFT no longer publishes the list as a file (looked for on 2026-12-31): its website shows the
+denied status of one exporter code at a time ("View Any IEC", behind a captcha, so a person looks).
+``record_iec`` keeps that answer for ``DGFT_IEC_MAX_AGE_DAYS`` (30) and it decides for that code. Who
+still has a copy of the list can upload it as CSV: staff
 upload a CSV copy (``PUT /deals/compliance/dgft-denied``: columns ``name, iec, address,
 order_ref, notified_on``; a header row is required) — it replaces the stored list and records
 who loaded it and when. ``check(name, iec)`` matches:
@@ -26,6 +29,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _memory: dict[str, Any] = {"entries": [], "meta": None}
+_iec_memory: dict[str, dict[str, Any]] = {}
 # Only legal forms are dropped: words like "Exports" or "Traders" are part of the name.
 _SUFFIX = re.compile(r"\b(m/s|messrs|private|pvt|limited|ltd|llp|llc|co|company|corp|corporation|inc)\b", re.I)
 
@@ -46,6 +50,45 @@ def _collection() -> Any:
         return collection("dgft_denied_entities")
     except Exception:  # noqa: BLE001
         return None
+
+
+def _iec_collection() -> Any:
+    try:
+        from shared.mongo import collection
+        return collection("dgft_iec_status")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def record_iec(iec: str, *, denied: bool, by: str, note: str | None = None) -> dict[str, Any]:
+    """What DGFT's website said about one exporter code today."""
+    code = _norm_iec(iec)
+    if len(code) != 10:
+        raise ValueError("an exporter code (IEC) has 10 characters")
+    row = {"iec": code, "denied": bool(denied), "note": (note or "").strip()[:300] or None, "looked_up_by": by,
+           "looked_up_at": datetime.now(timezone.utc).isoformat()}
+    col = _iec_collection()
+    if col is None:
+        _iec_memory[code] = row
+    else:
+        await col.replace_one({"_id": code}, {"_id": code, **row}, upsert=True)
+    return row
+
+
+async def _looked_up(code: str) -> dict[str, Any] | None:
+    """The recorded answer while it is young enough. A denied one never expires: only a new look clears it."""
+    if not code:
+        return None
+    col = _iec_collection()
+    row = _iec_memory.get(code) if col is None else await col.find_one({"_id": code})
+    if row is None:
+        return None
+    try:
+        max_age = float(os.getenv("DGFT_IEC_MAX_AGE_DAYS", "") or 30)
+    except ValueError:
+        max_age = 30.0
+    age = _age_days({"loaded_at": row["looked_up_at"]})
+    return row if row["denied"] or age is not None and age <= max_age else None
 
 
 def parse_csv(text: str) -> list[dict[str, Any]]:
@@ -123,10 +166,16 @@ async def check(name: str | None = None, iec: str | None = None) -> dict[str, An
     out: dict[str, Any] = {"on_denied_list": False, "match": None, "list_loaded": st["loaded"],
                            "list_age_days": st["age_days"], "list_stale": st["stale"],
                            "checked_at": datetime.now(timezone.utc).isoformat()}
+    want_iec, want_name = _norm_iec(iec), _norm_name(name)
+    seen = await _looked_up(want_iec)
+    if seen is not None:
+        out.update(looked_up_at=seen["looked_up_at"], list_stale=False)
+        if seen["denied"]:
+            out.update(on_denied_list=True, match={"by": "iec", "name": name, "order_ref": seen["note"]})
+        return out
     if not meta:
         out.update(unchecked=True, note="no DGFT denied list loaded — PUT /deals/compliance/dgft-denied")
         return out
-    want_iec, want_name = _norm_iec(iec), _norm_name(name)
     for e in entries:
         if want_iec and e.get("iec") and e["iec"] == want_iec:
             out.update(on_denied_list=True, match={"by": "iec", "name": e.get("name"), "order_ref": e.get("order_ref")})
@@ -142,3 +191,4 @@ async def check(name: str | None = None, iec: str | None = None) -> dict[str, An
 
 def reset_for_tests() -> None:
     _memory["entries"], _memory["meta"] = [], None
+    _iec_memory.clear()
