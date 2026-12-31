@@ -31,7 +31,7 @@ async def test_the_timer_starts_both_jobs_and_does_not_wait(monkeypatch):
             raise httpx.ReadTimeout("still at work")
         return httpx.Response(200, json={"done": True})
     out = await timer.start("host.invalid", "KEY", transport=httpx.MockTransport(answer))
-    assert out == {"ok": True, "jobs": {"/scheduled/watchers": "started", "/trade-min/scheduled/run": "done"}}
+    assert out["ok"] and out["done"] and out["jobs"] == {"/scheduled/watchers": "started", "/trade-min/scheduled/run": "done"}
     assert sorted(seen) == [("https://own.invalid/scheduled/watchers", "Bearer KEY"), ("https://own.invalid/trade-min/scheduled/run", "Bearer KEY")]
 
 

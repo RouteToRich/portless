@@ -10,6 +10,11 @@ on:
   schedule:
     - cron: "4 */2 * * *"
   workflow_dispatch:
+    inputs:
+      address:
+        description: "What to call; /scheduled/timer tries the address the cron service uses"
+        type: choice
+        options: ["/scheduled/watchers", "/scheduled/timer"]
 
 permissions:
   contents: read
@@ -27,4 +32,4 @@ jobs:
       PORTLESS_BACKEND_URL: ${{ vars.PORTLESS_BACKEND_URL || 'https://portless-five.vercel.app' }}
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -u scripts/run_scheduled_scans.py /scheduled/watchers
+      - run: python3 -u scripts/run_scheduled_scans.py "${{ inputs.address || '/scheduled/watchers' }}"

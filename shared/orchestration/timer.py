@@ -46,4 +46,5 @@ async def start(host: str, token: str, *, transport: Any = None) -> dict[str, An
     async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=HANDOVER_SECONDS), transport=transport) as client:
         answers = await asyncio.gather(*(_start(client, base + path, token) for path in JOBS))
     jobs = dict(zip(JOBS, answers, strict=True))
-    return {"ok": all(a in ("started", "done") for a in answers), "jobs": jobs}
+    return {"ok": all(a in ("started", "done") for a in answers), "done": True, "job": "timer",
+            "detail": ", ".join(f"{k}: {v}" for k, v in jobs.items()), "jobs": jobs}
