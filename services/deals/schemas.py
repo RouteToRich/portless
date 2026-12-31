@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from shared.domain.enums import AutonomyLevel, DealStatus, EscrowStatus, FreightStatus, QcStatus
 from shared.domain.models import Party
+from shared.record_merge import Remembering
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +285,7 @@ class StatusHistoryEntry(BaseModel):
 # Core deal document (MongoDB + API response)
 # ---------------------------------------------------------------------------
 
-class DealRecord(BaseModel):
+class DealRecord(Remembering):
     """Full Deals-service document — owned by this service, stored in MongoDB.
 
     This is a richer superset of the thin ``shared.domain.models.Deal`` DTO:

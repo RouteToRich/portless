@@ -2377,8 +2377,12 @@ async def check_reconciliation() -> int:
     now = datetime.now(timezone.utc)
     flagged = 0
     for hold in await repo.list_holds():
-        _, issues = _ledger_issues(hold)
-        issues = issues + _payout_issues(hold, await repo.list_payouts_by_deal(hold.deal_id))
+        # Payouts first, then the escrow again: a stage released since the list was read is money the
+        # payouts already rest on, and an older copy would report a breach that does not exist.
+        payouts = await repo.list_payouts_by_deal(hold.deal_id)
+        if _ledger_issues(hold)[1] or _payout_issues(hold, payouts):
+            hold = await repo.get_hold(hold.escrow_id) or hold
+        issues = _ledger_issues(hold)[1] + _payout_issues(hold, payouts)
         if issues and not hold.reconciliation_flagged:
             await repo.save_hold(hold.model_copy(update={
                 "reconciliation_flagged": True, "updated_at": now,

@@ -45,7 +45,7 @@ make up    # docker compose up --build
 make down
 
 # Tests
-pytest -q                                 # full suite (6604 pass, ~3 min in 6 parallel parts)
+pytest -q                                 # full suite (6619 pass, ~3 min in 6 parallel parts)
 pytest -q --cov=agents --cov=services --cov=shared --cov=app --cov-branch --cov-report=term  # 92.0% line + branch without services/automation; money modules + safety.py + 2026-11-19 modules at 100% (2026-11-19)
 pytest tests/test_health.py -q            # smoke: every service boots + /health 200
 pytest -m smoke -q                        # markers by file (tests/markers.py): smoke · money · unit · integration · slow · regression
@@ -209,6 +209,7 @@ pytest tests/test_deals_http_and_callbacks.py  # tenancy, deal routes, every sag
 pytest tests/test_continuations_safety.py # kill switch and replay on every event handler
 pytest tests/test_repositories_contract.py # every repository: in-memory and Mongo obey one contract; backend selection
 pytest tests/test_routes_and_clients.py   # every route's status codes; every REST client's calls
+pytest tests/test_record_merge.py        # a save writes only what its caller changed: an old copy never takes back a released stage or a deal status
 pytest tests/test_event_store.py         # event store: a crash at each step, replay, give-up, records ahead of their status
 pytest tests/test_timer_and_partners.py  # one timer address, what the GitHub checks may read, SSE poll answer, customs agents / forwarders page
 pytest tests/test_connectors_and_imap.py  # freight, customs, regulatory connectors; IMAP poller; LLM tracking
@@ -375,6 +376,8 @@ Each service implements a `Protocol` with two concrete backends:
 - `MongoXxxRepository` â€” Motor + Atlas; activated when URI is set.
 
 `init_repository()` selects at startup; `get_repository()` returns the active instance.
+
+**Concurrent saves** (`shared/record_merge.py`): `EscrowHoldRecord` and `DealRecord` remember how they looked when read; `save_hold` / `save` write only the changed fields onto the current document (escrow: revision check, a RELEASED stage never goes back, a payout read twice is counted once). Always start from a record the repository returned and use `model_copy`; a freshly built record is written whole.
 
 **Crash-safety pattern:** all create operations write a `PENDING` record to the repository *before* calling the external connector. A crash during the connector call leaves an audit trace rather than a silent hole.
 

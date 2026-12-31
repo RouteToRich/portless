@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
+
+from shared.record_merge import changes, remember
 
 from .config import settings
 from .schemas import EscrowHoldRecord, PayoutRecord
@@ -20,8 +22,57 @@ logger = logging.getLogger(__name__)
 _repository: "EscrowGuardRepository | None" = None
 _motor_client = None
 
+SAVE_TRIES = 8
+
 CLAIM_LIFE = timedelta(minutes=15)
 """A release takes seconds; an older claim is from one the host cut off."""
+
+
+class EscrowSaveConflict(RuntimeError):
+    """The escrow kept changing while it was saved; nothing was written."""
+
+
+def merge_hold(hold: EscrowHoldRecord, current: dict[str, Any]) -> dict[str, Any]:
+    """What to store: ``current`` (the escrow as it stands) with only this caller's changes on top.
+
+    A stage somebody else booked as released stays released, and its amount and fee are counted once
+    when two readers of the provider book the same payout."""
+    diff = changes(hold)
+    if diff is None:
+        return hold.model_dump(mode="json")
+    base = hold._as_read or {}
+    out = dict(current)
+    booked_already = False
+    if "tranches" in diff:
+        mine = diff.pop("tranches")
+        before = {t["tranche_id"]: t for t in base.get("tranches") or []}
+        stored = {t["tranche_id"]: t for t in current.get("tranches") or []}
+        if [t["tranche_id"] for t in mine] == list(stored):
+            merged = []
+            for t in mine:
+                was, now = before.get(t["tranche_id"], {}), stored[t["tranche_id"]]
+                own = {k: v for k, v in t.items() if k not in was or v != was[k]}
+                if own and now.get("status") == "RELEASED" and was.get("status") != "RELEASED":
+                    booked_already = booked_already or own.get("status") == "RELEASED"
+                    own = {}
+                merged.append({**now, **own})
+            out["tranches"] = merged
+        else:
+            out["tranches"] = mine
+    for k in ("released_total", "fees_total", "refunded_total"):
+        if k in diff:
+            new = diff.pop(k)
+            if k == "refunded_total" or not booked_already:
+                out[k] = round(float(current.get(k) or 0) + float(new or 0) - float(base.get(k) or 0), 2)
+    if "processed_events" in diff:
+        have = list(current.get("processed_events") or [])
+        out["processed_events"] = have + [e for e in diff.pop("processed_events") if e not in have]
+    if "provider_payload" in diff:
+        was = base.get("provider_payload") or {}
+        out["provider_payload"] = {**(current.get("provider_payload") or {}),
+                                   **{k: v for k, v in diff.pop("provider_payload").items() if k not in was or v != was[k]}}
+    out.update(diff)
+    return out
 
 
 @runtime_checkable
@@ -52,7 +103,12 @@ class InMemoryEscrowGuardRepository:
 
     # -- holds ----------------------------------------------------------------
     async def save_hold(self, hold: EscrowHoldRecord) -> None:
-        self._holds[hold.escrow_id] = hold
+        current = self._holds.get(hold.escrow_id)
+        stored = hold
+        if current is not None and current is not hold:
+            stored = EscrowHoldRecord(**merge_hold(hold, current.model_dump(mode="json")))
+        self._holds[hold.escrow_id] = remember(stored)
+        remember(hold)
 
     async def get_hold(self, escrow_id: str) -> EscrowHoldRecord | None:
         return self._holds.get(escrow_id)
@@ -88,7 +144,7 @@ class InMemoryEscrowGuardRepository:
                     return False
                 tranches = list(hold.tranches)
                 tranches[i] = t.model_copy(update={"claim": token, "claim_at": now})
-                self._holds[escrow_id] = hold.model_copy(update={"tranches": tranches})
+                self._holds[escrow_id] = remember(hold.model_copy(update={"tranches": tranches}))
                 return True
         return False
 
@@ -98,7 +154,7 @@ class InMemoryEscrowGuardRepository:
             return
         tranches = [t.model_copy(update={"claim": None}) if t.tranche_id == tranche_id and t.claim == token else t
                     for t in hold.tranches]
-        self._holds[escrow_id] = hold.model_copy(update={"tranches": tranches})
+        self._holds[escrow_id] = remember(hold.model_copy(update={"tranches": tranches}))
 
     # -- payouts --------------------------------------------------------------
     async def save_payout(self, payout: PayoutRecord) -> None:
@@ -133,42 +189,54 @@ class MongoEscrowGuardRepository:
 
     # -- holds ----------------------------------------------------------------
     async def save_hold(self, hold: EscrowHoldRecord) -> None:
-        doc = hold.model_dump(mode="json")
-        await self._holds.replace_one({"escrow_id": hold.escrow_id}, doc, upsert=True)
+        for _ in range(SAVE_TRIES):
+            current = await self._holds.find_one({"escrow_id": hold.escrow_id})
+            if current is None:
+                doc = {**hold.model_dump(mode="json"), "rev": 1}
+                await self._holds.replace_one({"escrow_id": hold.escrow_id}, doc, upsert=True)
+                break
+            _id, rev = current.pop("_id", None), current.pop("rev", None)
+            doc = {**merge_hold(hold, current), "rev": (rev or 0) + 1}
+            res = await self._holds.replace_one({"_id": _id, "rev": rev}, doc)  # somebody saved in between: again
+            if res.matched_count:
+                break
+        else:
+            raise EscrowSaveConflict(f"escrow {hold.escrow_id} kept changing while it was saved")
+        remember(hold)
 
     async def get_hold(self, escrow_id: str) -> EscrowHoldRecord | None:
         doc = await self._holds.find_one({"escrow_id": escrow_id})
         if not doc:
             return None
         doc.pop("_id", None)
-        return EscrowHoldRecord(**doc)
+        return remember(EscrowHoldRecord(**doc))
 
     async def get_hold_by_deal(self, deal_id: str) -> EscrowHoldRecord | None:
         doc = await self._holds.find_one({"deal_id": deal_id}, sort=[("created_at", -1)])
         if not doc:
             return None
         doc.pop("_id", None)
-        return EscrowHoldRecord(**doc)
+        return remember(EscrowHoldRecord(**doc))
 
     async def get_hold_by_ext_ref(self, ext_ref: str) -> EscrowHoldRecord | None:
         doc = await self._holds.find_one({"ext_ref": ext_ref})
         if not doc:
             return None
         doc.pop("_id", None)
-        return EscrowHoldRecord(**doc)
+        return remember(EscrowHoldRecord(**doc))
 
     async def get_hold_by_idempotency_key(self, key: str) -> EscrowHoldRecord | None:
         doc = await self._holds.find_one({"idempotency_key": key})
         if not doc:
             return None
         doc.pop("_id", None)
-        return EscrowHoldRecord(**doc)
+        return remember(EscrowHoldRecord(**doc))
 
     async def list_holds(self) -> list[EscrowHoldRecord]:
         results = []
         async for doc in self._holds.find({}):
             doc.pop("_id", None)
-            results.append(EscrowHoldRecord(**doc))
+            results.append(remember(EscrowHoldRecord(**doc)))
         return results
 
     async def claim_tranche(self, escrow_id: str, tranche_id: str, token: str) -> bool:
@@ -177,20 +245,20 @@ class MongoEscrowGuardRepository:
         res = await self._holds.update_one(
             {"escrow_id": escrow_id,
              "tranches": {"$elemMatch": {"tranche_id": tranche_id, "status": "PENDING", "claim": None}}},
-            {"$set": {"tranches.$.claim": token, "tranches.$.claim_at": now.isoformat()}},
+            {"$set": {"tranches.$.claim": token, "tranches.$.claim_at": now.isoformat()}, "$inc": {"rev": 1}},
         )
         if not getattr(res, "modified_count", 0):  # a claim whose release was cut off
             res = await self._holds.update_one(
                 {"escrow_id": escrow_id, "tranches": {"$elemMatch": {
                     "tranche_id": tranche_id, "status": "PENDING", "claim_at": {"$lt": (now - CLAIM_LIFE).isoformat()}}}},
-                {"$set": {"tranches.$.claim": token, "tranches.$.claim_at": now.isoformat()}},
+                {"$set": {"tranches.$.claim": token, "tranches.$.claim_at": now.isoformat()}, "$inc": {"rev": 1}},
             )
         return bool(getattr(res, "modified_count", 0))
 
     async def release_claim(self, escrow_id: str, tranche_id: str, token: str) -> None:
         await self._holds.update_one(
             {"escrow_id": escrow_id, "tranches": {"$elemMatch": {"tranche_id": tranche_id, "claim": token}}},
-            {"$set": {"tranches.$.claim": None}},
+            {"$set": {"tranches.$.claim": None}, "$inc": {"rev": 1}},
         )
 
     # -- payouts --------------------------------------------------------------

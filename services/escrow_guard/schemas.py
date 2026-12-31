@@ -20,6 +20,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 # ---------------------------------------------------------------------------
 # Staged-release primitives (target multi-provider escrow model)
 # ---------------------------------------------------------------------------
@@ -66,7 +68,7 @@ class TrancheSpec(BaseModel):
 # Persisted records
 # ---------------------------------------------------------------------------
 
-class EscrowHoldRecord(BaseModel):
+class EscrowHoldRecord(Remembering):
     """One escrow hold — maps to a single buyer payment intent / escrow txn."""
 
     escrow_id: str

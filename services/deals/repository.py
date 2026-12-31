@@ -26,6 +26,8 @@ from __future__ import annotations
 import logging
 from typing import Protocol, runtime_checkable
 
+from shared.record_merge import changes, remember
+
 from .config import settings
 from .schemas import DealRecord, DealStatus, StatusHistoryEntry
 
@@ -72,7 +74,13 @@ class InMemoryFallbackRepository:
         self._store: dict[str, DealRecord] = {}
 
     async def save(self, deal: DealRecord) -> None:
-        self._store[deal.deal_id] = deal
+        diff, current = changes(deal), self._store.get(deal.deal_id)
+        if diff is None or current is None or current is deal:
+            stored = deal
+        else:
+            stored = current.model_copy(update={k: getattr(deal, k) for k in diff})
+        self._store[deal.deal_id] = remember(stored)
+        remember(deal)
         _changed()
 
     async def get(self, deal_id: str) -> DealRecord | None:
@@ -121,7 +129,7 @@ class InMemoryFallbackRepository:
         deal = self._store.get(deal_id)
         if deal is None:
             return False
-        self._store[deal_id] = deal.model_copy(update=fields)
+        self._store[deal_id] = remember(deal.model_copy(update=fields))
         _changed()
         return True
 
@@ -146,12 +154,13 @@ class MongoDealRepository:
         self._col = collection
 
     async def save(self, deal: DealRecord) -> None:
-        doc = deal.model_dump(mode="json")
-        await self._col.replace_one(
-            {"deal_id": deal.deal_id},
-            doc,
-            upsert=True,
-        )
+        diff = changes(deal)
+        done = False
+        if diff is not None:  # read before: write only what this caller changed
+            done = not diff or (await self._col.update_one({"deal_id": deal.deal_id}, {"$set": diff})).matched_count > 0
+        if not done:
+            await self._col.replace_one({"deal_id": deal.deal_id}, deal.model_dump(mode="json"), upsert=True)
+        remember(deal)
         _changed()
 
     async def get(self, deal_id: str) -> DealRecord | None:
@@ -159,7 +168,7 @@ class MongoDealRepository:
         if doc is None:
             return None
         doc.pop("_id", None)
-        return DealRecord(**doc)
+        return remember(DealRecord(**doc))
 
     async def list_active(
         self,
@@ -187,7 +196,7 @@ class MongoDealRepository:
         for doc in docs:
             doc.pop("_id", None)
             try:
-                result.append(DealRecord(**doc))
+                result.append(remember(DealRecord(**doc)))
             except Exception as exc:
                 logger.warning("Skipping malformed deal document: %s", exc)
         return result
