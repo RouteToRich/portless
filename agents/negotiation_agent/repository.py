@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Protocol, runtime_checkable
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import NegotiationRound, NegotiationSession
 
@@ -40,7 +42,9 @@ class InMemoryNegotiationRepository:
         self._deal_claims: dict[str, str] = {}  # deal_id -> negotiation_id
 
     async def save_session(self, session: NegotiationSession) -> None:
-        self._sessions[session.negotiation_id] = session.model_dump()
+        now = self._sessions.get(session.negotiation_id)
+        self._sessions[session.negotiation_id] = merged(session, NegotiationSession(**now) if now else None).model_dump()
+        remember(session)
 
     async def claim_deal(self, deal_id: str, negotiation_id: str) -> bool:
         """Atomically reserve deal_id for negotiation_id. False if already claimed.
@@ -57,24 +61,24 @@ class InMemoryNegotiationRepository:
 
     async def get_session(self, negotiation_id: str) -> NegotiationSession | None:
         doc = self._sessions.get(negotiation_id)
-        return NegotiationSession(**doc) if doc else None
+        return load(NegotiationSession, doc) if doc else None
 
     async def get_session_by_deal(self, deal_id: str) -> NegotiationSession | None:
         for doc in self._sessions.values():
             if doc.get("deal_id") == deal_id:
-                return NegotiationSession(**doc)
+                return load(NegotiationSession, doc)
         return None
 
     async def list_sessions(self, deal_id: str | None = None) -> list[NegotiationSession]:
         docs = list(self._sessions.values())
         if deal_id:
             docs = [d for d in docs if d.get("deal_id") == deal_id]
-        return [NegotiationSession(**d) for d in docs]
+        return [load(NegotiationSession, d) for d in docs]
 
     async def list_sessions_by_status(self, statuses: list[str]) -> list[NegotiationSession]:
         wanted = set(statuses)
         return [
-            NegotiationSession(**d)
+            load(NegotiationSession, d)
             for d in self._sessions.values()
             if d.get("status") in wanted
         ]
@@ -132,14 +136,7 @@ class MongoNegotiationRepository:
         )
 
     async def save_session(self, session: NegotiationSession) -> None:
-        # mode="json": BSON cannot encode Decimal (cost_envelope fields) — JSON
-        # mode serializes them (and datetimes) to strings; pydantic parses them
-        # back on read. Plain model_dump() here aborted every session save once
-        # the QC/freight cost seeding started populating the envelope.
-        doc = session.model_dump(mode="json")
-        await self._sessions.replace_one(
-            {"negotiation_id": session.negotiation_id}, doc, upsert=True
-        )
+        await save_document(self._sessions, "negotiation_id", session)
 
     async def claim_deal(self, deal_id: str, negotiation_id: str) -> bool:
         """Atomically reserve deal_id via a unique _id insert.
@@ -160,24 +157,24 @@ class MongoNegotiationRepository:
         doc = await self._sessions.find_one(
             {"negotiation_id": negotiation_id}, {"_id": 0}
         )
-        return NegotiationSession(**doc) if doc else None
+        return load(NegotiationSession, doc) if doc else None
 
     async def get_session_by_deal(self, deal_id: str) -> NegotiationSession | None:
         doc = await self._sessions.find_one({"deal_id": deal_id}, {"_id": 0})
-        return NegotiationSession(**doc) if doc else None
+        return load(NegotiationSession, doc) if doc else None
 
     async def list_sessions(self, deal_id: str | None = None) -> list[NegotiationSession]:
         query: dict[str, Any] = {}
         if deal_id:
             query["deal_id"] = deal_id
         cursor = self._sessions.find(query, {"_id": 0}).sort("created_at", -1)
-        return [NegotiationSession(**d) async for d in cursor]
+        return [load(NegotiationSession, d) async for d in cursor]
 
     async def list_sessions_by_status(self, statuses: list[str]) -> list[NegotiationSession]:
         cursor = self._sessions.find(
             {"status": {"$in": statuses}}, {"_id": 0}
         ).sort("updated_at", 1)  # oldest-idle first — uses the status index
-        return [NegotiationSession(**d) async for d in cursor]
+        return [load(NegotiationSession, d) async for d in cursor]
 
     async def save_round(self, round_: NegotiationRound) -> None:
         doc = round_.model_dump(mode="json")  # BSON-safe (see save_session)

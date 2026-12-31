@@ -8,19 +8,19 @@ This is the only task list. `TRACKER.html` shows the same tasks as a page with f
 
 Last checked: 2026-12-31
 
-- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,619 automatic tests pass.
+- **The software is built and live.** Every step from the market scan to the last payment works on test systems. 6,652 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
 - **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
 - **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**5 of 110 tasks done.** Still open:
+**6 of 110 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 8 | 0 |
-| Before the first real trade | 47 | 17 |
+| Before the first real trade | 47 | 16 |
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
 <!-- counts:end -->
@@ -392,7 +392,7 @@ Do these one by one, each after a few trades without a surprise.
   - Do: many deals at once, two people on one approval, a provider that is down or answers twice, long waits, restore from backup.
 - [ ] **C21 · Fixed samples of every document and e-mail** `first trade` `test`
   - Why: any change to an invoice or contract is then seen before it goes out. Includes how e-mails look in Gmail and Outlook.
-- [ ] **C38 · Protect the other records when two jobs save at once** `first trade` `build`
+- [x] **C38 · Protect the other records when two jobs save at once** `first trade` `build`
   - Why: an old copy of an escrow could undo a paid stage. Escrows and deals are fixed; supplier payments, inspection and shipping orders, negotiations, approvals, compliance and supplier confirmations still save the old way.
   - Do: use the same save for them, with a test of two jobs at once for each.
 
@@ -440,7 +440,82 @@ Do these one by one, each after a few trades without a surprise.
 - **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
-- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,619 automatic tests.
+- **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 6,652 automatic tests.
+
+# Apify actors in PortLess
+
+Every Apify actor the app knows, what it is for, and whether it runs. All belong to our own Apify account (`rich_minds`). Checked on 2026-12-31 against the code; `tests/test_actor_list.py` fails when this list and the code differ.
+
+| Group | Actors |
+|---|---:|
+| Switched on | 18 |
+| Connected, but refused by the Apify plan | 1 |
+| Connected, switched off | 5 |
+| Connected, actor not built yet | 2 |
+| Replaced, not used any more | 3 |
+| **Total** | **29** |
+
+"Switched on" means the app starts it by itself when `APIFY_TOKEN` is set, inside the daily limits (`APIFY_MAX_RUNS_PER_DAY`, `APIFY_MAX_USD_PER_DAY`).
+
+## Switched on
+
+| Actor | What it brings | Step of the trade | Code name |
+|---|---|---|---|
+| `export-market-finder-ai` | Demand per market and the price paid there (UN Comtrade) | Find markets that pay | `EXPORT_MARKET_FINDER` |
+| `company-contact-finder-ai` | Buyers and suppliers by web search; website, checked e-mail and phone of a company | Find buyers and suppliers | `COMPANY_CONTACT_FINDER` |
+| `india-b2b-suppliers-ai` | Indian suppliers with asking prices | Find suppliers, real buying price | `INDIA_B2B_SUPPLIERS` |
+| `india-exporter-registries-ai` | Exporters in the official Indian registers; also checks one registration | Find and check suppliers | `INDIA_EXPORTER_REGISTRIES`, `INDIA_EXPORTER_REGISTRIES_LIST` |
+| `trade-association-members-ai` | Members of trade associations | Find buyers and suppliers | `TRADE_ASSOCIATION_MEMBERS` |
+| `trade-fair-exhibitors-ai` | Exhibitors of trade fairs | Find buyers and suppliers | `TRADE_FAIR_EXHIBITORS` |
+| `buy-leads-ai` | Open buying requests | Find buyers | `BUY_LEADS` |
+| `counterparty-check-ai` | Sanctions lists, company number (LEI), EU VAT number | Check a company | `COUNTERPARTY_CHECK` |
+| `email-list-qualifier-ai` | Whether an e-mail address can receive mail | Check a company | `EMAIL_LIST_QUALIFIER` |
+| `country-risk-feed-ai` | Country risk rating, where the escrow firms work, document rules | Check a country | `COUNTRY_RISK_FEED` |
+| `india-export-stats-ai` | What India exports, where to and at what price | Profit on the radar | `INDIA_EXPORT_STATS` |
+| `export-incentives-ai` | RoDTEP and duty drawback per HS code | Profit on the radar | `EXPORT_INCENTIVES` |
+| `import-tariff-lookup-ai` | US import duty on Indian goods | Profit on the radar | `IMPORT_TARIFF_LOOKUP` |
+| `india-trade-portal-ai` | Import duty, trade agreements and rules per market | Profit and rules | `INDIA_TRADE_PORTAL` |
+| `freight-rate-index-ai` | Weekly container price index per region | Profit on the radar | `FREIGHT_RATE_INDEX` |
+| `destination-rule-watch-ai` | Food and import rules of the buyer's country | Legal checks | `DESTINATION_RULE_WATCH` |
+| `import-refusals-ai` | Shipments refused at the border, by product and exporter | Legal and quality checks | `IMPORT_REFUSALS` |
+| `trade-regulation-watch-ai` | New notices of DGFT and Indian customs | Legal checks | `TRADE_REGULATION_WATCH` |
+
+## Connected, but refused by the Apify plan
+
+| Actor | What it brings | What is missing | Code name |
+|---|---|---|---|
+| `multi-carrier-tracking-ai` | Where a container or a sample parcel is | It uses public Store actors, which our Apify plan refuses. Maersk bookings are tracked by Maersk itself; for others staff enter the milestones | `CARRIER_TRACKING`, `COURIER_TRACKING` |
+
+## Connected, switched off
+
+The actor exists, but its live rows have not been checked in PortLess yet. `APIFY_ACTOR_<code name>_BUILT=true` switches one on.
+
+| Actor | What it brings | Code name |
+|---|---|---|
+| `importer-list-extractor-ai` | Importers from published lists | `IMPORTER_LIST_EXTRACTOR` |
+| `b2b-directory-companies-ai` | Companies from business directories | `B2B_DIRECTORY_COMPANIES` |
+| `local-business-leads-ai` | Local wholesalers and food businesses | `LOCAL_BUSINESS_LEADS` |
+| `food-tenders-ai` | Public food tenders | `FOOD_TENDERS` |
+| `apmc-traders-ai` | Traders at Indian wholesale markets (mandis) | `APMC_TRADERS` |
+
+## Connected, actor not built yet
+
+What they must do is in `docs/integrations/APIFY_ACTORS_TO_BUILD.md`.
+
+| Actor | What it would bring | Code name |
+|---|---|---|
+| `us-import-records-ai` | Who in the US really imports the product | `US_IMPORT_RECORDS` |
+| `competitor-clients-ai` | Whom the competing exporters sell to | `COMPETITOR_CLIENTS` |
+
+## Replaced, not used any more
+
+`company-contact-finder-ai` does this work now.
+
+| Actor | Why it is not used | Code name |
+|---|---|---|
+| `us-importer-finder-ai` | Needs public Store actors, which our Apify plan refuses | `US_IMPORTER_FINDER` |
+| `alibaba-rfq-leads-ai` | Needs public Store actors, which our Apify plan refuses | `ALIBABA_RFQ_LEADS` |
+| `india-supplier-finder-ai` | Was never built | `INDIA_SUPPLIER_FINDER` |
 
 # How to keep this up to date
 

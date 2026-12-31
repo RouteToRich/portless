@@ -154,3 +154,183 @@ async def test_an_old_deal_copy_cannot_move_the_deal_back(kind):
     assert (now.status, now.operator_id) == (DealStatus.IN_TRANSIT, "someone")
     await repo.save(now)  # nothing changed: nothing written
     assert await repo.set_fields("DEAL-1", {"operator_id": "x"}) and (await repo.get("DEAL-1")).operator_id == "x"
+
+
+# ---------------------------------------------------------------------------
+# Every other record two jobs can save at once (C38)
+# ---------------------------------------------------------------------------
+
+def _stores():
+    from agents.negotiation_agent import email_history as eh
+    from agents.negotiation_agent import repository as nr
+    from agents.negotiation_agent.schemas import NegotiationSession
+    from services.dealmaker import repository as dm
+    from services.dealmaker.schemas import PiRecord, PoRecord
+    from services.docugen import repository as dg
+    from services.docugen.schemas import DocumentRecord
+    from services.email_processor import repository as ep
+    from services.email_processor.schemas import InboundEmailRecord
+    from services.exception_resolver import repository as er
+    from services.exception_resolver.schemas import ExceptionRecord
+    from services.hitl_approval import repository as ha
+    from services.hitl_approval.schemas import ApprovalRecord
+    from services.shield_link import repository as sl
+    from services.shield_link.schemas import ThirdPartyOrderRecord
+    from services.sourcing import repository as sr
+    from services.sourcing.schemas import QuoteRecord, RfqRecord
+
+    def bare(cls, **cols):
+        repo = cls.__new__(cls)
+        repo.__dict__.update(cols)
+        return repo
+
+    def pair(mem, mongo):
+        return {"memory": mem, "mongo": mongo}
+
+    col = lambda n="c": AsyncMongoMockClient()["t"][n]  # noqa: E731
+    # name → stores, save, get, model, id, first (field, value), second (field, value), start values
+    return {
+        "payout": (pair(InMemoryEscrowGuardRepository, lambda: MongoEscrowGuardRepository(col(), col("p"))), "save_payout",
+                   "get_payout", PayoutRecord, "payout_id", ("status", "COMPLETED"), ("description", "x"), {"status": "PROCESSING"}),
+        "order": (pair(sl.InMemoryShieldLinkRepository, lambda: sl.MongoShieldLinkRepository(col())), "save", "get",
+                  ThirdPartyOrderRecord, "tpo_id", ("status", "COMPLETED"), ("ext_ref", "R2"), {"status": "BOOKED"}),
+        "approval": (pair(ha.InMemoryHitlApprovalRepository, lambda: ha.MongoHitlApprovalRepository(col())), "save", "get",
+                     ApprovalRecord, "approval_id", ("status", "APPROVED"), ("summary", "x"), {"status": "PENDING"}),
+        "exception": (pair(er.InMemoryExceptionRepository, lambda: er.MongoExceptionRepository(col())), "save", "get",
+                      ExceptionRecord, "exception_id", ("status", "RESOLVED"), ("raw_detail", "x"), {"status": "OPEN"}),
+        "pi": (pair(dm.InMemoryDealMakerRepository, lambda: dm.MongoDealMakerRepository(col(), col("p"))), "save_pi", "get_pi",
+               PiRecord, "pi_id", ("status", "ACCEPTED"), ("content_hash", "x"), {"status": "SENT"}),
+        "po": (pair(dm.InMemoryDealMakerRepository, lambda: dm.MongoDealMakerRepository(col(), col("p"))), "save_po", "get_po",
+               PoRecord, "po_id", ("status", "CANCELLED"), ("content_hash", "x"), {"status": "ISSUED"}),
+        "rfq": (pair(sr.InMemorySourcingRepository, lambda: sr.MongoSourcingRepository(col(), col("q"))), "save_rfq", "get_rfq",
+                RfqRecord, "rfq_id", ("status", "COMPLETE"), ("supplier_ids", ["s9"]), {"status": "PENDING", "supplier_ids": []}),
+        "quote": (pair(sr.InMemorySourcingRepository, lambda: sr.MongoSourcingRepository(col(), col("q"))), "save_quote",
+                  "get_quote", QuoteRecord, "quote_id", ("supplier_id", "s1"), ("rfq_id", "r2"), {}),
+        "document": (pair(dg.InMemoryDocuGenRepository, lambda: dg.MongoDocuGenRepository(col())), "save", "get",
+                     DocumentRecord, "doc_id", ("status", "RENDERED"), ("content_hash", "x"), {"status": "PENDING"}),
+        "mail_in": (pair(ep.InMemoryEmailProcessorRepository, lambda: bare(ep.MongoEmailProcessorRepository, _col=col())), "save",
+                    "get", InboundEmailRecord, "inbound_id", ("negotiation_id", "n1"), ("deal_id", "d2"), {}),
+        "mail_out": (pair(eh.InMemoryEmailHistoryRepository, lambda: bare(eh.MongoEmailHistoryRepository, _col=col())), "save",
+                     "get", eh.EmailHistoryRecord, "email_id", ("status", eh.EmailStatus.SENT), ("delivery_note", "x"),
+                     {"status": eh.EmailStatus.DRAFT}),
+        "negotiation": (pair(nr.InMemoryNegotiationRepository, lambda: bare(nr.MongoNegotiationRepository, _sessions=col())),
+                        "save_session", "get_session", NegotiationSession, "negotiation_id", ("status", "AGREED"),
+                        ("round_no", 7), {"status": "ROUND"}),
+    }
+
+
+@pytest.mark.parametrize("kind", ["memory", "mongo"])
+@pytest.mark.parametrize("name", sorted(_stores()))
+async def test_two_jobs_saving_one_record_keep_both_changes(name, kind):
+    stores, save, get, model, key, first, second, start = _stores()[name]
+    repo = stores[kind]()
+    save, get = getattr(repo, save), getattr(repo, get)
+    await save(make(model, **{key: "X-1", **start}))
+    a, b, c = await get("X-1"), await get("X-1"), await get("X-1")
+    await save(a.model_copy(update=dict([first])))
+    await save(b.model_copy(update=dict([second])))
+    now = await get("X-1")
+    assert getattr(now, first[0]) == first[1] and getattr(now, second[0]) == second[1]
+    if first[0] in model.FINAL:  # finished meanwhile: a third old copy cannot move it on or back
+        other = {"payout": "FAILED", "order": "FAILED", "approval": "REJECTED", "exception": "ESCALATED", "pi": "SUPERSEDED",
+                 "po": "CONFIRMED", "negotiation": "HITL_PENDING"}.get(name) or type(first[1])("failed")
+        other = type(start["status"])(other)
+        await save(c.model_copy(update={"status": other}))
+        assert (await get("X-1")).status == first[1]
+        fresh = await get("X-1")  # who has seen it finished may
+        await save(fresh.model_copy(update={"status": other}))
+        assert (await get("X-1")).status == other
+
+
+@pytest.fixture(params=["memory", "mongo"])
+def shared_store(request, monkeypatch):
+    """The two records kept by modules of shared/orchestration."""
+    from shared.orchestration import compliance, supplier_commitment
+    compliance.reset_for_tests()
+    supplier_commitment.reset_for_tests()
+    db = AsyncMongoMockClient()["t"]
+    monkeypatch.setattr(compliance, "_collection", lambda n: db[n] if request.param == "mongo" else None)
+    monkeypatch.setattr(supplier_commitment, "_mongo", lambda: db["sc"] if request.param == "mongo" else None)
+    yield
+    compliance.reset_for_tests()
+    supplier_commitment.reset_for_tests()
+
+
+async def test_two_compliance_checks_keep_both_holds(shared_store):
+    """Also for the very first record of a deal: a lost hold would let money go."""
+    from shared.orchestration import compliance as cp
+    a, b = await cp.get_record("D"), await cp.get_record("D")
+    a.holds = ["payer_unknown"]
+    a.payer = cp.CheckResult(stage="escrow_funded", status="review", findings=[])
+    b.holds = ["shipment_hs_mismatch"]
+    await cp.save_record(a)
+    saved = await cp.save_record(b)
+    assert sorted(saved.holds) == ["payer_unknown", "shipment_hs_mismatch"] and saved.payer.status == "review"
+    old, new = await cp.get_record("D"), await cp.get_record("D")
+    new.holds = ["shipment_hs_mismatch"]  # the payer was accepted
+    await cp.save_record(new)
+    old.bl_seal_numbers = ["S1"]
+    now = await cp.save_record(old)
+    assert now.holds == ["shipment_hs_mismatch"] and now.bl_seal_numbers == ["S1"]
+
+
+async def test_supplier_answer_and_po_answer_are_both_kept(shared_store):
+    from shared.orchestration import supplier_commitment as sc
+    first = sc.Commitment(deal_id="D", agreed_price=1, quantity_mt=1, attempts=[
+        sc.Attempt(supplier_id="S1", price_usd_per_mt=1, requested_at=NOW)])
+    await sc._store(first)
+    a = await sc.get("D")
+    b = a.model_copy(deep=True)
+    a.attempts[0].outcome = "declined"
+    a.attempts.append(sc.Attempt(supplier_id="S2", price_usd_per_mt=2, requested_at=NOW))
+    b.attempts[0].note = "called"
+    b.po_ack = "acknowledged"
+    await sc._store(a)
+    await sc._store(b)
+    now = await sc.get("D")
+    assert [(x.supplier_id, x.outcome, x.note) for x in now.attempts] == [("S1", "declined", "called"), ("S2", "requested", None)]
+    assert now.po_ack == "acknowledged"
+
+
+def test_merge_keeps_what_each_side_added_and_removed():
+    from shared.record_merge import merge
+    assert merge(["a", "b"], ["b", "c"], ["a", "b", "d"]) == ["b", "d", "c"]
+    assert merge({"a": 1, "b": 1}, {"a": 2, "b": 1}, {"a": 1, "c": 3}) == {"a": 2, "c": 3}
+    assert merge({"a": 1, "b": 1}, {"b": 1}, {"a": 1, "b": 5}) == {"b": 5}
+    assert merge(None, {"x": 1}, {"y": 2}) == {"y": 2, "x": 1}
+    assert merge(1, 2, 3) == 2 and merge(1, 1, 3) == 3
+    two = [{"code": "x", "n": 1}], [{"code": "y", "n": 2}], [{"code": "x", "n": 9}]
+    assert merge(*two) == [{"code": "x", "n": 9}, {"code": "y", "n": 2}]  # another row, not one row changed twice
+
+
+async def test_a_list_saved_in_between_is_merged_again_then_given_up(monkeypatch):
+    from shared import record_merge as rm
+    from shared.orchestration.supplier_commitment import Commitment
+    col = AsyncMongoMockClient()["t"]["c"]
+    await rm.save_document(col, "deal_id", Commitment(deal_id="D", agreed_price=1, quantity_mt=1))
+    rec, real, left = rm.load(Commitment, await col.find_one({"deal_id": "D"})), rm._own_changes, [1]
+    raw = next(v for k, v in vars(col).items() if k.endswith("__collection"))
+
+    def raced(*a):
+        if left[0]:
+            left[0] -= 1
+            raw.update_one({"deal_id": "D"}, {"$push": {"skipped": {"n": left[0]}}})
+        return real(*a)
+
+    monkeypatch.setattr(rm, "_own_changes", raced)
+    await rm.save_document(col, "deal_id", rec.model_copy(update={"skipped": [{"mine": 1}]}))
+    assert (await col.find_one({"deal_id": "D"}))["skipped"] == [{"n": 0}, {"mine": 1}]
+    left[0] = 99
+    with pytest.raises(rm.SaveConflict):
+        await rm.save_document(col, "deal_id", rec.model_copy(update={"skipped": [{"mine": 2}]}))
+
+
+async def test_a_record_deleted_meanwhile_is_written_whole():
+    from shared import record_merge as rm
+    from shared.orchestration.supplier_commitment import Commitment
+    col = AsyncMongoMockClient()["t"]["c"]
+    rec = rm.remember(Commitment(deal_id="D", agreed_price=1, quantity_mt=1))
+    for change in ({"market": "AE"}, {"skipped": [{"a": 1}]}):
+        await col.delete_many({})
+        await rm.save_document(col, "deal_id", rec.model_copy(update=change))
+        assert (await col.find_one({"deal_id": "D"}))["agreed_price"] == 1

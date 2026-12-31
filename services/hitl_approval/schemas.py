@@ -20,6 +20,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 
 # ---------------------------------------------------------------------------
 # Persisted record
@@ -32,7 +34,8 @@ class ApprovalSignature(BaseModel):
     note: str | None = None
 
 
-class ApprovalRecord(BaseModel):
+class ApprovalRecord(Remembering):
+    FINAL = {"status": frozenset(["APPROVED", "AUTO_APPROVED", "REJECTED", "TIMED_OUT"])}
     approval_id: str
     deal_id: str
     action: str

@@ -21,6 +21,8 @@ from __future__ import annotations
 import logging
 from typing import Protocol, runtime_checkable
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import PiRecord, PoRecord
 
@@ -60,7 +62,8 @@ class InMemoryDealMakerRepository:
     # ── PI ────────────────────────────────────────────────────────────────
 
     async def save_pi(self, pi: PiRecord) -> None:
-        self._pis[pi.pi_id] = pi
+        self._pis[pi.pi_id] = remember(merged(pi, self._pis.get(pi.pi_id)))
+        remember(pi)
 
     async def get_pi(self, pi_id: str) -> PiRecord | None:
         return self._pis.get(pi_id)
@@ -80,7 +83,8 @@ class InMemoryDealMakerRepository:
     # ── PO ────────────────────────────────────────────────────────────────
 
     async def save_po(self, po: PoRecord) -> None:
-        self._pos[po.po_id] = po
+        self._pos[po.po_id] = remember(merged(po, self._pos.get(po.po_id)))
+        remember(po)
 
     async def get_po(self, po_id: str) -> PoRecord | None:
         return self._pos.get(po_id)
@@ -114,15 +118,14 @@ class MongoDealMakerRepository:
     # ── PI ────────────────────────────────────────────────────────────────
 
     async def save_pi(self, pi: PiRecord) -> None:
-        doc = pi.model_dump(mode="json")
-        await self._pi.replace_one({"pi_id": pi.pi_id}, doc, upsert=True)
+        await save_document(self._pi, "pi_id", pi)
 
     async def get_pi(self, pi_id: str) -> PiRecord | None:
         doc = await self._pi.find_one({"pi_id": pi_id})
         if doc is None:
             return None
         doc.pop("_id", None)
-        return PiRecord(**doc)
+        return load(PiRecord, doc)
 
     async def get_pi_by_deal(self, deal_id: str) -> PiRecord | None:
         doc = await self._pi.find_one(
@@ -132,27 +135,26 @@ class MongoDealMakerRepository:
         if doc is None:
             return None
         doc.pop("_id", None)
-        return PiRecord(**doc)
+        return load(PiRecord, doc)
 
     async def get_pi_by_idempotency_key(self, key: str) -> PiRecord | None:
         doc = await self._pi.find_one({"idempotency_key": key})
         if doc is None:
             return None
         doc.pop("_id", None)
-        return PiRecord(**doc)
+        return load(PiRecord, doc)
 
     # ── PO ────────────────────────────────────────────────────────────────
 
     async def save_po(self, po: PoRecord) -> None:
-        doc = po.model_dump(mode="json")
-        await self._po.replace_one({"po_id": po.po_id}, doc, upsert=True)
+        await save_document(self._po, "po_id", po)
 
     async def get_po(self, po_id: str) -> PoRecord | None:
         doc = await self._po.find_one({"po_id": po_id})
         if doc is None:
             return None
         doc.pop("_id", None)
-        return PoRecord(**doc)
+        return load(PoRecord, doc)
 
     async def get_po_by_deal(self, deal_id: str) -> PoRecord | None:
         doc = await self._po.find_one(
@@ -162,13 +164,13 @@ class MongoDealMakerRepository:
         if doc is None:
             return None
         doc.pop("_id", None)
-        return PoRecord(**doc)
+        return load(PoRecord, doc)
 
     async def list_pos_by_deal(self, deal_id: str) -> list[PoRecord]:
         out = []
         async for doc in self._po.find({"deal_id": deal_id, "status": {"$ne": "CANCELLED"}}).sort("issued_at", 1):
             doc.pop("_id", None)
-            out.append(PoRecord(**doc))
+            out.append(load(PoRecord, doc))
         return out
 
     async def get_po_by_idempotency_key(self, key: str) -> PoRecord | None:
@@ -176,7 +178,7 @@ class MongoDealMakerRepository:
         if doc is None:
             return None
         doc.pop("_id", None)
-        return PoRecord(**doc)
+        return load(PoRecord, doc)
 
 
 # ---------------------------------------------------------------------------

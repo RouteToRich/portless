@@ -55,6 +55,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering, load, merged, remember, save_document
+
 logger = logging.getLogger(__name__)
 
 Severity = Literal["block", "review", "info"]
@@ -249,7 +251,8 @@ class HoldClearance(BaseModel):
     cleared_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-class ComplianceRecord(BaseModel):
+class ComplianceRecord(Remembering):
+    WHOLE = frozenset(["trade", "shipment", "payer", "loading"])
     deal_id: str
     trade: CheckResult | None = None
     shipment: CheckResult | None = None
@@ -313,24 +316,30 @@ async def get_record(deal_id: str, *, strict: bool = False) -> ComplianceRecord:
         try:
             doc = await col.find_one({"deal_id": deal_id}, {"_id": 0})
             if doc:
-                return ComplianceRecord(**doc)
+                return load(ComplianceRecord, doc)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Compliance: read failed for %s: %s", deal_id, exc)
             if strict:
                 raise
-    return _mem_checks.get(deal_id) or ComplianceRecord(deal_id=deal_id)
+    # A copy to work on; no record yet counts as read empty, so two first checks keep both findings.
+    return (_mem_checks.get(deal_id) or remember(ComplianceRecord(deal_id=deal_id))).model_copy(deep=True)
 
 
 async def save_record(rec: ComplianceRecord) -> ComplianceRecord:
     rec.updated_at = datetime.now(timezone.utc)
-    _mem_checks[rec.deal_id] = rec
+    kept = remember(merged(rec, _mem_checks.get(rec.deal_id)).model_copy(deep=True))
+    _mem_checks[rec.deal_id] = kept.model_copy(deep=True)
     col = _collection(_CHECKS)
     if col is not None:
         try:
-            await col.replace_one({"deal_id": rec.deal_id}, rec.model_dump(mode="python"), upsert=True)
+            await save_document(col, "deal_id", rec, mode="python")
+            stored = load(ComplianceRecord, await col.find_one({"deal_id": rec.deal_id}))
+            _mem_checks[rec.deal_id] = stored.model_copy(deep=True)
+            return stored
         except Exception as exc:  # noqa: BLE001
             logger.warning("Compliance: write failed for %s: %s", rec.deal_id, exc)
-    return rec
+    remember(rec)
+    return kept
 
 
 async def get_hs_policy(hs_code: str) -> HsPolicyEntry | None:

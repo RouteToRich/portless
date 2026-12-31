@@ -24,6 +24,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 
 # ---------------------------------------------------------------------------
 # Enums / literals
@@ -171,8 +173,10 @@ class RoundRequest(BaseModel):
 # Persisted models
 # ---------------------------------------------------------------------------
 
-class NegotiationSession(BaseModel):
+class NegotiationSession(Remembering):
     """Full negotiation session document stored in MongoDB."""
+    WHOLE = frozenset(["cost_sheet"])
+    FINAL = {"status": frozenset(["AGREED", "FAILED"])}
 
     negotiation_id: str
     deal_id: str

@@ -8,6 +8,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Protocol, runtime_checkable
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import ApprovalRecord
 
@@ -35,7 +37,8 @@ class InMemoryHitlApprovalRepository:
         self._store: dict[str, ApprovalRecord] = {}
 
     async def save(self, approval: ApprovalRecord) -> None:
-        self._store[approval.approval_id] = approval
+        self._store[approval.approval_id] = remember(merged(approval, self._store.get(approval.approval_id)))
+        remember(approval)
 
     async def save_if_pending(self, approval: ApprovalRecord, signatures: int) -> bool:
         """Write only while the stored gate is still PENDING with ``signatures`` approvals —
@@ -43,7 +46,7 @@ class InMemoryHitlApprovalRepository:
         cur = self._store.get(approval.approval_id)
         if cur is None or cur.status != "PENDING" or len(cur.approvals) != signatures:
             return False
-        self._store[approval.approval_id] = approval
+        self._store[approval.approval_id] = remember(approval)
         return True
 
     async def get(self, approval_id: str) -> ApprovalRecord | None:
@@ -80,8 +83,8 @@ class InMemoryHitlApprovalRepository:
         cur = self._store.get(approval_id)
         if cur is None or (expected is not None and cur.callback_state != expected):
             return False
-        self._store[approval_id] = cur.model_copy(update={
-            "callback_state": state, "callback_error": error, "callback_at": datetime.now(timezone.utc)})
+        self._store[approval_id] = remember(cur.model_copy(update={
+            "callback_state": state, "callback_error": error, "callback_at": datetime.now(timezone.utc)}))
         return True
 
     async def list_callbacks(self, state: str) -> list[ApprovalRecord]:
@@ -93,13 +96,14 @@ class MongoHitlApprovalRepository:
         self._col = col
 
     async def save(self, approval: ApprovalRecord) -> None:
-        doc = approval.model_dump(mode="json")
-        await self._col.replace_one({"approval_id": approval.approval_id}, doc, upsert=True)
+        await save_document(self._col, "approval_id", approval)
 
     async def save_if_pending(self, approval: ApprovalRecord, signatures: int) -> bool:
         doc = approval.model_dump(mode="json")
         res = await self._col.replace_one(
             {"approval_id": approval.approval_id, "status": "PENDING", "approvals": {"$size": signatures}}, doc)
+        if res.matched_count > 0:
+            remember(approval)
         return res.matched_count > 0
 
     async def get(self, approval_id: str) -> ApprovalRecord | None:
@@ -107,28 +111,28 @@ class MongoHitlApprovalRepository:
         if not doc:
             return None
         doc.pop("_id", None)
-        return ApprovalRecord(**doc)
+        return load(ApprovalRecord, doc)
 
     async def get_by_idempotency_key(self, key: str) -> ApprovalRecord | None:
         doc = await self._col.find_one({"idempotency_key": key})
         if not doc:
             return None
         doc.pop("_id", None)
-        return ApprovalRecord(**doc)
+        return load(ApprovalRecord, doc)
 
     async def list_by_status(self, status: str | None) -> list[ApprovalRecord]:
         query = {} if status is None else {"status": status}
         results = []
         async for doc in self._col.find(query, sort=[("created_at", -1)]):
             doc.pop("_id", None)
-            results.append(ApprovalRecord(**doc))
+            results.append(load(ApprovalRecord, doc))
         return results
 
     async def list_by_deal(self, deal_id: str) -> list[ApprovalRecord]:
         results = []
         async for doc in self._col.find({"deal_id": deal_id}, sort=[("created_at", -1)]):
             doc.pop("_id", None)
-            results.append(ApprovalRecord(**doc))
+            results.append(load(ApprovalRecord, doc))
         return results
 
     async def list_pending_expired(self, now_iso: str) -> list[ApprovalRecord]:
@@ -138,7 +142,7 @@ class MongoHitlApprovalRepository:
             sort=[("expires_at", 1)],
         ):
             doc.pop("_id", None)
-            results.append(ApprovalRecord(**doc))
+            results.append(load(ApprovalRecord, doc))
         return results
 
     async def set_callback(self, approval_id: str, state: str, error: str | None, expected: str | None) -> bool:
@@ -150,7 +154,7 @@ class MongoHitlApprovalRepository:
         return res.matched_count > 0
 
     async def list_callbacks(self, state: str) -> list[ApprovalRecord]:
-        return [ApprovalRecord(**{k: v for k, v in doc.items() if k != "_id"})
+        return [load(ApprovalRecord, doc)
                 async for doc in self._col.find({"callback_state": state})]
 
 

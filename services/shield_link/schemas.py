@@ -15,13 +15,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 
 # ---------------------------------------------------------------------------
 # Third-party order record (persisted)
 # ---------------------------------------------------------------------------
 
-class ThirdPartyOrderRecord(BaseModel):
+class ThirdPartyOrderRecord(Remembering):
     """One external provider order — QC booking, freight booking, or CHA filing."""
+    FINAL = {"status": frozenset(["CANCELLED", "COMPLETED"])}
 
     tpo_id: str
     deal_id: str

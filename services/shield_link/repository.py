@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 from typing import Literal, Protocol, runtime_checkable
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import ThirdPartyOrderRecord
 
@@ -33,7 +35,8 @@ class InMemoryShieldLinkRepository:
         self._store: dict[str, ThirdPartyOrderRecord] = {}
 
     async def save(self, tpo: ThirdPartyOrderRecord) -> None:
-        self._store[tpo.tpo_id] = tpo
+        self._store[tpo.tpo_id] = remember(merged(tpo, self._store.get(tpo.tpo_id)))
+        remember(tpo)
 
     async def get(self, tpo_id: str) -> ThirdPartyOrderRecord | None:
         return self._store.get(tpo_id)
@@ -67,15 +70,14 @@ class MongoShieldLinkRepository:
         self._col = col
 
     async def save(self, tpo: ThirdPartyOrderRecord) -> None:
-        doc = tpo.model_dump(mode="json")
-        await self._col.replace_one({"tpo_id": tpo.tpo_id}, doc, upsert=True)
+        await save_document(self._col, "tpo_id", tpo)
 
     async def get(self, tpo_id: str) -> ThirdPartyOrderRecord | None:
         doc = await self._col.find_one({"tpo_id": tpo_id})
         if not doc:
             return None
         doc.pop("_id", None)
-        return ThirdPartyOrderRecord(**doc)
+        return load(ThirdPartyOrderRecord, doc)
 
     async def get_by_deal_and_type(
         self, deal_id: str, order_type: Literal["QC", "FREIGHT", "CHA"]
@@ -87,20 +89,20 @@ class MongoShieldLinkRepository:
         if not doc:
             return None
         doc.pop("_id", None)
-        return ThirdPartyOrderRecord(**doc)
+        return load(ThirdPartyOrderRecord, doc)
 
     async def get_by_ext_ref(self, ext_ref: str) -> ThirdPartyOrderRecord | None:
         doc = await self._col.find_one({"ext_ref": ext_ref})
         if not doc:
             return None
         doc.pop("_id", None)
-        return ThirdPartyOrderRecord(**doc)
+        return load(ThirdPartyOrderRecord, doc)
 
     async def list_by_deal(self, deal_id: str) -> list[ThirdPartyOrderRecord]:
         results = []
         async for doc in self._col.find({"deal_id": deal_id}, sort=[("created_at", -1)]):
             doc.pop("_id", None)
-            results.append(ThirdPartyOrderRecord(**doc))
+            results.append(load(ThirdPartyOrderRecord, doc))
         return results
 
     async def get_by_idempotency_key(self, key: str) -> ThirdPartyOrderRecord | None:
@@ -108,7 +110,7 @@ class MongoShieldLinkRepository:
         if not doc:
             return None
         doc.pop("_id", None)
-        return ThirdPartyOrderRecord(**doc)
+        return load(ThirdPartyOrderRecord, doc)
 
 
 async def _create_indexes(col) -> None:

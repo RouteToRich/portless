@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Protocol, runtime_checkable
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import InboundEmailRecord, InboundEmailStatus
 
@@ -32,11 +34,13 @@ class InMemoryEmailProcessorRepository:
         self._store: dict[str, dict[str, Any]] = {}
 
     async def save(self, record: InboundEmailRecord) -> None:
-        self._store[record.inbound_id] = record.model_dump()
+        now = self._store.get(record.inbound_id)
+        self._store[record.inbound_id] = merged(record, InboundEmailRecord(**now) if now else None).model_dump()
+        remember(record)
 
     async def get(self, inbound_id: str) -> InboundEmailRecord | None:
         doc = self._store.get(inbound_id)
-        return InboundEmailRecord(**doc) if doc else None
+        return load(InboundEmailRecord, doc) if doc else None
 
     async def list_all(
         self,
@@ -49,12 +53,12 @@ class InMemoryEmailProcessorRepository:
             docs = [d for d in docs if d.get("status") == status.value]
         if negotiation_id:
             docs = [d for d in docs if d.get("negotiation_id") == negotiation_id]
-        return [InboundEmailRecord(**d) for d in docs[:limit]]
+        return [load(InboundEmailRecord, d) for d in docs[:limit]]
 
     async def find_by_message_id(self, message_id: str) -> InboundEmailRecord | None:
         for doc in self._store.values():
             if doc.get("message_id") == message_id:
-                return InboundEmailRecord(**doc)
+                return load(InboundEmailRecord, doc)
         return None
 
 
@@ -77,12 +81,11 @@ class MongoEmailProcessorRepository:
         await self._col.create_index([("received_at", DESCENDING)], background=True)
 
     async def save(self, record: InboundEmailRecord) -> None:
-        doc = record.model_dump()
-        await self._col.replace_one({"inbound_id": record.inbound_id}, doc, upsert=True)
+        await save_document(self._col, "inbound_id", record, mode="python")
 
     async def get(self, inbound_id: str) -> InboundEmailRecord | None:
         doc = await self._col.find_one({"inbound_id": inbound_id}, {"_id": 0})
-        return InboundEmailRecord(**doc) if doc else None
+        return load(InboundEmailRecord, doc) if doc else None
 
     async def list_all(
         self,
@@ -96,11 +99,11 @@ class MongoEmailProcessorRepository:
         if negotiation_id:
             query["negotiation_id"] = negotiation_id
         cursor = self._col.find(query, {"_id": 0}).sort("received_at", -1).limit(limit)
-        return [InboundEmailRecord(**doc) async for doc in cursor]
+        return [load(InboundEmailRecord, doc) async for doc in cursor]
 
     async def find_by_message_id(self, message_id: str) -> InboundEmailRecord | None:
         doc = await self._col.find_one({"message_id": message_id}, {"_id": 0})
-        return InboundEmailRecord(**doc) if doc else None
+        return load(InboundEmailRecord, doc) if doc else None
 
 
 # ---------------------------------------------------------------------------

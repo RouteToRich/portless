@@ -25,6 +25,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 
 # ---------------------------------------------------------------------------
 # Sub-models
@@ -122,7 +124,7 @@ class RfqResponse(BaseModel):
     status: Literal["PENDING", "PARTIAL", "COMPLETE", "FAILED"]
 
 
-class RfqRecord(BaseModel):
+class RfqRecord(Remembering):
     """Persisted RFQ document."""
 
     rfq_id: str
@@ -174,7 +176,7 @@ class QuoteIntakeRequest(BaseModel):
     udyam_number: str | None = None
 
 
-class QuoteRecord(BaseModel):
+class QuoteRecord(Remembering):
     """Full persisted quote document."""
 
     quote_id: str

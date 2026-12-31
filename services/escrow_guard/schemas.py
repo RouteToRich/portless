@@ -131,8 +131,9 @@ class EscrowHoldRecord(Remembering):
     breach; reset when the ledger reconciles again (prevents duplicate alerts)."""
 
 
-class PayoutRecord(BaseModel):
+class PayoutRecord(Remembering):
     """One payout entry — maps to a single supplier disbursement."""
+    FINAL = {"status": frozenset(["COMPLETED"])}
 
     payout_id: str
     deal_id: str

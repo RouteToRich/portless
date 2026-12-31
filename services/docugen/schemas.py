@@ -17,6 +17,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 from shared.domain.enums import DocumentType
 
 
@@ -41,7 +43,7 @@ class LineItem(BaseModel):
 # Document record (stored in repository)
 # ---------------------------------------------------------------------------
 
-class DocumentRecord(BaseModel):
+class DocumentRecord(Remembering):
     """One rendered document stored in the DocuGen repository."""
 
     doc_id: str

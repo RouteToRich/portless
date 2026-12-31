@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 from typing import Protocol, runtime_checkable
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import QuoteRecord, RfqRecord
 
@@ -53,7 +55,8 @@ class InMemorySourcingRepository:
         self._quotes: dict[str, QuoteRecord] = {}
 
     async def save_rfq(self, rfq: RfqRecord) -> None:
-        self._rfqs[rfq.rfq_id] = rfq
+        self._rfqs[rfq.rfq_id] = remember(merged(rfq, self._rfqs.get(rfq.rfq_id)))
+        remember(rfq)
 
     async def get_rfq(self, rfq_id: str) -> RfqRecord | None:
         return self._rfqs.get(rfq_id)
@@ -62,7 +65,8 @@ class InMemorySourcingRepository:
         return [r for r in self._rfqs.values() if r.deal_id == deal_id]
 
     async def save_quote(self, quote: QuoteRecord) -> None:
-        self._quotes[quote.quote_id] = quote
+        self._quotes[quote.quote_id] = remember(merged(quote, self._quotes.get(quote.quote_id)))
+        remember(quote)
 
     async def get_quote(self, quote_id: str) -> QuoteRecord | None:
         return self._quotes.get(quote_id)
@@ -92,15 +96,14 @@ class MongoSourcingRepository:
     # ── RFQs ──────────────────────────────────────────────────────────────
 
     async def save_rfq(self, rfq: RfqRecord) -> None:
-        doc = rfq.model_dump(mode="json")
-        await self._rfqs.replace_one({"rfq_id": rfq.rfq_id}, doc, upsert=True)
+        await save_document(self._rfqs, "rfq_id", rfq)
 
     async def get_rfq(self, rfq_id: str) -> RfqRecord | None:
         doc = await self._rfqs.find_one({"rfq_id": rfq_id})
         if doc is None:
             return None
         doc.pop("_id", None)
-        return RfqRecord(**doc)
+        return load(RfqRecord, doc)
 
     async def list_rfqs(self, deal_id: str) -> list[RfqRecord]:
         cursor = self._rfqs.find({"deal_id": deal_id}).sort("dispatched_at", -1)
@@ -109,7 +112,7 @@ class MongoSourcingRepository:
         for doc in docs:
             doc.pop("_id", None)
             try:
-                result.append(RfqRecord(**doc))
+                result.append(load(RfqRecord, doc))
             except Exception as exc:
                 logger.warning("Skipping malformed RFQ document: %s", exc)
         return result
@@ -117,15 +120,14 @@ class MongoSourcingRepository:
     # ── Quotes ─────────────────────────────────────────────────────────────
 
     async def save_quote(self, quote: QuoteRecord) -> None:
-        doc = quote.model_dump(mode="json")
-        await self._quotes.replace_one({"quote_id": quote.quote_id}, doc, upsert=True)
+        await save_document(self._quotes, "quote_id", quote)
 
     async def get_quote(self, quote_id: str) -> QuoteRecord | None:
         doc = await self._quotes.find_one({"quote_id": quote_id})
         if doc is None:
             return None
         doc.pop("_id", None)
-        return QuoteRecord(**doc)
+        return load(QuoteRecord, doc)
 
     async def list_quotes(
         self,
@@ -143,7 +145,7 @@ class MongoSourcingRepository:
         for doc in docs:
             doc.pop("_id", None)
             try:
-                result.append(QuoteRecord(**doc))
+                result.append(load(QuoteRecord, doc))
             except Exception as exc:
                 logger.warning("Skipping malformed Quote document: %s", exc)
         return result

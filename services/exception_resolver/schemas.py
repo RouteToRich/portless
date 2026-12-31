@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 
 # ---------------------------------------------------------------------------
 # Enumerations
@@ -79,7 +81,8 @@ class AgentAnalysis(BaseModel):
 # Core record (persisted)
 # ---------------------------------------------------------------------------
 
-class ExceptionRecord(BaseModel):
+class ExceptionRecord(Remembering):
+    FINAL = {"status": frozenset(["RESOLVED"])}
     exception_id: str = Field(default_factory=lambda: f"EXC-{uuid4().hex[:10].upper()}")
     deal_id: str
     source_event: str = ""          # EventTopic value that triggered this

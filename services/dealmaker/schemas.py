@@ -14,6 +14,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering
+
 
 # ---------------------------------------------------------------------------
 # Proforma Invoice
@@ -58,8 +60,9 @@ class IssuePiRequest(BaseModel):
     idempotency_key: str | None = None
 
 
-class PiRecord(BaseModel):
+class PiRecord(Remembering):
     """Proforma Invoice as stored in the repository."""
+    FINAL = {"status": frozenset(["ACCEPTED", "SUPERSEDED"])}
 
     pi_id: str
     deal_id: str
@@ -187,8 +190,9 @@ class IssuePoRequest(BaseModel):
     to PO_ISSUED; the others are issued while it already is."""
 
 
-class PoRecord(BaseModel):
+class PoRecord(Remembering):
     """Purchase Order as stored in the repository."""
+    FINAL = {"status": frozenset(["CANCELLED"])}
 
     po_id: str
     deal_id: str

@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from typing import Protocol, runtime_checkable
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import ExceptionRecord, ExceptionStatus
 
@@ -43,7 +45,8 @@ class InMemoryExceptionRepository:
         self._store: dict[str, ExceptionRecord] = {}
 
     async def save(self, record: ExceptionRecord) -> None:
-        self._store[record.exception_id] = record
+        self._store[record.exception_id] = remember(merged(record, self._store.get(record.exception_id)))
+        remember(record)
 
     async def get(self, exception_id: str) -> ExceptionRecord | None:
         return self._store.get(exception_id)
@@ -68,19 +71,18 @@ class MongoExceptionRepository:
         self._col = collection
 
     async def save(self, record: ExceptionRecord) -> None:
-        doc = record.model_dump(mode="json")
-        await self._col.replace_one({"exception_id": record.exception_id}, doc, upsert=True)
+        await save_document(self._col, "exception_id", record)
 
     async def get(self, exception_id: str) -> ExceptionRecord | None:
         doc = await self._col.find_one({"exception_id": exception_id})
         if doc is None:
             return None
         doc.pop("_id", None)
-        return ExceptionRecord(**doc)
+        return load(ExceptionRecord, doc)
 
     async def list_by_deal(self, deal_id: str) -> list[ExceptionRecord]:
         cursor = self._col.find({"deal_id": deal_id}, sort=[("raised_at", -1)])
-        return [ExceptionRecord(**{**doc, "_id": None} if "_id" in doc else doc)
+        return [load(ExceptionRecord, doc)
                 async for doc in cursor
                 if not doc.pop("_id", None) or True]
 
@@ -89,7 +91,7 @@ class MongoExceptionRepository:
         docs = []
         async for doc in cursor:
             doc.pop("_id", None)
-            docs.append(ExceptionRecord(**doc))
+            docs.append(load(ExceptionRecord, doc))
         return docs
 
     async def list_all(self, limit: int = 100) -> list[ExceptionRecord]:
@@ -97,7 +99,7 @@ class MongoExceptionRepository:
         docs = []
         async for doc in cursor:
             doc.pop("_id", None)
-            docs.append(ExceptionRecord(**doc))
+            docs.append(load(ExceptionRecord, doc))
         return docs
 
 

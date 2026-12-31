@@ -26,7 +26,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
-from pydantic import BaseModel
+
+from shared.record_merge import Remembering, load, merged, remember, save_document
 
 from .config import settings
 
@@ -64,7 +65,8 @@ the display tells them apart."""
 ISSUED_VALUES: tuple[str, ...] = tuple(s.value for s in ISSUED_STATUSES)
 
 
-class EmailHistoryRecord(BaseModel):
+class EmailHistoryRecord(Remembering):
+    FINAL = {"status": frozenset(["sent", "modified_sent"])}
     email_id: str
     negotiation_id: str
     deal_id: str
@@ -114,22 +116,24 @@ class InMemoryEmailHistoryRepository:
         self._store: dict[str, dict[str, Any]] = {}
 
     async def save(self, record: EmailHistoryRecord) -> None:
-        self._store[record.email_id] = record.model_dump()
+        now = self._store.get(record.email_id)
+        self._store[record.email_id] = merged(record, EmailHistoryRecord(**now) if now else None).model_dump()
+        remember(record)
 
     async def get(self, email_id: str) -> EmailHistoryRecord | None:
         doc = self._store.get(email_id)
-        return EmailHistoryRecord(**doc) if doc else None
+        return load(EmailHistoryRecord, doc) if doc else None
 
     async def list_by_negotiation(self, negotiation_id: str) -> list[EmailHistoryRecord]:
         return [
-            EmailHistoryRecord(**d)
+            load(EmailHistoryRecord, d)
             for d in self._store.values()
             if d.get("negotiation_id") == negotiation_id
         ]
 
     async def list_by_deal(self, deal_id: str) -> list[EmailHistoryRecord]:
         return [
-            EmailHistoryRecord(**d)
+            load(EmailHistoryRecord, d)
             for d in self._store.values()
             if d.get("deal_id") == deal_id
         ]
@@ -155,24 +159,23 @@ class MongoEmailHistoryRepository:
         await self._col.create_index([("created_at", DESCENDING)], background=True)
 
     async def save(self, record: EmailHistoryRecord) -> None:
-        doc = record.model_dump()
-        await self._col.replace_one({"email_id": record.email_id}, doc, upsert=True)
+        await save_document(self._col, "email_id", record, mode="python")
 
     async def get(self, email_id: str) -> EmailHistoryRecord | None:
         doc = await self._col.find_one({"email_id": email_id}, {"_id": 0})
-        return EmailHistoryRecord(**doc) if doc else None
+        return load(EmailHistoryRecord, doc) if doc else None
 
     async def list_by_negotiation(self, negotiation_id: str) -> list[EmailHistoryRecord]:
         cursor = self._col.find(
             {"negotiation_id": negotiation_id}, {"_id": 0}
         ).sort("created_at", 1)
-        return [EmailHistoryRecord(**d) async for d in cursor]
+        return [load(EmailHistoryRecord, d) async for d in cursor]
 
     async def list_by_deal(self, deal_id: str) -> list[EmailHistoryRecord]:
         cursor = self._col.find(
             {"deal_id": deal_id}, {"_id": 0}
         ).sort("created_at", 1)
-        return [EmailHistoryRecord(**d) async for d in cursor]
+        return [load(EmailHistoryRecord, d) async for d in cursor]
 
 
 async def record_deal_email(

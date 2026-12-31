@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol, runtime_checkable
 
-from shared.record_merge import changes, remember
+from shared.record_merge import SAVE_TRIES, SaveConflict, changes, load, merged, remember, save_document
 
 from .config import settings
 from .schemas import EscrowHoldRecord, PayoutRecord
@@ -22,13 +22,11 @@ logger = logging.getLogger(__name__)
 _repository: "EscrowGuardRepository | None" = None
 _motor_client = None
 
-SAVE_TRIES = 8
-
 CLAIM_LIFE = timedelta(minutes=15)
 """A release takes seconds; an older claim is from one the host cut off."""
 
 
-class EscrowSaveConflict(RuntimeError):
+class EscrowSaveConflict(SaveConflict):
     """The escrow kept changing while it was saved; nothing was written."""
 
 
@@ -158,7 +156,8 @@ class InMemoryEscrowGuardRepository:
 
     # -- payouts --------------------------------------------------------------
     async def save_payout(self, payout: PayoutRecord) -> None:
-        self._payouts[payout.payout_id] = payout
+        self._payouts[payout.payout_id] = remember(merged(payout, self._payouts.get(payout.payout_id)))
+        remember(payout)
 
     async def get_payout(self, payout_id: str) -> PayoutRecord | None:
         return self._payouts.get(payout_id)
@@ -209,34 +208,34 @@ class MongoEscrowGuardRepository:
         if not doc:
             return None
         doc.pop("_id", None)
-        return remember(EscrowHoldRecord(**doc))
+        return load(EscrowHoldRecord, doc)
 
     async def get_hold_by_deal(self, deal_id: str) -> EscrowHoldRecord | None:
         doc = await self._holds.find_one({"deal_id": deal_id}, sort=[("created_at", -1)])
         if not doc:
             return None
         doc.pop("_id", None)
-        return remember(EscrowHoldRecord(**doc))
+        return load(EscrowHoldRecord, doc)
 
     async def get_hold_by_ext_ref(self, ext_ref: str) -> EscrowHoldRecord | None:
         doc = await self._holds.find_one({"ext_ref": ext_ref})
         if not doc:
             return None
         doc.pop("_id", None)
-        return remember(EscrowHoldRecord(**doc))
+        return load(EscrowHoldRecord, doc)
 
     async def get_hold_by_idempotency_key(self, key: str) -> EscrowHoldRecord | None:
         doc = await self._holds.find_one({"idempotency_key": key})
         if not doc:
             return None
         doc.pop("_id", None)
-        return remember(EscrowHoldRecord(**doc))
+        return load(EscrowHoldRecord, doc)
 
     async def list_holds(self) -> list[EscrowHoldRecord]:
         results = []
         async for doc in self._holds.find({}):
             doc.pop("_id", None)
-            results.append(remember(EscrowHoldRecord(**doc)))
+            results.append(load(EscrowHoldRecord, doc))
         return results
 
     async def claim_tranche(self, escrow_id: str, tranche_id: str, token: str) -> bool:
@@ -263,39 +262,38 @@ class MongoEscrowGuardRepository:
 
     # -- payouts --------------------------------------------------------------
     async def save_payout(self, payout: PayoutRecord) -> None:
-        doc = payout.model_dump(mode="json")
-        await self._payouts.replace_one({"payout_id": payout.payout_id}, doc, upsert=True)
+        await save_document(self._payouts, "payout_id", payout)
 
     async def get_payout(self, payout_id: str) -> PayoutRecord | None:
         doc = await self._payouts.find_one({"payout_id": payout_id})
         if not doc:
             return None
         doc.pop("_id", None)
-        return PayoutRecord(**doc)
+        return load(PayoutRecord, doc)
 
     async def get_payout_by_idempotency_key(self, key: str) -> PayoutRecord | None:
         doc = await self._payouts.find_one({"idempotency_key": key})
         if not doc:
             return None
         doc.pop("_id", None)
-        return PayoutRecord(**doc)
+        return load(PayoutRecord, doc)
 
     async def get_payout_by_ext_ref(self, ext_ref: str) -> PayoutRecord | None:
         doc = await self._payouts.find_one({"ext_ref": ext_ref})
         if not doc:
             return None
         doc.pop("_id", None)
-        return PayoutRecord(**doc)
+        return load(PayoutRecord, doc)
 
     async def list_payouts_by_deal(self, deal_id: str) -> list[PayoutRecord]:
         results = []
         async for doc in self._payouts.find({"deal_id": deal_id}, sort=[("created_at", -1)]):
             doc.pop("_id", None)
-            results.append(PayoutRecord(**doc))
+            results.append(load(PayoutRecord, doc))
         return results
 
     async def list_payouts(self) -> list[PayoutRecord]:
-        return [PayoutRecord(**{k: v for k, v in doc.items() if k != "_id"}) async for doc in self._payouts.find({})]
+        return [load(PayoutRecord, doc) async for doc in self._payouts.find({})]
 
 
 async def _create_indexes(holds_col, payouts_col) -> None:

@@ -45,6 +45,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from shared.record_merge import Remembering, load, merged, remember, save_document
+
 logger = logging.getLogger(__name__)
 
 ACTION = "CONFIRM_SUPPLIER_ORDER"
@@ -86,7 +88,8 @@ class Attempt(BaseModel):
     note: str | None = None
 
 
-class Commitment(BaseModel):
+class Commitment(Remembering):
+    FINAL = {"status": frozenset(["confirmed"])}
     deal_id: str
     agreed_price: float
     quantity_mt: float
@@ -146,8 +149,7 @@ async def get(deal_id: str) -> Commitment | None:
         try:
             doc = await col.find_one({"deal_id": deal_id})
             if doc:
-                doc.pop("_id", None)
-                return Commitment(**doc)
+                return load(Commitment, doc)
             return None
         except Exception as exc:  # noqa: BLE001
             logger.warning("SupplierCommitment: read failed for %s: %s", deal_id, exc)
@@ -166,11 +168,12 @@ async def _store(c: Commitment) -> None:
     col = _mongo()
     if col is not None:
         try:
-            await col.replace_one({"deal_id": c.deal_id}, c.model_dump(mode="python"), upsert=True)
+            await save_document(col, "deal_id", c, mode="python")
             return
         except Exception as exc:  # noqa: BLE001
             logger.warning("SupplierCommitment: write failed for %s: %s", c.deal_id, exc)
-    _memory[c.deal_id] = c
+    _memory[c.deal_id] = remember(merged(c, _memory.get(c.deal_id)))
+    remember(c)
 
 
 def _now() -> datetime:
@@ -573,8 +576,7 @@ async def sweep(now: datetime | None = None) -> int:
     if col is not None:
         try:
             async for doc in col.find({"status": "requested"}):
-                doc.pop("_id", None)
-                rows.append(Commitment(**doc))
+                rows.append(load(Commitment, doc))
         except Exception as exc:  # noqa: BLE001
             logger.warning("SupplierCommitment: sweep read failed: %s", exc)
     rows += [c for c in _memory.values() if c.status == "requested" and c.deal_id not in {r.deal_id for r in rows}]

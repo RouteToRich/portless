@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from shared.record_merge import Remembering
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +134,7 @@ class MappingResult(BaseModel):
 # Persisted inbound email record
 # ---------------------------------------------------------------------------
 
-class InboundEmailRecord(BaseModel):
+class InboundEmailRecord(Remembering):
     inbound_id: str
     from_address: str
     to_address: str

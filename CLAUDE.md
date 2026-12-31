@@ -45,7 +45,7 @@ make up    # docker compose up --build
 make down
 
 # Tests
-pytest -q                                 # full suite (6619 pass, ~3 min in 6 parallel parts)
+pytest -q                                 # full suite (6652 pass, ~3 min in 6 parallel parts)
 pytest -q --cov=agents --cov=services --cov=shared --cov=app --cov-branch --cov-report=term  # 92.0% line + branch without services/automation; money modules + safety.py + 2026-11-19 modules at 100% (2026-11-19)
 pytest tests/test_health.py -q            # smoke: every service boots + /health 200
 pytest -m smoke -q                        # markers by file (tests/markers.py): smoke · money · unit · integration · slow · regression
@@ -209,6 +209,7 @@ pytest tests/test_deals_http_and_callbacks.py  # tenancy, deal routes, every sag
 pytest tests/test_continuations_safety.py # kill switch and replay on every event handler
 pytest tests/test_repositories_contract.py # every repository: in-memory and Mongo obey one contract; backend selection
 pytest tests/test_routes_and_clients.py   # every route's status codes; every REST client's calls
+pytest tests/test_actor_list.py          # TRACKER.md lists every Apify actor of the code, in the right group
 pytest tests/test_record_merge.py        # a save writes only what its caller changed: an old copy never takes back a released stage or a deal status
 pytest tests/test_event_store.py         # event store: a crash at each step, replay, give-up, records ahead of their status
 pytest tests/test_timer_and_partners.py  # one timer address, what the GitHub checks may read, SSE poll answer, customs agents / forwarders page
@@ -377,7 +378,7 @@ Each service implements a `Protocol` with two concrete backends:
 
 `init_repository()` selects at startup; `get_repository()` returns the active instance.
 
-**Concurrent saves** (`shared/record_merge.py`): `EscrowHoldRecord` and `DealRecord` remember how they looked when read; `save_hold` / `save` write only the changed fields onto the current document (escrow: revision check, a RELEASED stage never goes back, a payout read twice is counted once). Always start from a record the repository returned and use `model_copy`; a freshly built record is written whole.
+**Concurrent saves** (`shared/record_merge.py`): stored records that two jobs can save at once extend `Remembering` (escrow, deal, payout, inspection / freight / customs order, approval, negotiation, compliance, supplier commitment, PI, PO, RFQ, quote, document, e-mails, exception). A record remembers how it looked when read; `save_document` (Mongo) / `merged` (in memory) write only the changed fields, merge lists and nested parts with what was saved meanwhile, never move a finished state (`FINAL`) back from an older copy, and take results named in `WHOLE` as one piece. Repositories read with `load(Model, doc)`. Always start from a record the repository returned; a freshly built one is written whole. Never add a bare `replace_one` for such a record.
 
 **Crash-safety pattern:** all create operations write a `PENDING` record to the repository *before* calling the external connector. A crash during the connector call leaves an audit trace rather than a silent hole.
 
@@ -550,7 +551,7 @@ Pipeline continuations (`shared/orchestration/continuations.py`) subscribe in th
 | Stripe Treasury | `payments.py` | âœ… Wired â€” stub when `STRIPE_SECRET_KEY` absent |
 | Payoneer | `payments.py` | âœ… Wired â€” stub when `PAYONEER_CLIENT_ID` absent |
 | Google Drive | `google_drive.py` | âœ… Wired â€” PRIMARY store for generated PI/PO/DocuGen documents; local-disk fallback (loudly logged) when `GOOGLE_DRIVE_REFRESH_TOKEN` absent or an upload fails |
-| PortLess Apify actors | `apify.py` | âœ… Wired â€” 8 slots (buyers, demand benchmark, suppliers, contacts, screening, e-mail check, carrier tracking); empty result when `APIFY_TOKEN` absent; daily run budget `APIFY_MAX_RUNS_PER_DAY`. **External actor** (not produced by `/actor-pipeline`'s automatic research loop â€” generate it deliberately with the pipeline skills, row schema on the connector class): `india-supplier-finder-ai`. Carrier tracking runs on `multi-carrier-tracking-ai` (needs a plan that can run public Actors) |
+| PortLess Apify actors | `apify.py` | âœ… Wired â€” 8 slots (buyers, demand benchmark, suppliers, contacts, screening, e-mail check, carrier tracking); empty result when `APIFY_TOKEN` absent; daily run budget `APIFY_MAX_RUNS_PER_DAY`. Full list with status: `TRACKER.md`, section "Apify actors in PortLess". **External actor** (not produced by `/actor-pipeline`'s automatic research loop â€” generate it deliberately with the pipeline skills, row schema on the connector class): `india-supplier-finder-ai`. Carrier tracking runs on `multi-carrier-tracking-ai` (needs a plan that can run public Actors) |
 
 All other connectors (`trade_intel.py`, `demand_signals.py`, `regulatory.py`) make real HTTP calls; missing credentials return empty/error results gracefully.
 

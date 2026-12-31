@@ -15,6 +15,8 @@ from typing import Protocol, runtime_checkable
 
 from shared.domain.enums import DocumentType
 
+from shared.record_merge import load, merged, remember, save_document
+
 from .config import settings
 from .schemas import DocumentRecord
 
@@ -48,7 +50,8 @@ class InMemoryDocuGenRepository:
         self._docs: dict[str, DocumentRecord] = {}
 
     async def save(self, doc: DocumentRecord) -> None:
-        self._docs[doc.doc_id] = doc
+        self._docs[doc.doc_id] = remember(merged(doc, self._docs.get(doc.doc_id)))
+        remember(doc)
 
     async def get(self, doc_id: str) -> DocumentRecord | None:
         return self._docs.get(doc_id)
@@ -84,15 +87,14 @@ class MongoDocuGenRepository:
         self._col = col
 
     async def save(self, doc: DocumentRecord) -> None:
-        d = doc.model_dump(mode="json")
-        await self._col.replace_one({"doc_id": doc.doc_id}, d, upsert=True)
+        await save_document(self._col, "doc_id", doc)
 
     async def get(self, doc_id: str) -> DocumentRecord | None:
         d = await self._col.find_one({"doc_id": doc_id})
         if d is None:
             return None
         d.pop("_id", None)
-        return DocumentRecord(**d)
+        return load(DocumentRecord, d)
 
     async def get_by_deal_and_type(
         self, deal_id: str, doc_type: DocumentType
@@ -104,14 +106,14 @@ class MongoDocuGenRepository:
         if d is None:
             return None
         d.pop("_id", None)
-        return DocumentRecord(**d)
+        return load(DocumentRecord, d)
 
     async def list_by_deal(self, deal_id: str) -> list[DocumentRecord]:
         cursor = self._col.find({"deal_id": deal_id}, sort=[("created_at", -1)])
         results = []
         async for d in cursor:
             d.pop("_id", None)
-            results.append(DocumentRecord(**d))
+            results.append(load(DocumentRecord, d))
         return results
 
     async def get_by_idempotency_key(self, key: str) -> DocumentRecord | None:
@@ -119,7 +121,7 @@ class MongoDocuGenRepository:
         if d is None:
             return None
         d.pop("_id", None)
-        return DocumentRecord(**d)
+        return load(DocumentRecord, d)
 
 
 # ---------------------------------------------------------------------------

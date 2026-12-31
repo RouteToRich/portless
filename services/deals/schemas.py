@@ -295,6 +295,8 @@ class DealRecord(Remembering):
       - ``winning_supplier_id`` / ``winning_cms`` — best SOURCE decision
       - ``status_history`` — immutable audit trail of every status transition
     """
+    FINAL = {"status": frozenset(["CANCELLED", "NEGOTIATION_FAILED", "PAID", "REFUNDED"])}
+    WHOLE = frozenset(["match_results", "limits", "selected_pair", "radar_estimate", "composition", "inspection_types"])
 
     # ── Identity ─────────────────────────────────────────────────────────
     deal_id: str
