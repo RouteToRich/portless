@@ -69,6 +69,47 @@ async def test_nothing_changes_on_a_long_running_server(monkeypatch):
     assert await background.drain(2.0) == 0
 
 
+async def test_a_request_waits_only_for_its_own_work(monkeypatch):
+    """Found on the live app: the timer's answer waited for the scan it had started in another request."""
+    order: list[str] = []
+    scan_may_end = asyncio.Event()
+
+    async def scan_step():
+        await scan_may_end.wait()
+        order.append("scan step")
+
+    async def scan():
+        background.spawn(scan_step())  # work started by work still belongs to its request
+
+    async def click():
+        await asyncio.sleep(0.01)
+        order.append("click work")
+
+    async def app(scope, receive, send):
+        background.spawn({"/scan": scan, "/click": click}[scope["path"]]())
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def ask(path):
+        async def send(message):
+            order.append(f"{path} answered")
+        await background.ServerlessMiddleware(app)({"type": "http", "method": "POST", "path": path}, None, send)
+
+    monkeypatch.setattr(background, "serverless", lambda: True)
+    monkeypatch.setattr(background, "read_settings_again", AsyncMock())
+    slow = asyncio.create_task(ask("/scan"))
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(asyncio.create_task(ask("/click")), 2)
+    assert order == ["click work", "/click answered"] and not slow.done()
+    scan_may_end.set()
+    await asyncio.wait_for(slow, 2)
+    assert order[2:] == ["scan step", "/scan answered"]
+
+
+async def test_work_of_an_unknown_request_is_waited_for():
+    future = asyncio.get_running_loop().create_future()  # what the database driver answers with
+    assert background._ours(future, object())
+
+
 async def test_drain_waits_for_work_started_by_work_and_gives_up_in_time():
     seen = []
 

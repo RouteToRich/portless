@@ -5,7 +5,8 @@ caller is not kept waiting. On a long-running server that is fine. A serverless 
 the moment the answer is sent (shared/hosting.py): the task stops half way, and the gate says
 APPROVED with nothing done. There ``ServerlessMiddleware`` holds the end of the answer until the
 started work is done (at most ``SERVERLESS_DRAIN_SECONDS``, 200), and reads again the settings
-another instance may have changed.
+another instance may have changed. One instance answers several requests at a time: each waits only
+for the work it started itself, so the timer and a click never wait for a scan next to them.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import logging
 import os
 import time
 from collections.abc import Coroutine, Iterable
+from contextvars import ContextVar
 from typing import Any
 
 from .hosting import serverless
@@ -23,6 +25,8 @@ logger = logging.getLogger(__name__)
 _tasks: set[asyncio.Task] = set()
 SETTINGS_SECONDS = 60.0
 _settings_read = 0.0
+_request: ContextVar[object | None] = ContextVar("portless_request", default=None)
+"""The request being answered. A task keeps the one it was started in, and passes it to what it starts."""
 
 
 def spawn(coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
@@ -33,15 +37,22 @@ def spawn(coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
     return task
 
 
+def _ours(task: Any, request: object | None) -> bool:
+    """Started by this request; work whose request is unknown counts as ours."""
+    context = getattr(task, "get_context", None)  # a driver's Future has none
+    owner = context().get(_request) if context else None
+    return request is None or owner is None or owner is request
+
+
 def _pending() -> set[asyncio.Task]:
-    """Started work of this event loop: here, the event bus, cost lines, memory notes."""
+    """Started work of this request: here, the event bus, cost lines, memory notes."""
     from shared import cost_meter, deal_costs, knowledge
     from shared.bus import get_publisher
     bus = get_publisher()
     groups: Iterable[Any] = (_tasks, getattr(bus, "_tasks", ()), getattr(bus, "_local_tasks", ()),
                              deal_costs._tasks, cost_meter._tasks, knowledge._pending)
-    loop = asyncio.get_running_loop()
-    return {t for g in groups for t in list(g) if not t.done() and t.get_loop() is loop}
+    loop, request = asyncio.get_running_loop(), _request.get()
+    return {t for g in groups for t in list(g) if not t.done() and t.get_loop() is loop and _ours(t, request)}
 
 
 async def drain(timeout: float) -> int:
@@ -90,6 +101,7 @@ class ServerlessMiddleware:
         if scope["type"] != "http" or not serverless():
             await self.app(scope, receive, send)
             return
+        _request.set(object())
         await read_settings_again()
         reading = scope["method"] in ("GET", "HEAD", "OPTIONS")
 
