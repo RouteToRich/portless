@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -136,10 +136,18 @@ async def record_verdict(deal_id: str, sample_id: str, *, verdict: str, note: st
     return row
 
 
+async def _note(deal_id: str, sample_id: str, **fields: Any) -> None:
+    rows = [dict(x) for x in (getattr(await _deal(deal_id), "samples", None) or [])]
+    _find(rows, sample_id).update(fields)
+    await _save(deal_id, rows)
+
+
 async def poll_couriers(deals: list[Any] | None = None) -> dict[str, Any]:
     """Shipped samples tracked by their AWB (A.38 courier mode): a delivered parcel is recorded
     (``courier_status``, ``delivered_at``, ``signed_by``) and the sample waits for the buyer's verdict.
-    Nothing runs while the actor is switched off. Never raises."""
+    Each courier is read only with its own free key (``tracking_lines.COURIERS``); without one the sample says
+    what to do (``tracking_note``). A parcel is asked for twice a day. Never raises."""
+    from shared.connectors import tracking_lines
     out: dict[str, Any] = {"polled": 0, "delivered": []}
     try:
         if deals is None:
@@ -147,6 +155,14 @@ async def poll_couriers(deals: list[Any] | None = None) -> dict[str, Any]:
             deals = await get_repository().list_active(limit=5000)
         parcels = [(d.deal_id, s) for d in deals for s in (getattr(d, "samples", None) or [])
                    if s.get("status") == "shipped" and s.get("awb") and not s.get("delivered_at")]
+        now = datetime.now(timezone.utc)
+        recent = (now - timedelta(hours=12)).isoformat()
+        for deal_id, s in parcels:
+            todo = tracking_lines.courier_to_do(s.get("courier"))
+            if (s.get("tracking_note") or "") != todo:
+                await _note(deal_id, s["sample_id"], tracking_note=todo or None)
+        parcels = [(d, s) for d, s in parcels if tracking_lines.courier_ready(s.get("courier"))
+                   and str(s.get("courier_polled_at") or "") < recent]
         if not parcels:
             return out
         from shared.connectors.registry import get_connector
@@ -159,11 +175,12 @@ async def poll_couriers(deals: list[Any] | None = None) -> dict[str, Any]:
         for deal_id, s in parcels:
             p = by_awb.get(s["awb"])
             if p is None:
+                await _note(deal_id, s["sample_id"], courier_polled_at=now.isoformat())
                 continue
             deal = await _deal(deal_id)
             rows = [dict(x) for x in (getattr(deal, "samples", None) or [])]
             row = _find(rows, s["sample_id"])
-            row.update(courier_status=p["status"], courier_last_scan=p.get("last_scan"))
+            row.update(courier_status=p["status"], courier_last_scan=p.get("last_scan"), courier_polled_at=now.isoformat())
             if p["delivered"]:
                 row.update(delivered_at=p.get("delivered_at") or datetime.now(timezone.utc).isoformat(),
                            signed_by=p.get("signed_by"))

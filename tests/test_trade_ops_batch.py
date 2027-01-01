@@ -563,9 +563,6 @@ def test_pending_connector_normalisers():
     assert p["delivered"] and p["status"] == "delivered"
     lead = am.ApifyBuyLeadsConnector.lead({"board": "tradekey", "country": "DE", "quantityMt": "25"})
     assert lead["source"] == "buy_lead:tradekey" and lead["quantity_mt"] == 25.0 and lead["flags"] == ["unverified_lead"]
-    assert am.ApifyFoodTendersConnector.tender({"quantity": 5000, "unit": "kg"})["quantity_mt"] == 5.0
-    assert am.ApifyFoodTendersConnector.tender({"quantity": 5, "unit": "bags"})["quantity_mt"] is None
-    assert am.ApifyFoodTendersConnector.tender({"quantity": 5, "unit": "MT"})["quantity_mt"] == 5.0
 
 
 async def test_pending_connectors_stub_until_built(monkeypatch):
@@ -587,7 +584,8 @@ async def test_pending_connectors_run_once_built(monkeypatch):
             "apify_destination_rules": [{"country": "DE"}], "apify_import_refusals": [{"country": "DE"}],
             "apify_registry_lookup": [{"lookupKind": "mpeda", "lookupQuery": "1", "status": "active"}],
             "apify_courier_tracking": [{"trackingNumber": "1"}], "apify_buy_leads": [{"board": "b"}],
-            "apify_food_tenders": [{"buyer": "WFP"}]}
+            "apify_customs_brokers": [{"licenceNumber": "11/1"}]}
+    monkeypatch.setenv("DHL_API_KEY", "k")
     for cls in am.PENDING_CONNECTORS:
         if cls.name not in rows:
             continue  # the later slots have their own test (test_radar_sources_batch.py)
@@ -595,7 +593,7 @@ async def test_pending_connectors_run_once_built(monkeypatch):
         c = cls()
         monkeypatch.setattr(c, "run", AsyncMock(return_value=rows[cls.name]))
         out = await c.quote({"lookups": [{"kind": "mpeda", "number": "1"}], "parcels": [{"awb": "1", "courier": "dhl"}],
-                             "hs_codes": ["0904"], "countries": ["DE"], "products": ["pepper"]})
+                             "hs_codes": ["0904"], "countries": ["DE"], "products": ["pepper"], "licence_numbers": ["11/1"], "offices": ["mumbai"]})
         assert out["total"] == 1 and not out.get("stub")
 
 
@@ -872,6 +870,7 @@ async def test_refusals(monkeypatch):
 
 async def test_courier_poll_marks_samples_delivered(repo, monkeypatch):
     from shared.orchestration import samples
+    monkeypatch.setenv("DHL_API_KEY", "k")
     await repo.save(_deal(samples=[{"sample_id": "SMP-1", "status": "shipped", "awb": "77", "courier": "dhl"},
                                    {"sample_id": "SMP-2", "status": "requested"}]))
     assert (await samples.poll_couriers([]))["polled"] == 0
@@ -882,7 +881,7 @@ async def test_courier_poll_marks_samples_delivered(repo, monkeypatch):
     s = (await repo.get("DEAL-ABC123")).samples[0]
     assert s["signed_by"] == "Saeed" and s["delivered_at"] == "2026-11-18"
     assert (await samples.poll_couriers())["polled"] == 0  # delivered ones are not polled again
-    await repo.save(_deal(deal_id="DEAL-ZZZ999", samples=[{"sample_id": "SMP-3", "status": "shipped", "awb": "9"}]))
+    await repo.save(_deal(deal_id="DEAL-ZZZ999", samples=[{"sample_id": "SMP-3", "status": "shipped", "awb": "9", "courier": "dhl"}]))
     _connector(monkeypatch, {"stub": True})
     assert (await samples.poll_couriers())["stub"]
 

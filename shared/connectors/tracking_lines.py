@@ -95,3 +95,34 @@ def overview() -> dict[str, list[str]]:
     for line in LINES:
         out[how(line)].append(line.name)
     return out
+
+
+# ── sample parcels ──────────────────────────────────────────────────────────
+
+COURIERS: dict[str, tuple[str, tuple[str, ...], str]] = {
+    "dhl": ("DHL", ("DHL_API_KEY",), "developer.dhl.com"),
+    "fedex": ("FedEx", ("FEDEX_API_KEY", "FEDEX_API_SECRET"), "developer.fedex.com"),
+    "ups": ("UPS", ("UPS_CLIENT_ID", "UPS_CLIENT_SECRET"), "developer.ups.com"),
+    "aramex": ("Aramex", ("ARAMEX_API_ACCOUNT",), "your Aramex account, user:password:number:pin:entity:country"),
+}
+"""Couriers the actor reads, each only with our own free key: name, settings, where the key comes from."""
+
+
+def courier_ready(courier: str | None) -> bool:
+    row = COURIERS.get((courier or "").strip().lower())
+    return bool(row) and configured(*row[1])
+
+
+def courier_key_lines() -> str:
+    return "\n".join(f"{slug}: {':'.join(os.environ[k].strip() for k in keys)}"
+                     for slug, (_, keys, _) in COURIERS.items() if configured(*keys))
+
+
+def courier_to_do(courier: str | None) -> str:
+    """Why this parcel is not followed by itself; empty when it is."""
+    if courier_ready(courier):
+        return ""
+    row = COURIERS.get((courier or "").strip().lower())
+    if row is None:
+        return "this courier is not read automatically: ask the buyer whether the sample has arrived"
+    return f"{row[0]} needs its free key ({row[2]}): set {' and '.join(row[1])}"

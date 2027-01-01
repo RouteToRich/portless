@@ -7985,6 +7985,9 @@ These came from reading the code. They are not changes already made.
 | DEF-25 | Defect, money | Two refunds or two payouts asked for at the same moment both counted the same money. | `test_money_faults.py`, `scripts/real_db_checks.py` | Fixed 2026-12-31: one money decision per escrow at a time |
 | DEF-26 | Defect | A pre-arranged deal still asked other suppliers for a price. | TC-E2E | Fixed 2026-12-31 |
 | DEF-27 | Defect, speed | With 300 deals the prospect desk and the daily list took 16 seconds. | `scripts/real_db_checks.py` | Fixed 2026-12-31: 1 to 2 seconds |
+| DEF-28 | Defect, money | The scan list held a wrong code, so the radar compared the price of mannitol with glycerine companies. | `test_found_company.py` | Fixed 2027-01-01: search word checked per HS code |
+| DEF-29 | Defect | Found companies carried words of a web page as people, and the wrong country. | `test_found_company.py`, `test_buyer_seller_search.py` | Fixed 2027-01-01 |
+| DEF-30 | Defect, cost | A paid reader run whose server stopped in the middle was started and paid for again. | `test_data_readers.py` | Fixed 2027-01-01: the run is picked up again |
 
 Before automating, check these expected results against a running system, because the exact value could not be confirmed from the route alone: request body shapes for `/sourcing/verify/{id}`, `/shield-link/qc/quote`, `/shield-link/freight/quote`, `/trade-min/scan` and `/trade-min/catalogue`; console labels for "Scan", "Enrich", "Re-check", "Re-score", "Send", "Sign in" and "Sign out"; reminder timings that depend on `DEAL_*_AFTER_HOURS`.
 

@@ -514,7 +514,7 @@ async def sweep_data_jobs(now: datetime | None = None, *, deals: list[Any] | Non
 
     # Data jobs (each off by its own switch, and an actor slot only once that actor is built):
     # Gulf peg check (monthly), destination requirements (monthly ITP / weekly ePing), import refusals,
-    # PortLess registrations at their source, buy requests / tenders, courier AWBs, mission reminders.
+    # PortLess registrations at their source, buy requests, customs agents' licences, courier AWBs, mission reminders.
     data_jobs = (
         ("fx_peg_check", "shared.fx_rates", "monthly_peg_check", _MONTH),
         ("destination_itp", "shared.orchestration.destination_rules", "monthly", _MONTH),
@@ -529,6 +529,7 @@ async def sweep_data_jobs(now: datetime | None = None, *, deals: list[Any] | Non
         ("shared_booking", "shared.orchestration.shared_booking", "sweep", 0.0),
         ("country_feeds", "shared.country_feeds", "daily", _DAY),
         ("india_lists", "shared.orchestration.india_lists", "daily", _DAY),
+        ("customs_agents", "shared.orchestration.cha", "check_notices", _DAY),
     )
     import importlib
     from shared.hosting import serverless

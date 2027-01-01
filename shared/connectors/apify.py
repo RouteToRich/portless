@@ -368,8 +368,9 @@ class ApifyActorConnector(Connector):
 
         limit = min(self._max_items, max_items or self._max_items)
         key = None
+        asked = _usage.cache_key(self.actor_ref, actor_input, limit)
         if _usage.caches(self.actor_key):
-            key = _usage.cache_key(self.actor_ref, actor_input, limit)
+            key = asked
             hit = await _usage.cache_get(key)
             if hit is not None:
                 _usage.note_cache(self.actor_key, "hits")
@@ -380,7 +381,8 @@ class ApifyActorConnector(Connector):
                 return [r for r in (hit.get("rows") or []) if isinstance(r, dict)]
             _usage.note_cache(self.actor_key, "misses")
 
-        refusal = await _usage.reserve_run(self.actor_key)
+        open_run = await _usage.open_run(asked)
+        refusal = None if open_run else await _usage.reserve_run(self.actor_key)
         if refusal:
             global _warned_run_cap
             today = _usage.day_key()
@@ -397,18 +399,27 @@ class ApifyActorConnector(Connector):
         deadline = asyncio.get_event_loop().time() + self._timeout
 
         async with httpx.AsyncClient(timeout=first_wait + 30) as client:
-            resp = await client.post(
-                f"{self._base_url}/acts/{self.actor_ref}/runs",
-                params=params, json=actor_input, headers=self._headers(),
-            )
+            if open_run:
+                logger.info("Apify: run %s of %s was cut off here before, waiting for it again", open_run, self.actor_ref)
+                resp = await client.get(f"{self._base_url}/actor-runs/{open_run}", headers=self._headers())
+                if resp.status_code == 404:
+                    await _usage.note_open_run(asked, None)
+            else:
+                resp = await client.post(
+                    f"{self._base_url}/acts/{self.actor_ref}/runs",
+                    params={**params, "waitForFinish": 0 if _usage.keeps_open_runs() else first_wait}, json=actor_input, headers=self._headers(),
+                )
             if resp.status_code not in range(200, 300):
-                await _usage.release_run(self.actor_key)
+                if not open_run:
+                    await _usage.release_run(self.actor_key)
                 raise ApifyError(
                     f"Apify run start failed for {self.actor_ref}: HTTP {resp.status_code} — {resp.text[:300]}"
                 )
             run = resp.json().get("data") or {}
             run_id = run.get("id")
             status = run.get("status")
+            if run_id and not open_run and status not in _TERMINAL_RUN_STATUSES:
+                await _usage.note_open_run(asked, run_id)
 
             while status not in _TERMINAL_RUN_STATUSES and run_id:
                 remaining = deadline - asyncio.get_event_loop().time()
@@ -433,6 +444,7 @@ class ApifyActorConnector(Connector):
                 run = poll.json().get("data") or {}
                 status = run.get("status")
 
+            await _usage.note_open_run(asked, None)
             self.last_run = run
             _meter_run(run)
             try:

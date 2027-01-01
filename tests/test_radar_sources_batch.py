@@ -210,11 +210,7 @@ def test_list_actor_normalisers():
     assert reg["role"] == "supplier" and reg["registration_number"] == "CRES-1" and reg["country"] == "IN"
     b2b = am.ApifyIndiaB2BConnector().company({"companyName": "B", "site": "indiamart", "priceUsdPerMt": "4800", "maskedPhone": True})
     assert b2b["price_usd_per_mt"] == 4800.0 and b2b["flags"] == ["masked_phone"]
-    assert am.ApifyApmcTradersConnector().company({"traderName": "T"})["name"] == "T"
     assert am.ApifyAssociationMembersConnector().company({"companyName": "A", "association": "asta"})["flags"] == ["association_member"]
-    assert am.ApifyImporterListsConnector().company({"companyName": "I", "mentions": 3})["mentions"] == 3
-    assert am.ApifyBusinessDirectoryConnector().company({"companyName": "D", "directory": "europages"})["source"] == "directory:europages"
-    assert am.ApifyLocalBusinessConnector().company({"name": "L", "rating": "4.5"})["rating"] == 4.5
     row = am.ApifyIndiaExportStatsConnector.row({"hsCode": "0904.11", "country": "ARE", "period": "2026-09",
                                                  "valueUsd": 10000, "quantityMt": 2})
     assert row["unit_value_usd_per_mt"] == 5000.0 and row["country"] == "AE"
@@ -241,17 +237,13 @@ async def test_list_actor_quotes(monkeypatch):
 async def test_directory_ingest_suppliers_buyers_prices_and_contacts(monkeypatch):
     recorded = AsyncMock(return_value=True)
     monkeypatch.setattr("shared.pricebook.record", recorded)
-
-    async def quote(request):
-        return {"contacts": [{"input_name": "Hamburg Spice", "website": "https://hs.de", "email": "i@hs.de"}]}
-    monkeypatch.setattr("shared.connectors.registry.get_connector", lambda name: SimpleNamespace(quote=quote))
     companies = [
         {"name": "Kerala B2B", "role": "supplier", "source": "b2b:indiamart", "price_usd_per_mt": 4800, "gstin": "32AAA"},
         {"name": "Spices Reg", "role": "supplier", "source": "registry:spices_board", "registration_number": "CRES-9"},
         {"name": "US Imp", "role": "buyer", "source": "us_customs", "annual_volume_mt": 300, "shipments_12m": 12,
          "frequency_days": 30, "last_import_date": "2026-10-20", "typical_shipment_mt": 25},
         {"name": "Fwd Co", "role": "buyer", "flags": ["forwarder"]},
-        {"name": "Hamburg Spice", "role": "buyer", "source": "article"},
+        {"name": "Hamburg Spice", "role": "buyer", "source": "association:asta", "email": "i@hs.de"},
         {"name": ""},
     ]
     out = await directory_sources.ingest(companies, "090411", "DE")

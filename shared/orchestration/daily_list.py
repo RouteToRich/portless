@@ -287,10 +287,12 @@ async def _registrations(book: _Book, now: datetime) -> list[Item]:
     for a in await cha.agents():
         licence = cha.licence_state(a, now.date())
         if licence["state"] != "ok":
-            why = {"lapsed": "Its licence has lapsed: no order goes to it.", "no_date": "Its licence has no end date: no order goes to it."}
+            why = {"lapsed": "Its licence has lapsed: no order goes to it.", "no_date": "Its licence has no end date: no order goes to it.",
+                   "stopped": f"Customs says its licence is {(a.get('notice') or {}).get('status')}: no order goes to it."}
             out.append(Item(id=a["agent_id"], kind="registration", title=f"Customs agent {a['firm']}",
                             why=why.get(licence["state"], f"Its licence ends in {licence['days_left']} days."), answer="do",
-                            suggestion="Ask for the renewed licence and enter its new date.", path="/partners"))
+                            suggestion=("Add another agent at this port." if licence["state"] == "stopped"
+                                        else "Ask for the renewed licence and enter its new date."), path="/partners"))
     return out
 
 

@@ -15,7 +15,7 @@ Work on one phase at a time. The only exception: start phase 2 now, next to phas
 | 3. Real partners | Escrow, inspection, shipping and supplier payment work with your own accounts | Built, but tried only on our own simulators. Supplier payment in rupees is not built: it waits for your decision | Y38, Y39, Y44 | Y38 to Y44, Y46, Y47 | C05 to C10, C12, C39 |
 | 4. First real trade | One small order, paid, with the profit in your bank | The safety checks are done. Your real products and the order itself are missing | Y52, Y53, Y60 | Y52 to Y56, Y58, Y60 to Y64 | C15 to C21, C38 |
 | 5. Hands off | PortLess does more steps alone and repeats good orders | Mostly built and switched off on purpose until the first trade has worked | Y65, Y66, Y69 | Y17 to Y19, Y48, Y49, Y51, Y57, Y59, Y65 to Y70 | C13, C22 to C29, C33, C35 |
-| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71 to Y74 | C30 to C32, C34, C36, C40, C41 |
+| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71 to Y75 | C30 to C32, C34, C36, C40, C41 |
 
 ## How ready is each step for a real trade
 
@@ -49,14 +49,14 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**28 of 115 tasks done.** Still open:
+**29 of 116 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
-| After the first trades | 16 | 4 |
-| Later | 3 | 4 |
+| After the first trades | 17 | 4 |
+| Later | 3 | 3 |
 <!-- counts:end -->
 
 # Your tasks
@@ -198,6 +198,10 @@ Last checked: 2027-01-01
   - Why: with them PortLess follows these containers by itself and the buyer hears about every step.
   - Do: register for free at `api-portal.hlag.com` and `api-portal.cma-cgm.com` and ask for the container tracking product. Put the keys in Vercel yourself, never in the chat: `HAPAG_LLOYD_CLIENT_ID`, `HAPAG_LLOYD_CLIENT_SECRET` and `CMA_CGM_API_KEY`. Then redeploy. Only needed when a forwarder ships with one of these lines.
   - Done when: System Health names both lines as tracked automatically.
+- [ ] **Y75 · Free key of the courier you send samples with** `grow` `account`
+  - Why: PortLess then sees by itself when a sample has arrived and asks the buyer at the right moment.
+  - Do: register for free at `developer.dhl.com` and ask for "Shipment Tracking - Unified". Put the key in Vercel yourself, never in the chat: `DHL_API_KEY`. For FedEx use `FEDEX_API_KEY` and `FEDEX_API_SECRET`, for UPS `UPS_CLIENT_ID` and `UPS_CLIENT_SECRET`. Then redeploy. India Post, Blue Dart and DTDC cannot be read.
+  - Done when: a sent sample shows where it is.
 - [ ] **Y35 · Lawyer reads the contracts and rules** `first trade` `check`
   - Why: these texts bind you.
   - Do: sales contract, supplier terms, yearly agreement, privacy policy, customer checks (KYC and anti-money-laundering), blocked-country lists, how long records are kept, and which countries allow a first e-mail to a company you do not know. Ask that the inspection result is final for the payment stages. Ask the bank whether our sanctions check is enough for it.
@@ -459,8 +463,9 @@ Do these one by one, each after a few trades without a surprise.
 - [x] **C29 · Fresher market numbers** `grow` `build`
   - Do: use the lower duty India pays under trade agreements for every market, add Dubai customs data, and ITC Trade Map if its terms allow it.
   - Result: PortLess knows India's 17 agreements in force, with their first day, and the one with the European Union, which is signed but not in force. New since last year: Oman (1 June 2026), the United Kingdom (15 July 2026), New Zealand (20 October 2026). Only an agreement in force lowers the duty in the profit; before, a rate for the European Union would have been believed too early. The papers of an order ask for the right certificate of origin, and the first e-mail tells the buyer the duty it saves when both rates are known. When the European Union's agreement starts, set TRADE_AGREEMENT_IN_FORCE_EU to the date. Left out on purpose: Dubai customs publishes only lists of codes, no import numbers (the United Nations numbers we use cover the Emirates), and the terms of ITC Trade Map forbid use in another program.
-- [ ] **C30 · Repair or retire weak data readers** `later` `build`
+- [x] **C30 · Repair or retire weak data readers** `later` `build`
   - Do: importer lists, business directories, local business, food tenders, mandi traders, customs agents, sample couriers.
+  - Result: each was tried with real questions. Customs agents: repaired and switched on. Once a week PortLess reads what the customs offices of Mumbai (with Nhava Sheva) and Kolkata publish about the licences of your agents; a suspended agent gets no order and you are told on Telegram. Other ports are not published in a readable way. Sample couriers: repaired; they work as soon as the courier's free key is set (Y75), and until then the sample says what to do. The other five brought nothing useful and are removed. A slow reader whose server stops in the middle is now picked up again instead of being paid for twice.
 - [x] **C31 · Combine shipments** `later` `build`
   - Do: orders with the same route and week in one booking; shared containers only after legal advice.
   - Result: orders with the same ports whose ships are wanted within 7 days are found by themselves, and your forwarders are asked once for one price for all of them. Customs & Freight shows that price next to what the orders cost alone, and the Today page tells you when it saves money. One click gives all orders to that forwarder. Every order keeps its own containers, bill of lading and costs. News of the ship reaches all of them; a delivery counts only for its own order. Two buyers never share a container: that stays out until a lawyer has looked at it. It works with forwarders by e-mail, so it needs at least one forwarder on the list; a booking directly with Maersk stays one per order.
@@ -490,14 +495,13 @@ Do these one by one, each after a few trades without a surprise.
 
 # Apify actors in PortLess
 
-Every Apify actor the app knows, what it is for, and whether it runs. All belong to our own Apify account (`rich_minds`). Checked on 2026-12-31 against the code; `tests/test_actor_list.py` fails when this list and the code differ.
+Every Apify actor the app knows, what it is for, and whether it runs. All belong to our own Apify account (`rich_minds`). Checked on 2027-01-01 against the code; `tests/test_actor_list.py` fails when this list and the code differ.
 
 | Group | Actors |
 |---|---:|
-| Switched on | 19 |
+| Switched on | 20 |
 | Connected, but refused by the Apify plan | 1 |
-| Connected, switched off | 5 |
-| **Total** | **25** |
+| **Total** | **21** |
 
 "Switched on" means the app starts it by itself when `APIFY_TOKEN` is set, inside the daily limits (`APIFY_MAX_RUNS_PER_DAY`, `APIFY_MAX_USD_PER_DAY`).
 
@@ -512,6 +516,7 @@ Every Apify actor the app knows, what it is for, and whether it runs. All belong
 | `trade-association-members-ai` | Members of trade associations | Find buyers and suppliers | `TRADE_ASSOCIATION_MEMBERS` |
 | `trade-fair-exhibitors-ai` | Exhibitors of trade fairs | Find buyers and suppliers | `TRADE_FAIR_EXHIBITORS` |
 | `buy-leads-ai` | Open buying requests | Find buyers | `BUY_LEADS` |
+| `customs-broker-directory-ai` | Notices of the customs offices of Mumbai and Kolkata about a customs agent's licence, by licence number, once a week | Check your customs agents | `CUSTOMS_BROKERS` |
 | `counterparty-check-ai` | Sanctions lists, company number (LEI), EU VAT number | Check a company | `COUNTERPARTY_CHECK` |
 | `email-list-qualifier-ai` | Whether an e-mail address can receive mail | Check a company | `EMAIL_LIST_QUALIFIER` |
 | `country-risk-feed-ai` | Country risk rating, where the escrow firms work, document rules | Check a country | `COUNTRY_RISK_FEED` |
@@ -529,19 +534,9 @@ Every Apify actor the app knows, what it is for, and whether it runs. All belong
 
 | Actor | What it brings | What is missing | Code name |
 |---|---|---|---|
-| `multi-carrier-tracking-ai` | Where a container or a sample parcel is | MSC works without a key; Hapag-Lloyd and CMA CGM need their free keys (Y74). Maersk bookings are tracked by Maersk itself; for other lines staff enter the milestones | `CARRIER_TRACKING`, `COURIER_TRACKING` |
+| `multi-carrier-tracking-ai` | Where a container or a sample parcel is | MSC works without a key; Hapag-Lloyd and CMA CGM need their free keys (Y74). Maersk bookings are tracked by Maersk itself; for other lines staff enter the milestones. Sample parcels need the free key of DHL, FedEx or UPS (Y75) | `CARRIER_TRACKING`, `COURIER_TRACKING` |
 
-## Connected, switched off
-
-The actor exists, but its live rows have not been checked in PortLess yet. `APIFY_ACTOR_<code name>_BUILT=true` switches one on.
-
-| Actor | What it brings | Code name |
-|---|---|---|
-| `importer-list-extractor-ai` | Importers from published lists | `IMPORTER_LIST_EXTRACTOR` |
-| `b2b-directory-companies-ai` | Companies from business directories | `B2B_DIRECTORY_COMPANIES` |
-| `local-business-leads-ai` | Local wholesalers and food businesses | `LOCAL_BUSINESS_LEADS` |
-| `food-tenders-ai` | Public food tenders | `FOOD_TENDERS` |
-| `apmc-traders-ai` | Traders at Indian wholesale markets (mandis) | `APMC_TRADERS` |
+Five actors were tried live on 2027-01-01 and taken out, because they bring no buyer or supplier you could write to: importer lists (words of a web page such as "Card Payments" instead of companies), business directories (Austria only, no product filter), local business (beauty and leather wholesalers), food tenders (orders already given to somebody else) and mandi traders (needs a list that must be bought).
 
 Three older actors (US importers, Alibaba buying requests, Indian supplier finder) were replaced by `company-contact-finder-ai`; their code was removed on 2026-12-31. The two planned actors for US import records and competitor customers are not needed any more: `import-records-analyzer-ai` does both.
 

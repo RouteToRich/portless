@@ -58,11 +58,11 @@ def test_suggestions_group_by_domain_phone_or_name():
 async def test_merge_folds_history_into_the_kept_record():
     store = await dr.get_directory()
     keep = await store.upsert(_rec("Gulf Foods LLC", "gulf.ae", email="buy@gulf.ae", hs=["090422"]))
-    dup = await store.upsert(_rec("Gulf Group", "gulfgroup.com", phone="+971 4 000 0000", hs=["100630"],
+    dup = await store.upsert(_rec("Gulf Group", "gulfgroup.com", phone="+971 4 338 2156", hs=["100630"],
                                   source="indiamart", first=NOW - timedelta(days=30),
                                   do_not_contact=True, dnc_reason="asked by phone"))
     merged = await dedupe.merge("buyer", keep.id, [dup.id], "ops@portless.in")
-    assert merged.hs_codes == ["090422", "100630"] and merged.phone == "+971 4 000 0000"
+    assert merged.hs_codes == ["090422", "100630"] and merged.phone == "+971 4 338 2156"
     assert merged.do_not_contact and merged.dnc_reason == "asked by phone"
     assert merged.merged_from == [dup.id] and merged.aliases == ["Gulf Group"] and merged.merged_by == "ops@portless.in"
     assert merged.first_seen_at == dup.first_seen_at and merged.times_seen == 2

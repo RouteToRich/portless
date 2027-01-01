@@ -1,5 +1,5 @@
-"""Buyer leads from public demand — buy requests, food tenders, government enquiry portals (todo 18.1,
-15.4, 21.3: A.16 ``buy-leads-ai``, A.17 ``food-tenders-ai``, Trade Connect / Indian Business Portal).
+"""Buyer leads from public demand — buy requests, government enquiry portals (todo 18.1,
+15.4, 21.3: A.16 ``buy-leads-ai``, Trade Connect / Indian Business Portal).
 
 Every lead is stored once (Mongo ``demand_leads``, key = source + buyer + product + posted date) and:
 
@@ -167,12 +167,10 @@ async def run_actors() -> dict[str, Any]:
     products = sorted({getattr(line, "name", "") for line in lines if getattr(line, "name", "")})
     countries = sorted({m for line in lines for m in (getattr(line, "markets", None) or [])})
     leads: list[dict[str, Any]] = []
-    for name in ("apify_buy_leads", "apify_food_tenders"):
-        try:
-            res = await get_connector(name).quote({"products": products, "countries": countries})
-            leads += res.get("leads", [])
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("DemandLeads: %s failed: %s", name, exc)
+    try:
+        leads = (await get_connector("apify_buy_leads").quote({"products": products, "countries": countries})).get("leads", [])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("DemandLeads: buy requests failed: %s", exc)
     return await ingest(leads)
 
 

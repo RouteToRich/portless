@@ -21,6 +21,7 @@ For the engineer who deploys PortLess and the founder who owns the provider acco
 | `ESCROW_COM_API_KEY` | founder | yearly | as Tazapay |
 | `PAYONEER_CLIENT_ID` / `_SECRET` | founder | yearly | as Tazapay |
 | `QIMA_API_ACCESS_TOKEN`, `QIMA_PASSWORD` | founder | on QIMA's schedule / staff change | new token → set → redeploy |
+| `DHL_API_KEY`, `FEDEX_API_KEY` / `_SECRET`, `UPS_CLIENT_ID` / `_SECRET`, `ARAMEX_API_ACCOUNT` | founder | yearly | courier's developer portal: second key, switch, delete the old; sample parcels fall back to staff |
 | `HAPAG_LLOYD_CLIENT_ID` / `_SECRET`, `CMA_CGM_API_KEY` | founder | yearly | carrier's API portal: second key, switch, delete the old; tracking of that line falls back to staff |
 | `MAERSK_CONSUMER_KEY` / `_CLIENT_SECRET` | founder | yearly | Maersk developer portal: second app key, switch, delete the old |
 | `LLM_GATEWAY_PASSWORD` / `LLM_GATEWAY_TOKEN` | engineer | every 90 days | change the service account password in auth-service, set, redeploy (the client re-signs-in on a 401) |

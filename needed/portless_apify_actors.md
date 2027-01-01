@@ -231,5 +231,6 @@ rows, so no connector starts a run without one.
 | yes | `trade-regulation-watch-ai`, `destination-rule-watch-ai`, `import-refusals-ai`, `country-risk-feed-ai` | rule, refusal and country watches |
 | yes | `india-exporter-registries-ai` | MPEDA by number, APEDA by name. FSSAI and the Spices Board sit behind a captcha |
 | yes | `buy-leads-ai`, `trade-fair-exhibitors-ai`, `trade-association-members-ai` | demand leads, directory |
-| no | importer lists, local business, B2B directories, food tenders | rows were not usable for trade when tried |
-| no | APMC traders, competitor clients, US import records, courier tracking | needs a file, or not built |
+| yes | `customs-broker-directory-ai` | licence notices of the Mumbai and Kolkata customs offices, by licence number |
+| yes | `multi-carrier-tracking-ai` for couriers | with the courier's own free key |
+| removed 2027-01-01 | importer lists, local business, B2B directories, food tenders, APMC traders | rows were not usable for trade when tried |

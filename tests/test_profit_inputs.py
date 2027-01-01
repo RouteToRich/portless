@@ -109,12 +109,12 @@ def actors(monkeypatch):
 # ── What the actors return ──────────────────────────────────────────────────
 
 def test_only_verified_actors_run_by_default(monkeypatch):
-    for key in ("IMPORT_REFUSALS", "APMC_TRADERS"):
+    for key in ("IMPORT_REFUSALS", "CARRIER_TRACKING"):
         monkeypatch.delenv(f"APIFY_ACTOR_{key}_BUILT", raising=False)
-    assert more._built("IMPORT_REFUSALS") and not more._built("APMC_TRADERS")
+    assert more._built("IMPORT_REFUSALS") and not more._built("CARRIER_TRACKING")
     monkeypatch.setenv("APIFY_ACTOR_IMPORT_REFUSALS_BUILT", "false")
-    monkeypatch.setenv("APIFY_ACTOR_APMC_TRADERS_BUILT", "true")
-    assert not more._built("IMPORT_REFUSALS") and more._built("APMC_TRADERS")
+    monkeypatch.setenv("APIFY_ACTOR_CARRIER_TRACKING_BUILT", "true")
+    assert not more._built("IMPORT_REFUSALS") and more._built("CARRIER_TRACKING")
 
 
 @pytest.mark.parametrize("name", ["apify_export_incentives", "apify_us_tariff", "apify_india_export_stats",

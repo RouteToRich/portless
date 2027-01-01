@@ -5,8 +5,10 @@ Each connector maps the rows its actor **really returns** onto a PortLess shape 
 on 2026-12-30). A slot runs only with the token and when it is switched on:
 
 - ``VERIFIED``: published, run live and useful for PortLess, on by default;
-- every other slot is off: needs a file (APMC traders), or its
-  rows were not usable for trade when tried (importer lists, local business, B2B directories, food tender awards).
+- ``COURIER_TRACKING`` runs for the couriers whose free key is set (``tracking_lines.COURIERS``).
+
+Retired on 2027-01-01 after live trials: importer lists (page words instead of companies), local business and
+business directories (the wrong trades), food tenders (awards, no open bids), mandi traders (needs a bought file).
 
 ``APIFY_ACTOR_<KEY>_BUILT`` true / false overrides either way. A slot that is off returns the empty stub
 result (``stub: True``) and costs nothing. An actor started without its filter answers with demo rows, so a
@@ -35,7 +37,7 @@ VERIFIED: frozenset[str] = frozenset({
     "TRADE_REGULATION_WATCH", "INDIA_TRADE_PORTAL", "DESTINATION_RULE_WATCH", "IMPORT_REFUSALS",
     "INDIA_EXPORTER_REGISTRIES", "INDIA_EXPORTER_REGISTRIES_LIST", "BUY_LEADS", "TRADE_FAIR_EXHIBITORS",
     "INDIA_B2B_SUPPLIERS", "TRADE_ASSOCIATION_MEMBERS", "INDIA_EXPORT_STATS", "COUNTRY_RISK_FEED",
-    "EXPORT_INCENTIVES", "IMPORT_TARIFF_LOOKUP", "FREIGHT_RATE_INDEX", "IMPORT_RECORDS_ANALYZER",
+    "EXPORT_INCENTIVES", "IMPORT_TARIFF_LOOKUP", "FREIGHT_RATE_INDEX", "IMPORT_RECORDS_ANALYZER", "CUSTOMS_BROKERS",
 })
 """Actor slots whose published actor was run live and mapped; the rest wait for ``APIFY_ACTOR_<KEY>_BUILT``."""
 
@@ -286,11 +288,20 @@ class ApifyCourierTrackingConnector(_PendingActor):
     default_slug = "multi-carrier-tracking-ai"
     empty_key = "parcels"
 
+    @property
+    def configured(self) -> bool:
+        """A courier is read with our own free key of that courier, so without one there is nothing to run."""
+        from .tracking_lines import courier_key_lines
+        return bool(self._token) and bool(courier_key_lines())
+
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        lines = [f"{p['awb']}, {p.get('courier') or ''}".rstrip(", ") for p in request.get("parcels") or [] if p.get("awb")]
+        from .tracking_lines import courier_key_lines, courier_ready
+        lines = [f"{p['awb']}, {p['courier']}" for p in request.get("parcels") or []
+                 if p.get("awb") and courier_ready(p.get("courier"))]
         if not lines:
             return self._empty()
-        rows = await self._rows({"sourceMode": "live", "mode": "courier", "trackingNumbers": lines}, max_items=len(lines))
+        rows = await self._rows({"sourceMode": "live", "trackingNumbers": lines, "carrierApiKeys": courier_key_lines()},
+                                max_items=len(lines))
         if rows is None:
             return self._empty()
         out = [self.parcel(r) for r in rows]
@@ -305,7 +316,7 @@ class ApifyCourierTrackingConnector(_PendingActor):
                 "delivered": status == "delivered" or bool(r.get("deliveredAt"))}
 
 
-# ── A.16 buy-leads-ai / A.17 food-tenders-ai ────────────────────────────────
+# ── A.16 buy-leads-ai ───────────────────────────────────────────────────────
 
 class ApifyBuyLeadsConnector(_PendingActor):
     name = "apify_buy_leads"
@@ -336,41 +347,46 @@ class ApifyBuyLeadsConnector(_PendingActor):
                 "contact_shown": bool(r.get("contactShown")), "flags": ["unverified_lead"]}
 
 
-class ApifyFoodTendersConnector(_PendingActor):
-    name = "apify_food_tenders"
-    actor_key = "FOOD_TENDERS"
-    default_slug = "food-tenders-ai"
-    empty_key = "leads"
+# ── customs-broker-directory-ai ─────────────────────────────────────────────
+
+class ApifyCustomsBrokersConnector(_PendingActor):
+    """What the customs offices of Mumbai (with Nhava Sheva and the airport) and Kolkata published about a broker's
+    licence: granted, revalidated, suspended, revoked. The other offices are not read by the actor."""
+
+    name = "apify_customs_brokers"
+    actor_key = "CUSTOMS_BROKERS"
+    default_slug = "customs-broker-directory-ai"
+    empty_key = "brokers"
+    run_timeout = 600.0
+    OFFICES = {"INBOM": "mumbai", "INNSA": "mumbai", "INCCU": "kolkata", "INHAL": "kolkata"}
+    """Port → the office whose notices cover it."""
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        rows = await self._rows({"sourceMode": "live", "products": request.get("products") or [],
-                                 "countries": request.get("countries") or []})
+        numbers = [str(n).strip() for n in request.get("licence_numbers") or [] if str(n).strip()]
+        offices = sorted(set(request.get("offices") or []))
+        if self.configured and not (numbers and offices):
+            return self._nothing_asked()
+        rows = await self._rows({"sourceMode": "live", "enableAi": False, "minScore": 0, "commissionerates": offices,
+                                 "licenceNumbers": numbers, "historyDatasetName": ""}, max_items=max(1, len(numbers) * 2))
         if rows is None:
             return self._empty()
-        # An awarded contract is a price record, not an open tender.
-        out = [t for t in (self.tender(r) for r in rows) if not t["awarded_to"]]
-        return {"leads": out, "total": len(out), "actor": self.actor_ref}
+        if (self.last_run or {}).get("status") == "BUDGET_REFUSED":   # no answer is not a clean answer
+            return {**self._empty(), "refused": True}
+        out = [self.broker(r) for r in rows if r.get("licenceNumber")]
+        return {"brokers": out, "total": len(out), "actor": self.actor_ref}
 
     @staticmethod
-    def tender(r: dict[str, Any]) -> dict[str, Any]:
-        qty = _safe_float(r.get("quantity"))
-        unit = str(r.get("unit") or "").lower()
-        if qty is not None and unit in ("kg", "kgs", "kilogram", "kilograms"):
-            qty = qty / 1000.0
-        elif unit not in ("", "mt", "t", "ton", "tons", "tonne", "tonnes", "metric ton", "metric tons"):
-            qty = None
-        return {"source": "food_tender", "kind": "tender", "buyer_name": r.get("buyer"), "country": iso2(r.get("country")),
-                "product": _first(r.get("product"), r.get("title")), "hs_code": None, "quantity_mt": qty,
-                "quantity_raw": r.get("quantity"), "unit": r.get("unit"), "deadline": r.get("deadline"),
-                "posted_on": r.get("publishedOn"), "awarded_to": r.get("awardedTo"),
-                "award_value_usd": _safe_float(r.get("awardValueUsd")), "url": _first(r.get("tenderUrl"), r.get("url"), r.get("sourceUrl")),
-                "urgency_tier": 3, "flags": []}
+    def broker(r: dict[str, Any]) -> dict[str, Any]:
+        return {"firm": r.get("firmName") or "", "licence_no": str(r.get("licenceNumber") or ""),
+                "status": r.get("status") or "unknown", "since": r.get("statusSince"), "notice_no": r.get("lastNoticeNo"),
+                "url": r.get("lastNoticeUrl"), "stopped": r.get("status") in ("suspended", "revoked", "surrendered"),
+                "proceeding": r.get("hireVerdict") == "proceeding_pending"}
 
 
 PENDING_CONNECTORS: tuple[type[_PendingActor], ...] = (
     ApifyRegulationWatchConnector, ApifyIndiaTradePortalConnector, ApifyDestinationRulesConnector,
     ApifyImportRefusalsConnector, ApifyRegistryLookupConnector, ApifyCourierTrackingConnector,
-    ApifyBuyLeadsConnector, ApifyFoodTendersConnector,
+    ApifyBuyLeadsConnector, ApifyCustomsBrokersConnector,
 )
 
 # ── Directory and statistics actors (A.1, A.2, A.5, A.9, A.10, A.11, A.12, A.13, A.14, A.15) ──
@@ -467,19 +483,6 @@ class ApifyIndiaB2BConnector(_CompanyListActor):
         return c
 
 
-class ApifyApmcTradersConnector(_CompanyListActor):
-    name = "apify_apmc_traders"
-    actor_key = "APMC_TRADERS"
-    default_slug = "apmc-traders-ai"
-    role = "supplier"
-
-    def company(self, r: dict[str, Any]) -> dict[str, Any]:
-        c = super().company(r)
-        c.update(name=(r.get("traderName") or c["name"] or "").strip(), country="IN", source="apmc",
-                 licence_number=r.get("licenceNumber"), mandi=r.get("mandi"), state=r.get("state"))
-        return c
-
-
 class ApifyAssociationMembersConnector(_CompanyListActor):
     name = "apify_association_members"
     actor_key = "TRADE_ASSOCIATION_MEMBERS"
@@ -493,46 +496,6 @@ class ApifyAssociationMembersConnector(_CompanyListActor):
     def company(self, r: dict[str, Any]) -> dict[str, Any]:
         c = super().company(r)
         c.update(source=f"association:{r.get('association') or 'association'}", flags=["association_member"])
-        return c
-
-
-class ApifyImporterListsConnector(_CompanyListActor):
-    name = "apify_importer_lists"
-    actor_key = "IMPORTER_LIST_EXTRACTOR"
-    default_slug = "importer-list-extractor-ai"
-
-    def actor_input(self, request: dict[str, Any]) -> dict[str, Any]:
-        return {"sourceMode": "live", "queries": request.get("queries") or [], "urls": request.get("urls") or []}
-
-    def company(self, r: dict[str, Any]) -> dict[str, Any]:
-        c = super().company(r)
-        c.update(source="article", mentions=_safe_int(r.get("mentions")) or 1)
-        return c
-
-
-class ApifyBusinessDirectoryConnector(_CompanyListActor):
-    name = "apify_business_directories"
-    actor_key = "B2B_DIRECTORY_COMPANIES"
-    default_slug = "b2b-directory-companies-ai"
-
-    def company(self, r: dict[str, Any]) -> dict[str, Any]:
-        c = super().company(r)
-        c.update(source=f"directory:{r.get('directory') or 'directory'}", activity=r.get("activity"),
-                 registration_number=r.get("registrationNumber"))
-        return c
-
-
-class ApifyLocalBusinessConnector(_CompanyListActor):
-    name = "apify_local_business"
-    actor_key = "LOCAL_BUSINESS_LEADS"
-    default_slug = "local-business-leads-ai"
-
-    def actor_input(self, request: dict[str, Any]) -> dict[str, Any]:
-        return {"sourceMode": "live", "queries": request.get("queries") or [], "maxPerQuery": 10}
-
-    def company(self, r: dict[str, Any]) -> dict[str, Any]:
-        c = super().company(r)
-        c.update(source="places", address=r.get("address"), rating=_safe_float(r.get("rating")))
         return c
 
 
@@ -652,9 +615,8 @@ class ApifyIndiaExportStatsConnector(_PendingActor):
 
 
 DIRECTORY_CONNECTORS: tuple[type[_CompanyListActor], ...] = (
-    ApifyTradeFairConnector, ApifyExporterRegistriesConnector, ApifyIndiaB2BConnector, ApifyApmcTradersConnector,
-    ApifyAssociationMembersConnector, ApifyImporterListsConnector, ApifyBusinessDirectoryConnector,
-    ApifyLocalBusinessConnector,
+    ApifyTradeFairConnector, ApifyExporterRegistriesConnector, ApifyIndiaB2BConnector,
+    ApifyAssociationMembersConnector,
 )
 PENDING_CONNECTORS = PENDING_CONNECTORS + DIRECTORY_CONNECTORS + (ApifyImportRecordsConnector, ApifyIndiaExportStatsConnector)
 

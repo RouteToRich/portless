@@ -1,17 +1,14 @@
-"""More buyers and suppliers from list actors — the PortLess side of A.5, A.9, A.10, A.11, A.12, A.13,
-A.14 and A.15 (todo 21.3 / 15.4).
+"""More buyers and suppliers from list actors: trade fairs, exporter registers, B2B listings, associations.
 
 ``run(connector, hs_code, market)`` calls one list actor (those switched on in
 ``apify_more.VERIFIED``) and ``ingest`` puts its companies into the directory with the source as the
-actor names it (``trade_fair:<fair>``, ``registry:<board>``, ``b2b:<site>``, ``apmc``,
-``association:<name>``, ``article``, ``directory:<name>``, ``places``), unverified until the normal check runs:
+actor names it (``trade_fair:<fair>``, ``registry:<board>``, ``b2b:<site>``, ``association:<name>``), unverified
+until the normal check runs:
 
 - **suppliers** keep their registration number (A.9 — the registry check verifies it), GSTIN, listed
   price (A.10: into the price book as ``supplier_listed``, half the weight of a quote), MOQ;
 - **buyers** keep association membership, and any import figures the source gives; a forwarder is skipped
-  (real import records come from staff uploads: ``customs_records``);
-- names extracted from "top importers" articles (A.13) with no website or e-mail are looked up with the
-  contact finder (at most ``DIRECTORY_SOURCES_CONTACT_LOOKUPS`` per run, 10).
+  (real import records come from staff uploads: ``customs_records``).
 
 ``weekly`` (deal watcher, ``DIRECTORY_SOURCES_ENABLED`` — pinned off in tests) runs every list actor for
 the catalogue's products and markets.
@@ -25,10 +22,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-LIST_CONNECTORS = ("apify_trade_fairs", "apify_exporter_registries", "apify_india_b2b", "apify_apmc_traders",
-                   "apify_association_members", "apify_importer_lists", "apify_business_directories",
-                   "apify_local_business")
-SUPPLIER_CONNECTORS = ("apify_exporter_registries", "apify_india_b2b", "apify_apmc_traders")
+LIST_CONNECTORS = ("apify_trade_fairs", "apify_exporter_registries", "apify_india_b2b", "apify_association_members")
+SUPPLIER_CONNECTORS = ("apify_exporter_registries", "apify_india_b2b")
 _last: dict[str, datetime] = {}
 
 
@@ -62,32 +57,11 @@ def record_for(c: dict[str, Any], hs_code: str, market: str | None, now: datetim
     )
 
 
-async def _lookup_contacts(companies: list[dict[str, Any]], market: str | None) -> None:
-    """Article names without a website / e-mail → the contact finder (bounded)."""
-    todo = [c for c in companies if c.get("source") == "article" and not (c.get("website") or c.get("email"))]
-    todo = todo[: int(os.getenv("DIRECTORY_SOURCES_CONTACT_LOOKUPS", "10") or 10)]
-    if not todo:
-        return
-    try:
-        from shared.connectors.registry import get_connector
-        res = await get_connector("apify_contact_finder").quote(
-            {"companies": [{"name": c["name"], "country": c.get("country") or market} for c in todo]})
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("DirectorySources: contact lookup failed: %s", exc)
-        return
-    found = {(r.get("input_name") or r.get("name") or "").lower(): r for r in res.get("contacts", [])}
-    for c in todo:
-        r = found.get(c["name"].lower())
-        if r and not r.get("not_found"):
-            c.update(website=r.get("website"), email=r.get("email"), phone=r.get("phone"))
-
-
 async def ingest(companies: list[dict[str, Any]], hs_code: str, market: str | None) -> dict[str, Any]:
     """Companies → directory records; listed supplier prices → the price book. Never raises."""
     from shared import pricebook
     from shared.orchestration.trade_costs import exw_to_fob
     from .directory import get_directory
-    await _lookup_contacts(companies, market)
     store = await get_directory()
     now = datetime.now(timezone.utc)
     out = {"stored": 0, "skipped": 0, "prices": 0}
@@ -119,11 +93,10 @@ async def ingest(companies: list[dict[str, Any]], hs_code: str, market: str | No
     return out
 
 
-async def run(connector: str, hs_code: str, market: str | None, *, products: list[str] | None = None,
-              queries: list[str] | None = None) -> dict[str, Any]:
+async def run(connector: str, hs_code: str, market: str | None, *, products: list[str] | None = None) -> dict[str, Any]:
     from shared.connectors.registry import get_connector
     res = await get_connector(connector).quote({"products": products or [], "hs_codes": [hs_code],
-                                                "countries": [market] if market else [], "queries": queries or []})
+                                                "countries": [market] if market else []})
     if res.get("stub"):
         return {"connector": connector, "stub": True}
     return {"connector": connector, **(await ingest(res.get("companies", []), hs_code, market))}
@@ -141,11 +114,10 @@ async def weekly(now: datetime | None = None) -> dict[str, Any] | None:
     for line in catalogue.active_lines():
         name = getattr(line, "name", "") or ""
         for i, market in enumerate(getattr(line, "markets", None) or [None]):
-            queries = [f"top {name} importers in {market}"] if market and name else []
             # Indian suppliers do not depend on the market: one run per product, not one per market.
             for conn in (LIST_CONNECTORS if i == 0 else [c for c in LIST_CONNECTORS if c not in SUPPLIER_CONNECTORS]):
                 try:
-                    out.append(await run(conn, str(line.hs_code), market, products=[name] if name else [], queries=queries))
+                    out.append(await run(conn, str(line.hs_code), market, products=[name] if name else []))
                 except Exception as exc:  # noqa: BLE001
                     out.append({"connector": conn, "error": str(exc)[:200]})
     return {"runs": out}

@@ -331,6 +331,40 @@ async def cache_put(actor_key: str, key: str, rows: list[dict[str, Any]], run: d
 
 
 # ---------------------------------------------------------------------------
+# Runs still open
+# ---------------------------------------------------------------------------
+# On a serverless host the process can be stopped while a slow actor still works. Its run id is kept, so the same
+# question asked again waits for that run instead of starting, and paying for, a second one.
+
+OPEN_RUN_HOURS = 48.0
+
+
+def keeps_open_runs() -> bool:
+    return _cache_collection() is not None
+
+
+async def open_run(key: str) -> str | None:
+    entry = await cache_get(f"run:{key}")
+    return entry.get("run_id") if entry else None
+
+
+async def note_open_run(key: str, run_id: str | None) -> None:
+    """Keep the id of a started run; None when it has ended."""
+    col = _cache_collection()
+    if col is None:
+        return
+    try:
+        if run_id is None:
+            await col.delete_one({"_id": f"run:{key}"})
+        else:
+            await col.replace_one({"_id": f"run:{key}"}, {
+                "_id": f"run:{key}", "run_id": run_id,
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=OPEN_RUN_HOURS)}, upsert=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Apify: open run not noted: %s", exc)
+
+
+# ---------------------------------------------------------------------------
 # Carrier tracking pause after source_refused
 # ---------------------------------------------------------------------------
 

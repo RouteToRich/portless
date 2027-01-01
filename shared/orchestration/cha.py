@@ -20,7 +20,9 @@ everything before and after that filing:
    carried — read from the CHA's reply (``parse_shipping_bill``) or entered by staff — feed the
    realisation tracking and ``incentive_credits``; an incentive counted on the cost sheet but not
    declared raises ``INCENTIVE:not_declared`` before LEO.
-6. **The CHA's invoice** (agency, CFS, THC, examination) against the cost-sheet ``customs_agent``
+6. **Customs' own notices** (``check_notices``, weekly): the offices of Mumbai and Kolkata publish which broker
+   licences they suspend or revoke. An agent named there gets no order until the licence is restored.
+7. **The CHA's invoice** (agency, CFS, THC, examination) against the cost-sheet ``customs_agent``
    line: above it by more than ``CHA_OVERRUN_PCT`` (20) → ``MARGIN_BREACH`` exception.
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ import logging
 import os
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,9 @@ async def put_agent(fields: dict[str, Any], *, by: str) -> dict[str, Any]:
            "charges_per_shipment_usd": float(fields.get("charges_per_shipment_usd") or 0) or None,
            "charges_per_container_usd": float(fields.get("charges_per_container_usd") or 0) or None,
            "updated_by": by, "updated_at": datetime.now(timezone.utc).isoformat()}
+    before = next((a for a in await agents() if a["agent_id"] == agent_id), None)
+    if before and before["licence_no"].lower() == licence.lower():   # a changed phone number lifts no suspension
+        row.update({k: before[k] for k in ("notice", "notice_checked_at") if before.get(k)})
     col = _collection()
     if col is not None:
         await col.replace_one({"agent_id": agent_id}, dict(row), upsert=True)   # not stored is not saved: it raises
@@ -116,15 +121,15 @@ async def agents() -> list[dict[str, Any]]:
 
 
 def licence_ok(agent: dict[str, Any], today: date | None = None) -> bool:
-    valid = agent.get("licence_valid_until")
-    if not valid:
-        return False
-    return date.fromisoformat(str(valid)) >= (today or datetime.now(timezone.utc).date())
+    return licence_state(agent, today)["state"] in ("ok", "soon")
 
 
 def licence_state(agent: dict[str, Any], today: date | None = None) -> dict[str, Any]:
-    """``ok``, ``soon`` (within ``REGISTRATION_WARN_DAYS``), ``lapsed`` or ``no_date``. The last two are never used."""
+    """``ok``, ``soon`` (within ``REGISTRATION_WARN_DAYS``), ``lapsed``, ``no_date`` or ``stopped`` (suspended or
+    revoked by customs). The last three are never used."""
     today = today or datetime.now(timezone.utc).date()
+    if (agent.get("notice") or {}).get("stopped"):
+        return {"state": "stopped", "days_left": None}
     valid = agent.get("licence_valid_until")
     if not valid:
         return {"state": "no_date", "days_left": None}
@@ -156,6 +161,55 @@ async def choose(port: str | None, today: date | None = None) -> dict[str, Any] 
     """A CHA with a valid licence at the port (cheapest per shipment first)."""
     rows = [a for a in await agents() if _port_matches(a, port) and licence_ok(a, today)]
     return min(rows, key=lambda a: a.get("charges_per_shipment_usd") or 1e9) if rows else None
+
+
+# ── customs' own notices ────────────────────────────────────────────────────
+
+NOTICE_DAYS = 7
+
+
+def _licence_key(number: str) -> tuple[int, ...]:
+    """"CB No. 11/0251" and "11/251" are one licence."""
+    return tuple(int(n) for n in re.findall(r"\d+", str(number or "")))
+
+
+async def check_notices(now: datetime | None = None) -> dict[str, Any] | None:
+    """Weekly per agent: does customs say its licence is suspended or revoked? Staff are told once. Only Mumbai and
+    Kolkata are read; for an agent at another port the answer stays open (``notice_checked_at`` is not set)."""
+    from shared.connectors.apify_more import ApifyCustomsBrokersConnector
+    from shared.connectors.registry import get_connector
+    now = now or datetime.now(timezone.utc)
+    week_ago = (now - timedelta(days=NOTICE_DAYS)).isoformat()
+    due: dict[str, set[str]] = {}
+    for a in await agents():
+        where = {ApifyCustomsBrokersConnector.OFFICES.get(_port_code(p) or "") for p in a["ports"]} - {None}
+        if where and str(a.get("notice_checked_at") or "") < week_ago:
+            due[a["agent_id"]] = where
+    if not due:
+        return None
+    rows = {a["agent_id"]: a for a in await agents()}
+    res = await get_connector("apify_customs_brokers").quote({
+        "licence_numbers": [rows[i]["licence_no"] for i in due], "offices": set().union(*due.values())})
+    if res.get("stub") or res.get("refused"):
+        return {"stub": True}
+    found = {_licence_key(b["licence_no"]): b for b in res["brokers"]}
+    stopped = []
+    for agent_id in due:
+        agent = rows[agent_id]
+        was = bool((agent.get("notice") or {}).get("stopped"))
+        # Nothing published about a licence is no news: what customs said before stays.
+        notice = found.get(_licence_key(agent["licence_no"])) or agent.get("notice")
+        row = {**agent, "notice": notice, "notice_checked_at": now.isoformat()}
+        col = _collection()
+        if col is not None:
+            await col.update_one({"agent_id": agent_id}, {"$set": {"notice": notice, "notice_checked_at": row["notice_checked_at"]}})
+        _memory[agent_id] = row
+        if notice and notice["stopped"] and not was:
+            stopped.append(agent["firm"])
+            from shared import telegram
+            await telegram.send_message(f"Customs agent {agent['firm']}: licence {agent['licence_no']} is {notice['status']} since "
+                                        f"{notice.get('since') or 'an unknown date'}. No order goes to this agent. {notice.get('url') or ''}")
+    return {"checked": len(due), "stopped": stopped}
 
 
 # ── KYC ─────────────────────────────────────────────────────────────────────
