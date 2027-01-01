@@ -64,12 +64,15 @@ jobs:
       - name: pip-audit (known vulnerable dependencies)
         continue-on-error: true
         run: pip-audit -r requirements.txt
-      - name: Secret scan (gitleaks; an organisation repo needs GITLEAKS_LICENSE — non-blocking until set)
-        continue-on-error: true
-        uses: gitleaks/gitleaks-action@v2
+      - name: Secret scan (gitleaks, the free program itself; a find stops the build, its value is never printed)
+        run: |
+          curl -sSfL --retry 3 -o /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  /tmp/gitleaks.tgz" | sha256sum --check
+          tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
+          /tmp/gitleaks git . --redact --no-banner --verbose --log-opts="591555e189a2e15cdf4288dd48bf513eb059d9e0..HEAD"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+          VERSION: "8.30.1"
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 
   real-database:
     # The whole test catalogue, several copies of the app at once, a lost connection, a crash in the middle of

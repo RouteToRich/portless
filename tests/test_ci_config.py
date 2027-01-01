@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -47,8 +48,10 @@ def test_precommit_refuses_secrets_and_the_tracking_file(path, refused):
 
 def test_security_job_scans_code_dependencies_and_secrets():
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    for step in ("bandit -r services shared agents", "pip-audit", "gitleaks"):
+    for step in ("bandit -r services shared agents", "pip-audit", "gitleaks git . --redact"):
         assert step in text
+    scan = next(s for s in yaml.safe_load(text)["jobs"]["security"]["steps"] if "Secret scan" in s.get("name", ""))
+    assert "continue-on-error" not in scan and "sha256sum --check" in scan["run"]   # a find stops the build
 
 
 def test_post_deploy_smoke_and_nightly_workflows():

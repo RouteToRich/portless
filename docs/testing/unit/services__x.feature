@@ -42,9 +42,11 @@ Feature: services/x — unit tests
     @unit @ci_config
     Scenario: Security job scans code dependencies and secrets
       # tests/test_ci_config.py::test_security_job_scans_code_dependencies_and_secrets
-      When for step in ('bandit -r services shared agents', 'pip-audit', 'gitleaks')
-      And text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+      Given text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+      When for step in ('bandit -r services shared agents', 'pip-audit', 'gitleaks git . --redact')
+      And scan = next((s for s in yaml.safe_load(text)['jobs']['security']['steps'] if 'Secret scan' in s.get('name', '')))
       Then step in text
+      And 'continue-on-error' not in scan and 'sha256sum --check' in scan['run']
 
     @unit @ci_config
     Scenario: Post deploy smoke and nightly workflows

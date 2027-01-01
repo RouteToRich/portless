@@ -1,0 +1,13 @@
+# Secret scan of every push (.github/workflows/ci.yml): the tool's own rules and one for database addresses.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "database-address-with-password"
+description = "A database address with its user and password"
+regex = '''(?i)(?:mongodb(?:\+srv)?|postgres(?:ql)?|redis|amqp)://[^\s:/@"'<>{}$]+:([^\s/@"'<>{}$*]{6,})@[^\s"']+'''
+secretGroup = 1
+keywords = ["mongodb", "postgres", "redis", "amqp"]
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''(?i)^(?:password|your[_-].*|example.*|secret|xxx+|db_password)$''']

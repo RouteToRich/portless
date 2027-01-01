@@ -151,7 +151,7 @@ pytest tests/test_export_certs.py        # phytosanitary / APEDA RCAC (basmati) 
 pytest tests/test_org_isolation.py       # an org user never sees another org's deal; staff routes 403
 pytest tests/test_true_claims.py         # e-mails say 'verified' / name the inspector only when true; banned phrases
 pytest tests/test_directory_cache.py     # whole-directory read cached per process, dropped on every write
-pytest tests/test_ci_config.py           # CI workflow gates, ruff errors-only clean, pre-commit refuses secrets
+pytest tests/test_ci_config.py           # CI workflow gates, ruff errors-only clean, pre-commit refuses secrets; secret scan (gitleaks, `.gitleaks.toml`) stops the build
 pytest tests/test_fx_rates.py            # reference exchange rates: staff / feed / setting, freshness, band, own currency per country
 pytest tests/test_demurrage.py           # demurrage / detention clocks vs free days, one warning per stage, empty-return relay
 pytest tests/test_legacy_hold.py         # legacy Stripe hold off unless ESCROW_LEGACY_STRIPE_HOLD; readiness in production
