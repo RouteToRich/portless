@@ -211,7 +211,7 @@ async def freight(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         "chosen": got_it, "agreed": money(chosen["total_usd"]) if got_it else None,
         "can_book": got_it and booked is None and (v["status"] == "QC_PASSED" or early is not None),
         "leaves_from": day(early.isoformat()) if early else None,
-        "booking": {"number": booked.ext_ref, "carrier": booked.carrier, "vessel": booked.vessel, "etd": day(booked.etd),
+        "booking": {"number": booked.ext_ref, "order_id": booked.tpo_id, "carrier": booked.carrier, "vessel": booked.vessel, "etd": day(booked.etd),
                     "eta": day(booked.eta), "bill_of_lading": booked.transport_document_reference,
                     "last": booked.last_milestone} if ours and booked else None,
         "documents": await facts._documents(page.deal_id, _FORWARDER_DOCS) if got_it else []})
@@ -287,7 +287,7 @@ async def tell_news(page: Page, form: Form) -> str:
         await _to_a_person(page, "The forwarder reports the delivery. Check it and record it on the deal: the buyer's days to "
                            "check the goods start then", f"{label} on {on}.", key=f"delivered-{on}")
     else:
-        await record_milestone(v["booking"]["number"], RecordMilestoneRequest(
+        await record_milestone(v["booking"]["order_id"], RecordMilestoneRequest(
             milestone=what, timestamp=f"{on}T12:00:00+00:00", source=_by(page), notes="entered by the forwarder on its page"))
     await _audit(page, "freight_news", what=what, date=on)
     return "news_saved"

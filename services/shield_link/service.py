@@ -115,6 +115,14 @@ class TpoNotFoundError(Exception):
         super().__init__(f"Third-party order {tpo_id!r} not found")
 
 
+class SharedBookingError(Exception):
+    """News about one order came with a booking number that several orders share."""
+
+    def __init__(self, orders: list[Any], milestone: str) -> None:
+        super().__init__(f"this booking carries the orders {', '.join(o.deal_id for o in orders)}: say which one is "
+                         f"{milestone.lower()}, by its container number or its own order id")
+
+
 class ConnectorCallError(Exception):
     """Provider returned a non-retryable error."""
 
@@ -941,19 +949,53 @@ async def handle_freight_milestone(
     """
     repo = get_repository()
 
-    tpo = await repo.get_by_ext_ref(ext_ref)
-    if tpo is None or tpo.order_type == "SPACE":  # reserved only: no goods of ours are on that ship yet
+    orders = [o for o in await repo.list_by_ext_ref(ext_ref) if o.order_type != "SPACE"]  # reserved only: no goods of ours on that ship yet
+    orders = _travelling(orders)
+    if not orders:
         raise TpoNotFoundError(ext_ref)
+    tpo = orders[0]
 
     connector = get_freight_connector(tpo.provider)
     if not await signature_valid(connector, raw_headers, raw_body, require_signature=require_signature):
         raise WebhookVerifyError(f"Freight webhook signature invalid for ext_ref={ext_ref}")
 
-    return await _apply_milestone(
-        tpo, payload.milestone, location=payload.location, timestamp=payload.timestamp,
+    return await _apply_to_booking(
+        orders, payload.milestone, location=payload.location, timestamp=payload.timestamp,
         notes=payload.notes, source="webhook",
         seal_numbers=payload.seal_numbers, container_number=payload.container_number,
     )
+
+
+_SHIP_NEWS = ("DEPARTED", "IN_TRANSIT", "ARRIVED")
+"""What happens to the ship happens to every order booked on it together; clearance and delivery do not."""
+
+
+def _travelling(orders: list[ThirdPartyOrderRecord]) -> list[ThirdPartyOrderRecord]:
+    """Without the ones taken out of the booking, when others are still in it."""
+    return [o for o in orders if o.status not in ("FAILED", "CANCELLED")] or orders[:1]
+
+
+def _boxes_of(order: ThirdPartyOrderRecord) -> set[str]:
+    return {str(x).replace(" ", "").upper() for x in (order.container_number, *(c.get("equipment_reference") for c in order.containers)) if x}
+
+
+async def _apply_to_booking(
+    orders: list[ThirdPartyOrderRecord], milestone: str, *, named: ThirdPartyOrderRecord | None = None,
+    seal_numbers: list[str] | None = None, container_number: str | None = None, **news: Any,
+) -> dict[str, str]:
+    """One piece of carrier news for the orders under one booking number (``shared_booking``). ``named`` is the
+    order the news was given for. A box or seal belongs to one order only; clearance and delivery start one
+    buyer's days to check the goods, so they never spread to the others."""
+    box = (container_number or "").replace(" ", "").upper()
+    owner = named or next((o for o in orders if box and box in _boxes_of(o)), None) or (orders[0] if len(orders) == 1 else None)
+    if milestone not in _SHIP_NEWS:
+        if owner is None:
+            raise SharedBookingError(orders, milestone)
+        orders = [owner]
+    done = [await _apply_milestone(o, milestone, **news, seal_numbers=seal_numbers if o is owner else None,
+                                   container_number=container_number if o is owner else None) for o in orders]
+    mine = next((d for d in done if owner is not None and d["deal_id"] == owner.deal_id), done[0])
+    return {**mine, **({"also": ", ".join(d["deal_id"] for d in done if d is not mine)} if len(done) > 1 else {})}
 
 
 async def _apply_milestone(
@@ -1039,13 +1081,17 @@ async def record_milestone(ref: str, req: RecordMilestoneRequest) -> dict[str, s
     """Operator / tracking-poll milestone by TPO id or carrier reference (no
     provider signature — the caller is already authenticated)."""
     repo = get_repository()
-    tpo = await repo.get(ref)
-    if tpo is None:
-        tpo = await repo.get_by_ext_ref(ref)
-    if tpo is None or tpo.order_type != "FREIGHT":
+    named = await repo.get(ref)
+    orders = [o for o in await repo.list_by_ext_ref((named.ext_ref or "") if named else ref) if o.order_type == "FREIGHT"] if (
+        named is None or named.ext_ref) else []
+    orders = _travelling(orders)
+    if named is not None:   # the others of its booking: same number at the same line, entered by hand
+        orders = [named, *(o for o in orders if o.tpo_id != named.tpo_id and named.provider == "manual" == o.provider
+                           and (o.carrier or "").lower() == (named.carrier or "").lower())]
+    if not orders or orders[0].order_type != "FREIGHT":
         raise TpoNotFoundError(ref)
-    return await _apply_milestone(
-        tpo, req.milestone, location=req.location, timestamp=req.timestamp, notes=req.notes, source=req.source,
+    return await _apply_to_booking(
+        orders, req.milestone, named=named, location=req.location, timestamp=req.timestamp, notes=req.notes, source=req.source,
         seal_numbers=req.seal_numbers, container_number=req.container_number,
     )
 

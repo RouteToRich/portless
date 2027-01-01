@@ -310,7 +310,7 @@ def _toasts(page: Any) -> Any:
 async def toast_says(ctx: Ctx, console: Any, text: str) -> None:
     page = console.page
     loc = _toasts(page).filter(has_text=re.compile(re.escape(_text(ctx, text)), re.I))
-    assert await _visible(loc, 3 * _TIMEOUT), f"no toast saying {text!r}; toasts: {await _toasts(page).all_inner_texts()}"
+    assert await _visible(loc, 3 * _TIMEOUT), f"no toast saying {text!r}; toasts: {await _toasts(page).all_inner_texts()}; refused: {console.refused[-3:]}; last requests: {console.calls[-6:]}"
 
 
 @ui(r"a toast is shown")

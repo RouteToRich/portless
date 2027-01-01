@@ -759,7 +759,7 @@ async def test_destination_rules(repo, published, monkeypatch):
     assert first["changed"] == [] and first["deals_rechecked"] == []
     changed = await destination_rules.apply_itp({**row, "hashes": {"sps": "b"}})
     assert changed["changed"] == ["sps"] and published.await_args.args[1] == "DESTINATION:AE:090411"
-    assert destination_rules.preferential("09041100", "AE")["agreement"] == "India-UAE CEPA"
+    assert destination_rules.preferential("09041100", "AE")["agreement"] == "India–UAE CEPA"
     assert destination_rules.preferential("1006", "AE") is None
     measure = await destination_rules.apply_measure({"country": "AE", "regulator": "MOCCAE", "hs_codes": ["0904"],
                                                      "measure": "new MRL", "measure_type": "mrl", "published_on": "2026-11-10"})

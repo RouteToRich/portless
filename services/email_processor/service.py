@@ -627,7 +627,7 @@ async def _third_party_thread(record: InboundEmailRecord, raw: InboundRawEmail) 
     """Replies that are not a buyer / supplier negotiation: the customs broker on ``[CHA:<deal>]``
     (cha.py), the insurer on ``[INS:<deal>]`` (cargo_cover.py), an Indian mission on ``[MISSION:<id>]`` and buyer enquiries from Trade Connect / the
     Indian Business Portal (gov_leads.py). None when the e-mail is none of them."""
-    from shared.orchestration import cargo_cover, cha, freight_procurement, gov_leads
+    from shared.orchestration import cargo_cover, cha, freight_procurement, gov_leads, shared_booking
     handled: dict | None = None
     deal_id = cha.parse_token(raw.subject)
     frt_deal = freight_procurement.parse_token(raw.subject)
@@ -638,6 +638,9 @@ async def _third_party_thread(record: InboundEmailRecord, raw: InboundRawEmail) 
         elif frt_deal:
             handled = {"kind": "freight_quote", "deal_id": frt_deal,
                        **(await freight_procurement.handle_reply(frt_deal, raw.from_address, raw.body_text))}
+        elif (group := shared_booking.parse_token(raw.subject)):
+            handled = {"kind": "shared_freight_quote", "deal_id": None,
+                       **(await shared_booking.handle_reply(group, raw.from_address, raw.body_text))}
         elif (ins_deal := cargo_cover.parse_token(raw.subject)):
             handled = {"kind": "insurer", "deal_id": ins_deal,
                        **(await cargo_cover.handle_reply(ins_deal, raw.from_address, raw.body_text))}

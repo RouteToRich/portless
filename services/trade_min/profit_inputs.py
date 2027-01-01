@@ -210,6 +210,7 @@ def duty_note(duty: dict[str, Any]) -> str:
 
 def apply_duty(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CONFIG) -> bool:
     """Put the duty that was read on the opportunity and move its net gap and market score with it."""
+    from shared import trade_agreements
     from shared.orchestration import destination_rules
 
     from . import ranking
@@ -234,6 +235,14 @@ def apply_duty(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CONFIG
                                + " (India Trade Portal)")}
         elif mfn is not None and not t.verified:
             update = {"applied_duty_pct": round(mfn, 2), "verified": True, "note": f"{mfn:g}% MFN (India Trade Portal)"}
+        # No rate under an agreement: say what is known about one, unless the portal answered and had none.
+        early = trade_agreements.waiting(opp.market)
+        hint = trade_agreements.hint(opp.market) if not pref and (early or not destination_rules.read(opp.hs_code, opp.market)) else None
+        if hint and update:
+            update["note"] += f". {hint}"
+        elif hint:
+            before = (t.note or "").split(trade_agreements.HINT)[0].rstrip()
+            opp.tariff_data = t.model_copy(update={"note": f"{before} {hint}".strip()})
     if update is None:
         return False
     update["total_landed_cost_add_pct"] = update["applied_duty_pct"]
@@ -390,8 +399,12 @@ async def _step_us_duty(opps: list[EnrichedOpportunity], force: bool) -> str:
 
 async def _step_trade_portal(opps: list[EnrichedOpportunity], force: bool) -> str:
     from shared.orchestration import destination_rules
-    due = _due("trade_portal", sorted({f"{_hs6(o.hs_code)}:{o.market.upper()}" for o in opps
-                                       if o.market.upper() != "US"}), force)
+    from shared import trade_agreements
+    pairs = sorted({f"{_hs6(o.hs_code)}:{o.market.upper()}" for o in opps if o.market.upper() != "US"})
+    due = _due("trade_portal", pairs, force)
+    # An agreement that came into force since the last reading changes the duty from that day.
+    due = sorted({*due, *(p for p in pairs if (asked := _facts.get(f"asked:trade_portal:{p}"))
+                          and trade_agreements.started_after(p.split(":")[1], datetime.fromisoformat(asked["at"]).date()))})
     if not due:
         return ""
 

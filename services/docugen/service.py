@@ -381,8 +381,12 @@ async def _pl(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
 
 
 async def _coo(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
-    c.update(country_of_origin=req.country_of_origin,
-             chamber_name=req.coo_chamber or "Federation of Indian Export Organisations (FIEO)")
+    from shared.orchestration import export_certs
+    agreement = export_certs.agreement_for(f["hs_code"], f["market"])
+    # Certificates under an agreement come from the Export Inspection Council, the others from a chamber.
+    c.update(country_of_origin=req.country_of_origin, agreement=agreement,
+             chamber_name=req.coo_chamber or ("Export Inspection Council (EIC)" if agreement else
+                                              "Federation of Indian Export Organisations (FIEO)"))
     return c, ("address", "iec"), {"buyer address": c["buyer"]["address"]}
 
 

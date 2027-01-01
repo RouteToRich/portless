@@ -1,7 +1,7 @@
 {% extends "_base.html.j2" %}
 {% import "_macros.html.j2" as m %}
 {% block kind %}Certificate of Origin{% endblock %}
-{% block kind_sub %}<div class="kind-sub">Non-preferential · Application for certification</div>{% endblock %}
+{% block kind_sub %}<div class="kind-sub">{{ "Preferential · " ~ agreement.name if agreement else "Non-preferential" }} · Application for certification</div>{% endblock %}
 {% block number %}{{ doc_id }}{% endblock %}
 {% block chip %}<div class="chip warn">For certification by {{ chamber_name }}</div>{% endblock %}
 {% block facts %}
@@ -11,7 +11,7 @@
   {{ m.fact("Commercial invoice", invoice_ref, mono=True) }}
 {% endblock %}
 {% block content %}
-<div class="notice">This is the exporter's application. It becomes a Certificate of Origin only once certified by the issuing authority on the DGFT e-CoO platform; the certified certificate replaces this page in the shipping documents.</div>
+<div class="notice">This is the exporter's application. It becomes a Certificate of Origin only once certified by the issuing authority on the DGFT e-CoO platform; the certified certificate replaces this page in the shipping documents.{% if agreement %} The buyer pays the lower import duty of the {{ agreement.name }} only with that certificate{% if agreement.self_declared %}; under this agreement the exporter may also declare the origin itself on the same platform{% endif %}. The goods must meet its rules of origin.{% endif %}</div>
 
 <div class="grid-2" style="margin-top:12px">
   {{ m.exporter_card(exporter, "1. Exporter") }}

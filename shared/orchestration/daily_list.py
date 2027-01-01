@@ -26,7 +26,8 @@ Answer = Literal["approve", "look", "reply", "retry", "do"]
 class Item(BaseModel):
     id: str
     kind: str
-    """approval | failed_action | problem | prospect | file | buyer_request | standing_order | agreement | paper | registration"""
+    """approval | failed_action | problem | prospect | file | buyer_request | standing_order | agreement | paper | registration |
+    shared_booking"""
     title: str
     why: str = ""
     deal_id: str | None = None
@@ -251,6 +252,29 @@ async def _papers(book: _Book, now: datetime) -> list[Item]:
     return out
 
 
+async def _shared_bookings(book: _Book, now: datetime) -> list[Item]:
+    """Orders that can share one booking and cost less together, and one that fell out of a booking already taken."""
+    from shared.orchestration import shared_booking
+    out = []
+    for g in await shared_booking.view(now):
+        names = ", ".join(o["deal_id"] for o in g["orders"])
+        if g["fell_out"]:
+            out.append(Item(
+                id=g["group_id"], kind="shared_booking", title=f"{', '.join(g['fell_out'])} does not travel with the shared booking to {g['pod']}",
+                why=f"{g['chosen']['forwarder']} gave one price for {names}.", money_usd=g["chosen"]["total_usd"], answer="do",
+                suggestion="Ask the forwarder to take out its containers and whether the price of the others stays.", path="/partners"))
+            continue
+        top = next((o for o in g["offers"] if o["valid"]), None)
+        if g["status"] != "asked" or top is None or (top["saving_usd"] is not None and top["saving_usd"] <= 0):
+            continue
+        saving = f"It saves USD {top['saving_usd']:,.0f}." if top["saving_usd"] else "Not every order has a price of its own to compare with."
+        out.append(Item(
+            id=g["group_id"], kind="shared_booking", title=f"{len(g['orders'])} orders can go to {g['pod']} in one booking", why=f"{names}. {saving}",
+            money_usd=top["total_usd"], answer="do", suggestion=f"Take the offer of {top['forwarder']}: USD {top['total_usd']:,.0f} for all.",
+            path="/partners"))
+    return out
+
+
 async def _registrations(book: _Book, now: datetime) -> list[Item]:
     from shared import registrations
     out = []
@@ -271,7 +295,7 @@ async def _registrations(book: _Book, now: datetime) -> list[Item]:
 
 
 _SOURCES: tuple[Callable[[_Book, datetime], Awaitable[list[Item]]], ...] = (
-    _approvals, _failed, _problems, _files, _requests, _papers, _repeating, _prospects, _registrations)
+    _approvals, _failed, _problems, _files, _requests, _papers, _shared_bookings, _repeating, _prospects, _registrations)
 
 
 async def build(now: datetime | None = None) -> dict[str, Any]:

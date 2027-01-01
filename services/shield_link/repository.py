@@ -26,6 +26,7 @@ class ShieldLinkRepository(Protocol):
         self, deal_id: str, order_type: Literal["QC", "FREIGHT", "CHA"]
     ) -> ThirdPartyOrderRecord | None: ...
     async def get_by_ext_ref(self, ext_ref: str) -> ThirdPartyOrderRecord | None: ...
+    async def list_by_ext_ref(self, ext_ref: str) -> list[ThirdPartyOrderRecord]: ...
     async def list_by_deal(self, deal_id: str) -> list[ThirdPartyOrderRecord]: ...
     async def get_by_idempotency_key(self, key: str) -> ThirdPartyOrderRecord | None: ...
 
@@ -54,6 +55,9 @@ class InMemoryShieldLinkRepository:
             if t.ext_ref == ext_ref:
                 return t
         return None
+
+    async def list_by_ext_ref(self, ext_ref: str) -> list[ThirdPartyOrderRecord]:
+        return [t for t in self._store.values() if t.ext_ref == ext_ref]
 
     async def list_by_deal(self, deal_id: str) -> list[ThirdPartyOrderRecord]:
         return [t for t in self._store.values() if t.deal_id == deal_id]
@@ -97,6 +101,10 @@ class MongoShieldLinkRepository:
             return None
         doc.pop("_id", None)
         return load(ThirdPartyOrderRecord, doc)
+
+    async def list_by_ext_ref(self, ext_ref: str) -> list[ThirdPartyOrderRecord]:
+        """Orders under one booking number: several when they were booked together."""
+        return [load(ThirdPartyOrderRecord, doc) async for doc in self._col.find({"ext_ref": ext_ref}, {"_id": 0}, sort=[("created_at", 1)])]
 
     async def list_by_deal(self, deal_id: str) -> list[ThirdPartyOrderRecord]:
         results = []

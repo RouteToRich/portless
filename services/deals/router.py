@@ -268,6 +268,27 @@ async def remove_freight_forwarder(forwarder_id: str, user: AuthUser = Depends(r
     return {"removed": forwarder_id}
 
 
+@router.get("/freight/shared")
+async def shared_bookings(user: AuthUser = Depends(require_portless)) -> dict:
+    """Orders with one route and ship week, asked for together, next to what each costs alone."""
+    from shared.orchestration import shared_booking
+    return {"groups": await shared_booking.view(), "days": shared_booking.window_days()}
+
+
+@router.post("/freight/shared/{group_id}/choose/{forwarder_id}")
+async def choose_shared_booking(group_id: str, forwarder_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """All orders of the group go with this forwarder at its joint price, or none of them."""
+    from shared.orchestration import shared_booking
+    try:
+        chosen = await shared_booking.choose(group_id, forwarder_id, by=_staff_name(user))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await _partner_audit(user, "freight.shared_booking_chosen", group_id, {"forwarder": forwarder_id, "total_usd": chosen["total_usd"]})
+    return chosen
+
+
 @router.post("/compliance/country-feeds/run")
 async def run_country_feeds(user: AuthUser = Depends(require_portless)) -> dict:
     """Read the sanctions / FATF / OECD feeds now: blocked applies at once, the rest are suggestions."""
@@ -350,8 +371,11 @@ async def record_regulatory_item(body: RegulatoryItemBody, user: AuthUser = Depe
 
 @router.get("/compliance/destination-requirements")
 async def destination_requirements(hs: str, market: str, user: AuthUser = Depends(require_portless)) -> dict:
+    from shared import trade_agreements
     from shared.orchestration import destination_rules, refusals
-    return {"requirements": destination_rules.requirements(hs, market),
+    live, early = trade_agreements.in_force(market), trade_agreements.waiting(market)
+    return {"trade_agreement": live[0].name if live else None, "agreement_not_in_force": early[0].name if early else None,
+            "requirements": destination_rules.requirements(hs, market),
             "preferential": destination_rules.preferential(hs, market),
             "test_for": refusals.tests_for(hs, market)}
 

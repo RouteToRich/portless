@@ -526,6 +526,7 @@ async def sweep_data_jobs(now: datetime | None = None, *, deals: list[Any] | Non
         ("directory_sources", "services.trade_min.directory_sources", "weekly", _WEEK),
         ("profit_inputs", "services.trade_min.profit_inputs", "weekly", _DAY),
         ("freight_procurement", "shared.orchestration.freight_procurement", "sweep", 0.0),
+        ("shared_booking", "shared.orchestration.shared_booking", "sweep", 0.0),
         ("country_feeds", "shared.country_feeds", "daily", _DAY),
         ("india_lists", "shared.orchestration.india_lists", "daily", _DAY),
     )

@@ -285,7 +285,11 @@ async def _give_back(order: ThirdPartyOrderRecord, reason: str, *, at_carrier: b
 
     from . import service as sl
     problem = None
-    if at_carrier:
+    others = sorted({o.deal_id for o in await get_repository().list_by_ext_ref(order.ext_ref or "") if o.deal_id != order.deal_id
+                     and o.status not in ("FAILED", "CANCELLED")}) if order.ext_ref else []
+    if at_carrier and others:   # booked together: the others keep their containers
+        problem = f"the booking also carries {', '.join(others)}, so take out only the containers of this order"
+    elif at_carrier:
         connector = get_freight_connector(order.provider) if order.provider != "manual" else None
         if connector is None or not hasattr(connector, "cancel"):
             problem = "it was not booked through the platform"

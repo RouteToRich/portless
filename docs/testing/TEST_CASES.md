@@ -5536,6 +5536,50 @@ Feature: Freight procurement by e-mail
 
 ```gherkin
 @phase:radar-sources @flow @email
+Feature: Orders with one route and ship week in one booking
+
+  Background:
+    Given I am "staff"
+    And a deal "E" at status "QC_PASSED" from fixture "FX-STD"
+    And a deal "D" at status "QC_PASSED" from fixture "FX-STD"
+    And orders "D" and "E" go to a port of their own
+    When I call "PUT /deals/freight/forwarders" with body:
+      """
+      {"name":"Gamma Cargo {uid}","email":"rates@gamma-{uid}.invalid","lanes":["AE"]}
+      """
+    Then the response status is 200
+    When the data job "shared booking" runs
+    Then an e-mail containing "[FRTS:" is composed for the "forwarder"
+    And I remember the shared booking of order "D" as "GROUP"
+
+  @TC-FWD-005 @P1 @positive @money
+  Scenario: A joint price is read and given to every order at its own share
+    When an e-mail from "sales@gamma-{uid}.invalid" arrives with subject "Re: Freight quote request [FRTS:{GROUP}]" and body:
+      """
+      20' USD 1,400, 40HC USD 2,100, 14 days free, transit 6 days
+      """
+    Then the e-mail was processed as "processed"
+    And the shared booking "{GROUP}" has an offer of "Gamma Cargo {uid}", remembered as "FORWARDER"
+    When I call "POST /deals/freight/shared/{GROUP}/choose/{FORWARDER}"
+    Then the response status is 200
+    When I call "GET /deals/{D}/freight/quotes"
+    Then the response field "chosen.shared" is "{GROUP}"
+    When I call "GET /deals/{E}/freight/quotes"
+    Then the response field "chosen.shared" is "{GROUP}"
+
+  @TC-FWD-006 @P1 @security @negative
+  Scenario: A joint price from a stranger is not recorded
+    When an e-mail from "sales@stranger-{uid}.invalid" arrives with subject "Re: [FRTS:{GROUP}]" and body:
+      """
+      40HC USD 1
+      """
+    Then the e-mail was processed as "needs_operator"
+    When I call "POST /deals/freight/shared/{GROUP}/choose/FWD-NOBODY"
+    Then the response status is 404
+```
+
+```gherkin
+@phase:radar-sources @flow @email
 Feature: Buyer leads from government portals and Indian missions
 
   Background:
@@ -5622,6 +5666,19 @@ Feature: Destination requirements, India's export statistics and list actors
   Scenario: Destination requirements need a product and a market
     When I call "GET /deals/compliance/destination-requirements?hs=100630"
     Then the response status is 422
+
+  @TC-DST-003 @P1 @money
+  Scenario Outline: Only an agreement that is in force lowers the duty
+    When I call "GET /deals/compliance/destination-requirements?hs=100630&market=<market>"
+    Then the response status is 200
+    And the response field "trade_agreement" is "<in force>"
+    And the response field "agreement_not_in_force" is "<only signed>"
+
+    Examples:
+      | market | in force       | only signed  |
+      | GB     | India–UK CETA  | null         |
+      | DE     | null           | India–EU FTA |
+      | US     | null           | null         |
 
   @TC-IEX-001 @P1 @positive
   Scenario: India's export statistics answer even with no rows yet
@@ -5950,6 +6007,7 @@ Feature: Radar, prospects and the match board
   Scenario: The backend's reason for refusing a match is shown
     Given a deal "D" at status "MATCHING" from fixture "FX-STD" with buyer "C1" and supplier offer "OF1"
     When I open "/deals/{D}"
+    And "Match" is offered for "C1" × "OF1"
     And pair "C1" × "OF1" has the condition "supplier failed GST verification"
     And I propose the match for "C1" × "OF1"
     Then the toast gives the pair's blocker as the reason
@@ -6667,6 +6725,28 @@ Feature: Today, requests, agreements and the private pages
     When I open "/deals/{D}"
     And I open the tab "Logistics"
     Then I see "Bill of lading"
+
+  @TC-UI-217 @P1 @money @positive
+  Scenario: Two orders with one route are given to one forwarder from the console
+    Given a deal "E" at status "QC_PASSED" from fixture "FX-STD"
+    And a deal "D" at status "QC_PASSED" from fixture "FX-STD"
+    And orders "D" and "E" go to a port of their own
+    When I call "PUT /deals/freight/forwarders" with body:
+      """
+      {"name":"Delta Lines","email":"rates@delta-{uid}.invalid","lanes":["AE"]}
+      """
+    And the data job "shared booking" runs
+    And I remember the shared booking of order "D" as "GROUP"
+    And an e-mail from "rates@delta-{uid}.invalid" arrives with subject "Re: [FRTS:{GROUP}]" and body:
+      """
+      20' USD 1,400, 40HC USD 2,100
+      """
+    When I open "/partners"
+    Then I see "Delta Lines: $"
+    When I click "Take it for all"
+    And in the dialog I press "Take this price"
+    Then a toast says "The forwarder was told to book"
+    And I see "Given to Delta Lines"
 
   @TC-UI-211 @P1 @compliance @positive
   Scenario: System Health shows when India's warning lists were read

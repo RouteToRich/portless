@@ -74,6 +74,7 @@ class Console:
         self.auth: dict[str, Any] = {"refresh": "ok", "login": "ok"}
         self.spent: set[str | None] = set()  # tokens already exchanged for a new one
         self.calls: list[str] = []
+        self.refused: list[str] = []  # what the backend said no to: a toast with the reason may be gone by then
         self.bodies: list[tuple[str, str, str]] = []
         self.downloads: list[Any] = []
 
@@ -168,6 +169,8 @@ class Console:
             headers["content-type"] = ct
         body = req.post_data_buffer if method not in ("GET", "HEAD") else None
         r = await self._backend(self.client.request(method, path, content=body, headers=headers))
+        if r.status_code >= 400:
+            self.refused.append(f"{r.status_code} {method} {path}: {r.text[:300]}")
         out_headers = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "content-disposition")}
         await route.fulfill(status=r.status_code, body=r.content, headers=out_headers)
 

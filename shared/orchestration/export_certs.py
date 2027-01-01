@@ -46,6 +46,22 @@ KINDS = {
 }
 
 
+def agreement_for(hs_code: str | None, market: str | None) -> Any | None:
+    """The trade agreement whose certificate of origin this shipment should carry: the one the lower duty
+    comes from; before the portal was read for the product, the market's agreement that covers most goods.
+    None when the goods pay no duty there anyway or the portal lists no lower rate."""
+    from shared import trade_agreements
+    from shared.orchestration import destination_rules
+    if not hs_code or not market:
+        return None
+    pref = destination_rules.preferential(hs_code, market)
+    if pref:
+        return trade_agreements.certificate(market, agreement=pref.get("agreement"))
+    if destination_rules.read(hs_code, market):
+        return None
+    return trade_agreements.certificate(market)
+
+
 def country_kinds(market: str | None, hs_code: str | None = None) -> list[str]:
     """What the destination asks of the exporter (country profile, todo 24): the trade agreement's
     certificate of origin form, attestation / legalisation, a consular invoice. Documents the
@@ -58,15 +74,8 @@ def country_kinds(market: str | None, hs_code: str | None = None) -> list[str]:
     except Exception:  # noqa: BLE001
         p = None
     out: list[str] = []
-    if p is not None and p.coo_form:
+    if (p is not None and p.coo_form) or agreement_for(hs_code, market):
         out.append("preferential_coo")
-    elif hs_code:
-        try:  # the India Trade Portal says a preferential duty applies (destination_rules.py)
-            from shared.orchestration import destination_rules
-            if destination_rules.preferential(hs_code, market):
-                out.append("preferential_coo")
-        except Exception:  # noqa: BLE001
-            pass
     for doc in (p.documents if p is not None else []):
         d = doc.lower()
         if "importer" in d:
@@ -204,7 +213,13 @@ async def status(deal: Any) -> dict[str, Any]:
     if declared.get("certificate_no"):
         have["insurance"] = {**have.get("insurance", {}), "number": declared["certificate_no"], "issuer": declared.get("insurer"),
                              "not_needed": None}
-    return {"deal_id": deal.deal_id, "required": [{"kind": k, "label": KINDS[k], "certificate": have.get(k)} for k in need],
+    preferential = have.get("preferential_coo") or {}
+    if preferential.get("number") and "certificate_of_origin" not in have:  # it proves the origin too: one certificate is enough
+        have["certificate_of_origin"] = {**preferential, "kind": "certificate_of_origin"}
+    agreement = agreement_for(getattr(deal, "hs_code", None), getattr(deal, "market", None))
+    labels = {**KINDS, **({"preferential_coo": f"{agreement.certificate} (the buyer pays the lower duty only with it"
+                           + ("; we may declare the origin ourselves)" if agreement.self_declared else ")")} if agreement else {})}
+    return {"deal_id": deal.deal_id, "required": [{"kind": k, "label": labels[k], "certificate": have.get(k)} for k in need],
             "missing": [k for k in need if k not in have], "enforced": enabled(), "after_booking": list(AFTER_BOOKING)}
 
 

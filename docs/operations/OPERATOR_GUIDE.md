@@ -140,6 +140,14 @@ Switch first (see `RUNBOOKS.md`).
 - **Customs agent and forwarders.** Each gets its own link in our e-mail. The agent enters the checklist, the Shipping Bill and the
   clearance; you approve the checklist before it files. Forwarders enter rates; after the inspection, "Take this quote" on the
   deal page asks that one to book.
+- **Orders in one booking** (Customs & Freight page). Orders with the same ports whose ships are wanted in the same week are
+  priced together by your forwarders; the Today page says so when it saves money. "Take it for all" gives every order to that
+  forwarder. Each order keeps its own containers and bill of lading. When one of them fails its inspection afterwards, ask the
+  forwarder to take out its containers and whether the price of the others stays. To record a delivery, use the order's own
+  container number, because the booking number belongs to several orders.
+- **Lower import duty.** India has trade agreements with many countries. An order to one of them needs the certificate of origin
+  of that agreement (deal page, papers), or the buyer pays the full duty. With the United Kingdom and Switzerland, Norway and
+  Iceland we may declare the origin ourselves.
 - **Cargo insurance** (deal page). When we sell CIF, CIP or to the buyer's door, PortLess tells your insurer about the shipment as
   soon as the ship is booked and records the certificate number from the answer. The original bill of lading waits for it. If the
   insurer asks more than the order was priced with, you see the price and decide. Setup and which insurer:

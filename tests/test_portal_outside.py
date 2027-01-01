@@ -206,7 +206,7 @@ def test_news_of_the_voyage_and_the_delivery_goes_to_a_person(out, monkeypatch):
     monkeypatch.setattr("services.shield_link.service.record_milestone", told)
     news = lambda what, **kw: _press(out, "news", F1, what=what, date=TODAY.isoformat(), **kw)  # noqa: E731
     assert news("SUNK").status_code == 409 and news("DEPARTED").status_code == 303
-    assert told.await_args.args[0] == "BK-77" and told.await_args.args[1].milestone == "DEPARTED"
+    assert told.await_args.args[0] == "T1" and told.await_args.args[1].milestone == "DEPARTED"
     assert news("DELIVERED").status_code == 303 and told.await_count == 1
     [gate] = _gates(out, "PARSE_INBOUND_EMAIL")
     assert gate.status == "PENDING" and "reports the delivery" in gate.summary

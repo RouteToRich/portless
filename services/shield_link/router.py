@@ -59,6 +59,7 @@ from .service import (
     ConnectorCallError,
     DealNotFoundError,
     InvalidDealState,
+    SharedBookingError,
     TpoNotFoundError,
     UnknownQcProviderError,
     WebhookVerifyError,
@@ -408,6 +409,8 @@ async def api_record_milestone(ref: str, req: RecordMilestoneRequest,
         return out
     except TpoNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except SharedBookingError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
 
 
 @router.post("/deals/{deal_id}/loading")
@@ -549,6 +552,8 @@ async def api_freight_webhook(request: Request) -> dict[str, Any]:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=str(exc))
     except TpoNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except SharedBookingError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
     except Exception as exc:
         logger.error("Freight webhook processing error: %s", exc)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook processing failed")

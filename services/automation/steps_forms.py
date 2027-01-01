@@ -216,6 +216,17 @@ async def propose_match(ctx: Ctx, cid: str, oid: str) -> None:
     await console.run(_press(row, "Match"))
 
 
+@step(r'"Match" is offered for "([^"]+)" × "([^"]+)"')
+async def match_offered(ctx: Ctx, cid: str, oid: str) -> None:
+    """The page has read the board: a change made before that would already be in what it shows."""
+    console = _console(ctx)
+    row = await _pair_row(ctx, console, cid, oid)
+
+    async def check() -> None:
+        assert await _visible(row.get_by_role("button", name="Match", exact=True)), "Match is not offered"
+    await console.run(check())
+
+
 @step(r'"Match" is not offered for "([^"]+)" × "([^"]+)"')
 async def match_not_offered(ctx: Ctx, cid: str, oid: str) -> None:
     console = _console(ctx)

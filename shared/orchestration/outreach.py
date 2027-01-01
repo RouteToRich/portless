@@ -192,6 +192,20 @@ async def market_fact(deal: Any) -> str | None:
             "lower your landed cost.")
 
 
+def duty_fact(deal: Any) -> str | None:
+    """The import duty the buyer saves by buying from India, when the India Trade Portal gives both rates for
+    the product and the agreement is in force. None otherwise: no saving is ever promised from a guess."""
+    from shared.documents.countries import country_name
+    from shared.orchestration import destination_rules
+    market = (getattr(deal, "market", None) or "").upper()
+    pref = destination_rules.preferential(getattr(deal, "hs_code", "") or "", market)
+    if not pref or not pref.get("certificate") or pref.get("mfn_pct") is None or pref["mfn_pct"] - pref["rate_pct"] < 1:
+        return None
+    return (f"Under the {pref['agreement']}, {_product_label(deal)} from India can enter {country_name(market)} at "
+            f"{pref['rate_pct']:g}% import duty instead of {pref['mfn_pct']:g}%. We arrange the certificate of origin "
+            "your customs needs for it.")
+
+
 def spec_questions(hs_code: str, known: dict[str, Any] | None = None) -> list[str]:
     """The product's unanswered template attributes as short questions (todo 15.2 "ask for
     what is missing"); empty when the catalogue line has no template."""
@@ -299,7 +313,8 @@ async def _gate(deal: Any, cand: Any, *, followup: bool) -> str | None:
         if getattr(cand, "outreach_variant", None) != variant:
             await update_buyer_candidate(deal.deal_id, cand.candidate_id, {"outreach_variant": variant})
     subject, body = draft(deal, cand, followup=followup, variant=variant,
-                          market_line=None if followup else await market_fact(deal))
+                          market_line=None if followup else "\n\n".join(
+                              x for x in (await market_fact(deal), duty_fact(deal)) if x) or None)
     spec = resolve_gate(ACTION, deal)
     kind = "followup" if followup else "intro"
     approval = await create_approval(CreateApprovalRequest(

@@ -167,6 +167,10 @@ def get(iso2: str | None) -> CountryProfile | None:
             base["tier"] = _settings_tier(cc)
     if cc in _stored:
         base.update({k: v for k, v in _stored[cc].items() if v not in (None, "", [])})
+    if not base.get("trade_agreement"):
+        from shared import trade_agreements
+        live, early = trade_agreements.in_force(cc), trade_agreements.waiting(cc)
+        base["trade_agreement"] = live[0].name if live else f"{early[0].name} (signed, not in force)" if early else None
     return CountryProfile(**base)
 
 

@@ -13,8 +13,8 @@ regulators) → each new measure kept with ``source=eping`` / the regulator, and
 
 **Used by**: ``requirements(hs, market)`` — the catalogue's staff entries first (staff always win),
 then these rows, each with its source and date; ``preferential(hs, market)`` — the lowest
-preferential duty and its agreement: the radar's net gap uses it (``trade_min`` phase 3) and the
-shipment then needs the preferential certificate of origin (``export_certs.country_kinds``).
+preferential duty and its agreement (only one that is in force, ``shared.trade_agreements``): the
+radar's net gap uses it (``trade_min`` phase 3) and the shipment then needs the preferential certificate of origin (``export_certs.country_kinds``).
 Both jobs are off while their actor is switched off (``apify_more.VERIFIED``) and while
 ``DESTINATION_RULES_ENABLED`` is off (pinned off in tests).
 """
@@ -163,16 +163,27 @@ def mfn(hs: str, market: str) -> float | None:
     return (_rows.get(_key(hs, market)) or {}).get("mfn_pct")
 
 
+def read(hs: str, market: str) -> bool:
+    """The India Trade Portal answered for this product and market."""
+    return _key(hs, market) in _rows
+
+
 def preferential(hs: str, market: str) -> dict[str, Any] | None:
-    """The lowest preferential duty India pays there, with its agreement (None when unknown)."""
+    """The lowest preferential duty India pays there today, with its agreement (None when unknown)."""
+    from shared import trade_agreements
     row = _rows.get(_key(hs, market))
     # A trade agreement only: GSP was withdrawn (US 2019) or graduated per product (EU), and the portal
-    # still lists it, so a GSP rate is never taken as the duty India pays.
+    # still lists it, so a GSP rate is never taken as the duty India pays. Nor is the rate of an agreement
+    # that is signed but not in force (the European Union's).
     prefs = [p for p in (row or {}).get("preferential") or [] if p.get("rate_pct") is not None
-             and not _is_gsp(p.get("agreement"))]
+             and not _is_gsp(p.get("agreement")) and trade_agreements.believable(p.get("agreement"), market)]
     if not prefs:
         return None
     best = min(prefs, key=lambda p: p["rate_pct"])
+    known = trade_agreements.find(best.get("agreement"), market)
+    if known:
+        best = {**best, "agreement": known.name, "in_force_since": known.since.isoformat() if known.since else None,
+                "certificate": known.certificate}
     return {**best, "mfn_pct": (row or {}).get("mfn_pct"), "source": "itp", "read_on": (row or {}).get("read_on")}
 
 

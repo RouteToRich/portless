@@ -49,14 +49,14 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**24 of 115 tasks done.** Still open:
+**26 of 115 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
-| After the first trades | 16 | 7 |
-| Later | 3 | 5 |
+| After the first trades | 16 | 6 |
+| Later | 3 | 4 |
 <!-- counts:end -->
 
 # Your tasks
@@ -454,12 +454,14 @@ Do these one by one, each after a few trades without a surprise.
 - [x] **C28 · Use the last risk facts per company** `grow` `build`
   - Why: company age, bad press and foreign registers are already used in the check. Refused shipments and export-board registration are read by our reader, but the app does not use them.
   - Result: each supplier check now looks for shipments refused abroad in the last two years and, for farm products, whether the supplier is on APEDA's exporter list. Refusals lower the supplier's score and show as a warning before you confirm a match. Today the refusals come from Japan only (31 lots from India in 12 months); the American list needs its address in `FDA_REFUSALS_URL`. The Spices Board and other boards are not read.
-- [ ] **C29 · Fresher market numbers** `grow` `build`
+- [x] **C29 · Fresher market numbers** `grow` `build`
   - Do: use the lower duty India pays under trade agreements for every market, add Dubai customs data, and ITC Trade Map if its terms allow it.
+  - Result: PortLess knows India's 17 agreements in force, with their first day, and the one with the European Union, which is signed but not in force. New since last year: Oman (1 June 2026), the United Kingdom (15 July 2026), New Zealand (20 October 2026). Only an agreement in force lowers the duty in the profit; before, a rate for the European Union would have been believed too early. The papers of an order ask for the right certificate of origin, and the first e-mail tells the buyer the duty it saves when both rates are known. When the European Union's agreement starts, set TRADE_AGREEMENT_IN_FORCE_EU to the date. Left out on purpose: Dubai customs publishes only lists of codes, no import numbers (the United Nations numbers we use cover the Emirates), and the terms of ITC Trade Map forbid use in another program.
 - [ ] **C30 · Repair or retire weak data readers** `later` `build`
   - Do: importer lists, business directories, local business, food tenders, mandi traders, customs agents, sample couriers.
-- [ ] **C31 · Combine shipments** `later` `build`
+- [x] **C31 · Combine shipments** `later` `build`
   - Do: orders with the same route and week in one booking; shared containers only after legal advice.
+  - Result: orders with the same ports whose ships are wanted within 7 days are found by themselves, and your forwarders are asked once for one price for all of them. Customs & Freight shows that price next to what the orders cost alone, and the Today page tells you when it saves money. One click gives all orders to that forwarder. Every order keeps its own containers, bill of lading and costs. News of the ship reaches all of them; a delivery counts only for its own order. Two buyers never share a container: that stays out until a lawyer has looked at it. It works with forwarders by e-mail, so it needs at least one forwarder on the list; a booking directly with Maersk stays one per order.
 - [ ] **C32 · Prices in the buyer's currency** `later` `build`
   - After: Y17
 - [x] **C33 · Example trades with real numbers** `grow` `test`

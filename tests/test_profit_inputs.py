@@ -221,6 +221,21 @@ async def test_trade_agreement_duty_is_used_but_never_gsp():
     assert pi.apply_duty(gb) and gb.tariff_data.applied_duty_pct == 2.0 and "CETA" in gb.tariff_data.note
 
 
+async def test_an_unread_or_unstarted_agreement_is_said_in_the_note():
+    gb = _opp(market="GB")
+    duty = gb.tariff_data.applied_duty_pct
+    assert not pi.apply_duty(gb) and "India–UK CETA" in gb.tariff_data.note and gb.tariff_data.applied_duty_pct == duty
+    said = gb.tariff_data.note
+    pi.apply_duty(gb)
+    assert gb.tariff_data.note == said                         # said once
+    eu = {**PORTAL_ROW, "country": "DE", "mfnTariffPct": 8,
+          "preferentialTariffs": [{"agreement": "India - European Union FTA", "agreementShort": "FTA", "ratePct": 0}]}
+    await destination_rules.apply_itp(more.ApifyIndiaTradePortalConnector.requirement(eu))
+    de = _opp(market="DE")
+    pi.apply_duty(de)
+    assert de.tariff_data.applied_duty_pct == 8.0 and "not in force" in de.tariff_data.note
+
+
 def test_no_duty_read_changes_nothing():
     assert not pi.apply_duty(_opp()) and not pi.apply_duty(_opp(tariff_data=None))
 

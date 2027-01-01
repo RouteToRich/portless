@@ -163,6 +163,31 @@ async def resolver_crash(ctx: Ctx) -> None:
 
 # ── data jobs (turned on for one scenario) ─────────────────────────────────
 
+@step(r'orders "D" and "E" go to a port of their own')
+async def own_port(ctx: Ctx) -> None:
+    """Orders left by other cases share the usual route: these two would be grouped with them."""
+    from services.dealmaker.repository import get_repository
+    for name in ("D", "E"):
+        pi = await get_repository().get_pi_by_deal(ctx.fill("{" + name + "}"))
+        await get_repository().save_pi(pi.model_copy(update={"port_of_destination": ctx.fill("Port {uid}, AE")}))
+
+
+@step(r'I remember the shared booking of order "([^"]+)" as "([^"]+)"')
+async def shared_group(ctx: Ctx, alias: str, name: str) -> None:
+    """Not "the first one": the same run may have asked for orders other cases left."""
+    from shared.orchestration import shared_booking
+    groups = [g for g in await shared_booking.view() if str(ctx.ids[alias]) in [o["deal_id"] for o in g["orders"]]]
+    assert len(groups) == 1 and len(groups[0]["orders"]) == 2, f"shared bookings of {alias}: {groups}"
+    ctx.ids[name] = groups[0]["group_id"]
+
+
+@step(r'the shared booking "([^"]+)" has an offer of "([^"]+)", remembered as "([^"]+)"')
+async def shared_offer(ctx: Ctx, group: str, forwarder: str, name: str) -> None:
+    from shared.orchestration import shared_booking
+    offers = [o for g in await shared_booking.view() if g["group_id"] == ctx.fill(group) for o in g["offers"]]
+    ctx.ids[name] = next(o["forwarder_id"] for o in offers if o["forwarder"] == ctx.fill(forwarder))
+
+
 @step(r'the data job "([^"]+)" runs')
 async def data_job(ctx: Ctx, name: str) -> None:
     """Run one daily / weekly / monthly data job now (its switch on for this scenario)."""
@@ -176,6 +201,7 @@ async def data_job(ctx: Ctx, name: str) -> None:
         "india exports": ("services.trade_min.india_exports", "monthly", "INDIA_EXPORTS_ENABLED"),
         "directory sources": ("services.trade_min.directory_sources", "weekly", "DIRECTORY_SOURCES_ENABLED"),
         "freight procurement": ("shared.orchestration.freight_procurement", "sweep", "FREIGHT_PROCUREMENT_ENABLED"),
+        "shared booking": ("shared.orchestration.shared_booking", "sweep", "FREIGHT_PROCUREMENT_ENABLED"),
         "regulation watch": ("shared.orchestration.regulatory_watch", "run_actor", "REGULATORY_WATCH_ENABLED"),
     }
     if name not in jobs:

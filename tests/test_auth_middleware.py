@@ -205,14 +205,15 @@ def test_org_user_cannot_use_a_webhook(client, funded):
      {"processed_events": [], "status": "PROCESSING"}, {"ext_ref": "E", "status": "COMPLETED"}),
     ("/shield-link/qc/webhook", "services.shield_link.service", "get_by_ext_ref",
      {"provider": "sgs"}, {"ext_ref": "E", "result": "PASS"}),
-    ("/shield-link/freight/webhook", "services.shield_link.service", "get_by_ext_ref",
-     {"provider": "cogoport", "order_type": "FREIGHT"}, {"ext_ref": "E", "milestone": "ARRIVED"}),
+    ("/shield-link/freight/webhook", "services.shield_link.service", "list_by_ext_ref",
+     {"provider": "cogoport", "order_type": "FREIGHT", "status": "BOOKED"}, {"ext_ref": "E", "milestone": "ARRIVED"}),
 ])
 def test_every_money_and_cargo_webhook_needs_its_signature(client, monkeypatch, path, repo_module, lookup, record, body):
     for name in ("PAYONEER", "SGS", "COGOPORT"):
         monkeypatch.setenv(f"{name}_WEBHOOK_SECRET", "")
     repo = MagicMock()
-    setattr(repo, lookup, AsyncMock(return_value=SimpleNamespace(**record)))
+    found = SimpleNamespace(**record)
+    setattr(repo, lookup, AsyncMock(return_value=[found] if lookup.startswith("list_") else found))
     monkeypatch.setattr(f"{repo_module}.get_repository", lambda: repo)
     assert client.post(path, json=body).status_code == 401
     repo.save.assert_not_called()
