@@ -481,6 +481,8 @@ async def _process_inbound(
         logger.debug("last-offer lookup (non-fatal): %s", exc)
     price = counter_price_override or await _extract_price(
         raw.body_text, ignore_price=our_last_offer, quantity_mt=lot_mt)
+    if not counter_price_override:
+        price = await _price_of_list(mapping, raw.body_text or "", price, our_last_offer)
     if price is None:
         price = await _price_of_bare_acceptance(mapping.negotiation_id, mapping.party, raw.body_text)
 
@@ -583,6 +585,30 @@ async def _process_inbound(
             negotiation_id=mapping.negotiation_id,
             message=f"run_round() failed: {exc}",
         )
+
+
+async def _price_of_list(mapping, body: str, price: float | None, our_last_offer: float | None) -> float | None:
+    """An order of several products: the figure we read may be the price of one of them. Our own average
+    repeated is that average; a price for every product gives the new average; the rest is for a person."""
+    from agents.negotiation_agent.repository import get_repository as sessions  # type: ignore[import]
+    from services.deals.repository import get_repository as deals  # type: ignore[import]
+    from shared.orchestration import order_lines
+    try:
+        store = deals()
+    except RuntimeError:
+        return price  # this service runs alone, without the deals store: the figure stays as read
+    try:
+        session = await sessions().get_session(mapping.negotiation_id)
+        deal = await store.get(session.deal_id) if session is not None else None
+        if not order_lines.lines_of(deal):
+            return price
+        new = await order_lines.take_reply(deal.deal_id, mapping.party, order_lines.own_lines(body))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("EmailProcessor: products of negotiation %s not read: %s", mapping.negotiation_id, exc)
+        return None
+    if new:
+        return new
+    return price if price and our_last_offer and abs(price - our_last_offer) <= 0.01 else None
 
 
 async def _price_of_bare_acceptance(negotiation_id: str, party: str, body: str) -> float | None:

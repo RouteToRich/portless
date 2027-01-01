@@ -37,6 +37,16 @@
   {% endfor %}
   </tbody>
 </table>
+{% if several %}
+<table>
+  <thead><tr><th>Goods in this shipment</th><th>HS code</th><th class="num">Net (MT)</th></tr></thead>
+  <tbody>
+  {% for g in goods %}
+    <tr><td><strong>{{ g.product }}</strong>{% if g.quality or g.packing %}<div class="small muted">{{ [g.quality, g.packing] | select | join(" · ") }}</div>{% endif %}</td><td class="mono">{{ g.hs_code }}</td><td class="num">{{ g.quantity_mt | qty }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 
 <h2>Bill of lading</h2>
 <ul class="checks">

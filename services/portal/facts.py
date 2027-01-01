@@ -95,6 +95,9 @@ def _product(deal: Any) -> str:
     """The product in the reader's language when staff entered that name in the catalogue."""
     from shared import catalogue
     from shared.product_label import product_title
+    from shared.orchestration import order_lines
+    if order_lines.lines_of(deal):
+        return order_lines.names(deal) or ""
     line = catalogue.line_for(deal.hs_code)
     return (line.local_names.get(i18n.current()) if line else None) or product_title(deal.hs_code)
 
@@ -111,6 +114,11 @@ def _file_rows(mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"name": f["name"], "date": day(f["at"]), "fits": (f.get("reading") or {}).get("status") == "fits",
              "differences": [sentence(d, i18n.current()) for d in (f.get("reading") or {}).get("differences") or []
                              if f["id"] in still_open and not d.get("staff_only")]} for f in mine]
+
+
+def _lines(rows: Any, currency: str = "USD") -> list[dict[str, str]]:
+    """Several products, each with the reader's own price."""
+    return [{"product": r["product"], "quantity": f"{r['quantity_mt']:g} MT", "price": money(r["unit_price"], currency)} for r in rows or []]
 
 
 def _common(page: Page, state: dict[str, Any]) -> dict[str, Any]:
@@ -191,6 +199,7 @@ async def buyer(page: Page, state: dict[str, Any]) -> dict[str, Any]:
         v["invoice"] = {
             "id": pi.pi_id, "hash": pi.content_hash, "price": money(pi.agreed_price, pi.currency),
             "total": money(pi.total_value, pi.currency), "terms": f"{pi.incoterm} {pi.port_of_destination}",
+            "lines": _lines(pi.order_lines, pi.currency),
             "packing": pi.packing_spec, "valid_until": day(pi_expiry(pi)), "accepted": pi.status == "ACCEPTED",
             "accepted_on": day(pi.accepted_at), "expired": expired, "waiting": waiting,
             "can_accept": pi.status == "SENT" and not expired and not waiting and v["status"] == "PI_SENT"}
@@ -284,7 +293,10 @@ async def supplier(page: Page, state: dict[str, Any]) -> dict[str, Any]:
                  "ref": f"{len(rec.attempts)}:{cur.price_usd_per_mt:g}:{rec.quantity_mt:g}",
                  "answer": "confirmed" if rec.status == "confirmed" else cur.outcome}
     if order is not None:
-        order["total"] = money(order["price"] * order["quantity_mt"])
+        from shared.orchestration import order_lines
+        rows = order_lines.priced(order_lines.lines_of(deal), "supplier", order["price"])
+        order["lines"] = _lines(rows)
+        order["total"] = money(order_lines.amount(rows) if rows else order["price"] * order["quantity_mt"])
         order["price"] = money(order["price"])
         order["packing"] = packing.describe(getattr(session, "packing", None)) if session else None
         order["waiting"] = order["answer"] == "requested" and being_checked(approvals, "CONFIRM_SUPPLIER_ORDER", page.leg_id)

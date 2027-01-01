@@ -195,7 +195,7 @@ class MaerskConnector(Connector):
             }.items() if v is not None}],
             "commodities": [{
                 "commodityType": (request.get("commodity") or brief.get("product") or f"HS {request.get('hs_code', '')}")[:550],
-                "HSCodes": [str(request.get("hs_code") or "")[:10]] if request.get("hs_code") else [],
+                "HSCodes": [str(c)[:10] for c in request.get("hs_codes") or [request.get("hs_code")] if c],
                 "cargoGrossWeight": round(float(request.get("gross_kg") or qty * 1000), 3),
                 "cargoGrossWeightUnit": "KGM",
                 **({"cargoVolume": round(float(request["cbm"]), 3), "cargoVolumeUnit": "MTQ"} if request.get("cbm") else {}),

@@ -16,6 +16,7 @@ from shared.orchestration.standing_orders import StandingOrder, StandingOrderIn
 from . import service
 from .schemas import (
     BuyerRequirement,
+    OrderLine,
     SupplierOffer,
     BuyerCandidate,
     CreateDealRequest,
@@ -701,13 +702,15 @@ class PrearrangedParty(BaseModel):
 
 
 class PrearrangedTrade(BaseModel):
-    hs_code: str = Field(min_length=4)
     market: str = Field(min_length=2, max_length=2)
-    quantity_mt: float = Field(gt=0)
     buyer: PrearrangedParty
     supplier: PrearrangedParty
-    buyer_price_usd: float = Field(gt=0, description="USD/MT the buyer agreed or targets (CIF)")
-    supplier_price_usd: float = Field(gt=0, description="USD/MT FOB the supplier quoted")
+    hs_code: str | None = Field(default=None, min_length=4)
+    quantity_mt: float | None = Field(default=None, gt=0)
+    buyer_price_usd: float | None = Field(default=None, gt=0, description="USD/MT the buyer agreed or targets (CIF)")
+    supplier_price_usd: float | None = Field(default=None, gt=0, description="USD/MT FOB the supplier quoted")
+    lines: list[OrderLine] = Field(default_factory=list, max_length=12)
+    """Several products in one order, instead of the four fields above."""
     supplier_quote_written: bool = False
     incoterm: str = "FOB"
 
@@ -723,7 +726,7 @@ async def start_prearranged(body: PrearrangedTrade, user: AuthUser = Depends(req
             hs_code=body.hs_code, market=body.market.upper(), quantity_mt=body.quantity_mt,
             buyer=body.buyer.model_dump(), supplier=body.supplier.model_dump(),
             buyer_price_usd=body.buyer_price_usd, supplier_price_usd=body.supplier_price_usd,
-            supplier_quote_written=body.supplier_quote_written, incoterm=body.incoterm)
+            supplier_quote_written=body.supplier_quote_written, incoterm=body.incoterm, lines=body.lines)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except InvalidTransitionError as exc:
@@ -732,6 +735,46 @@ async def start_prearranged(body: PrearrangedTrade, user: AuthUser = Depends(req
     await staff_relay(user, "deal.prearranged_started", deal.deal_id, buyer=body.buyer.legal_name,
                       supplier=body.supplier.legal_name)
     return deal
+
+
+# ---------------------------------------------------------------------------
+# Several products in one order (order_lines.py)
+# ---------------------------------------------------------------------------
+
+class OrderLinesInput(BaseModel):
+    lines: list[OrderLine] = Field(min_length=1, max_length=12)
+
+
+class PastedList(BaseModel):
+    text: str = Field(min_length=3, max_length=20_000)
+
+
+@router.post("/order-lines/read")
+async def read_order_list(body: PastedList, user: AuthUser = Depends(require_portless)) -> dict:
+    """Products out of a pasted buyer's or supplier's list. Nothing is saved."""
+    from shared.orchestration import order_lines
+    return {"lines": order_lines.read_list(body.text)}
+
+
+@router.get("/{deal_id}/lines")
+async def get_order_lines(deal_id: str, user: AuthUser = Depends(require_portless)) -> dict:
+    """The products of the order with price, cost and margin of each."""
+    from shared.orchestration import order_lines
+    return await order_lines.view(await _org_deal(deal_id, user))
+
+
+@router.put("/{deal_id}/lines")
+async def put_order_lines(deal_id: str, body: OrderLinesInput, user: AuthUser = Depends(require_portless)) -> dict:
+    """Replace the list while the price is not agreed; one line makes it a normal order."""
+    from shared.audit_log import staff_relay
+    from shared.orchestration import order_lines
+    await _org_deal(deal_id, user)
+    try:
+        deal = await order_lines.set_lines(deal_id, body.lines)
+    except order_lines.OrderLinesError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await staff_relay(user, "deal.order_lines_set", deal_id, lines=[x.model_dump() for x in body.lines])
+    return await order_lines.view(deal)
 
 
 # ---------------------------------------------------------------------------
@@ -1482,10 +1525,11 @@ async def deal_containers(deal_id: str, user: AuthUser = Depends(get_current_use
     product's stowage factor) and how full it travels. Several suppliers: each fills its own boxes,
     so there is one choice per supplier (``suppliers``) and the total."""
     deal = await _org_deal(deal_id, user)
-    from shared.orchestration import container_choice, supplier_legs
+    from shared.orchestration import container_choice, order_lines, supplier_legs
     if supplier_legs.is_multi(deal):
         return await container_choice.for_suppliers(deal)
-    return await container_choice.choose(deal.market, deal.hs_code, float(deal.quantity_mt or 20.0))
+    return await container_choice.choose(deal.market, deal.hs_code, float(deal.quantity_mt or 20.0),
+                                         cbm=order_lines.volume(order_lines.lines_of(deal)))
 
 
 @router.get("/{deal_id}/cost-sheet")

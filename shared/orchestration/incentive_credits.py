@@ -123,11 +123,13 @@ async def check(deal_id: str) -> dict[str, Any]:
     if deal is None:
         raise LookupError(f"deal {deal_id} not found")
     from services.trade_min import incentives
-    entry = await incentives.entry_for(getattr(deal, "hs_code", "") or "", as_stored=True)
-    fob = await _fob_value(deal)
-    pct = 0.0
-    if entry is not None and entry.eligible_confirmed:
-        pct = incentives.total_pct(entry)
+    from shared.orchestration import order_lines
+
+    async def rate(hs_code: str) -> float:
+        entry = await incentives.entry_for(hs_code, as_stored=True)
+        return incentives.total_pct(entry) if entry is not None and entry.eligible_confirmed else 0.0
+    fob, products = await _fob_value(deal), order_lines.lines_of(deal)
+    pct = await order_lines.weighted_pct(products, rate) if products else await rate(getattr(deal, "hs_code", "") or "")
     counted = round(fob * pct / 100.0, 2) if pct else None
     rows = await recorded(deal_id)
     credited = round(sum(r["amount_usd"] for r in rows), 2)

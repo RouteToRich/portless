@@ -205,6 +205,8 @@ class LoadingRecord(BaseModel):
     container_numbers: list[str] = Field(default_factory=list)
     seal_numbers: list[str] = Field(default_factory=list)
     loaded_quantity_mt: float | None = None
+    lines: list[dict[str, Any]] = Field(default_factory=list)
+    """Several products in one order: ``line_no`` and ``loaded_mt`` of each."""
     hs_code: str | None = None
     goods_description: str | None = None
     inspector_ref: str | None = None
@@ -805,6 +807,21 @@ async def check_prices(deal, *, buyer_price: float | None, supplier_price: float
     return out
 
 
+async def _prices_of(deal, buyer_price: float | None, supplier_price: float | None) -> list[Finding]:
+    """The price check, for each product of the order at its own price."""
+    from shared.orchestration import order_lines
+    lines = order_lines.lines_of(deal)
+    if not lines:
+        return await check_prices(deal, buyer_price=buyer_price, supplier_price=supplier_price)
+    sell, buy = order_lines.priced(lines, "buyer", buyer_price), order_lines.priced(lines, "supplier", supplier_price)
+    views = {p.hs_code: p for p in order_lines.views(deal)}
+    out: list[Finding] = []
+    for x, s, b in zip(lines, sell, buy):
+        out += [f.model_copy(update={"message": f"{x.product}: {f.message}"}) for f in await check_prices(
+            views.get(x.hs_code, deal), buyer_price=s["unit_price"], supplier_price=b["unit_price"])]
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Check 1 — trade
 # ---------------------------------------------------------------------------
@@ -814,7 +831,9 @@ async def check_trade(
     persist: bool = True,
 ) -> CheckResult:
     """Product, destination, parties, prices. Accepted holds stay accepted."""
-    findings: list[Finding] = [await check_hs(deal.hs_code)]
+    from shared.orchestration import order_lines
+    products = order_lines.views(deal)
+    findings: list[Finding] = [await check_hs(p.hs_code) for p in products]
     dest = check_destination(getattr(deal, "market", None))
     if dest:
         findings.append(dest)
@@ -831,9 +850,10 @@ async def check_trade(
         findings += supplier_legs.compliance_findings(deal)
         findings += await check_supplier_record(deal)
         findings += await check_india_lists(deal)
-        findings += await check_prices(deal, buyer_price=buyer_price, supplier_price=supplier_price)
-        findings += await check_registrations(deal)
-        findings += check_buyer_permits(deal)
+        findings += await _prices_of(deal, buyer_price, supplier_price)
+        for p in products:
+            findings += [f for f in (*await check_registrations(p), *check_buyer_permits(p))
+                         if (f.code, f.message) not in {(x.code, x.message) for x in findings}]
     rec = await get_record(deal.deal_id)
     for f in findings:  # what an operator already accepted is not asked again
         if f.severity == "review" and f.code in rec.cleared_holds:
@@ -888,8 +908,11 @@ async def accept_findings(deal_id: str, codes: list[str], *, by: str | None = No
     rec.holds = [h for h in rec.holds if h not in codes]
     await save_record(rec)
     if hs_code and "hs_unverified" in codes:
-        await set_hs_policy(HsPolicyEntry(hs_code=hs_code, status="free", confirmed_by=by or "operator",
-                                          note="confirmed Free at a trade-compliance gate"))
+        asked = [str(f.data.get("hs_code")) for f in (rec.trade.findings if rec.trade else [])
+                 if f.code == "hs_unverified" and f.data.get("hs_code")]
+        for code in (asked if len(asked) > 1 else [hs_code]):  # an order of several products asks for each
+            await set_hs_policy(HsPolicyEntry(hs_code=code, status="free", confirmed_by=by or "operator",
+                                              note="confirmed Free at a trade-compliance gate"))
 
 
 MONEY_RELEASE_ACTIONS = frozenset({
@@ -1053,6 +1076,23 @@ async def _pi_po(deal_id: str):
     return pi, po
 
 
+def _products_loaded(deal, loading: LoadingRecord, tol: float) -> list[Finding]:
+    """Each product of the order against what the inspector saw go in."""
+    from shared.orchestration import order_lines
+    lines = order_lines.lines_of(deal)
+    if not lines:
+        return []
+    seen = order_lines.loaded_by_line(loading)
+    if not seen:
+        return [Finding(code="shipment_products_unknown", severity="review",
+                        message="the order has several products and the loaded tonnes of each are not recorded: the "
+                                "invoice, the customs papers and the buyer's money back need them")]
+    off = [f"{x.product}: {seen.get(x.line_no, 0):g} of {x.quantity_mt:g} MT" for x in lines
+           if abs(seen.get(x.line_no, 0.0) - x.quantity_mt) > x.quantity_mt * tol]
+    return [Finding(code="shipment_product_mismatch", severity="review", message="loaded " + "; ".join(off),
+                    data={"products": off})] if off else []
+
+
 async def check_shipment(deal) -> CheckResult:
     """Supervised loading present, and the container matches the paperwork."""
     rec = await get_record(deal.deal_id)
@@ -1064,9 +1104,11 @@ async def check_shipment(deal) -> CheckResult:
                                 message="no supervised loading on record (container + seal numbers) — "
                                         "freight and the QC tranche wait for it"))
     else:
-        if loading.hs_code and _hs(loading.hs_code)[:4] != _hs(deal.hs_code)[:4]:
+        from shared.orchestration import order_lines
+        ours = order_lines.codes(deal)
+        if loading.hs_code and _hs(loading.hs_code)[:4] not in [_hs(c)[:4] for c in ours]:
             findings.append(Finding(code="shipment_hs_mismatch", severity="block",
-                                    message=f"inspector recorded HS {loading.hs_code}, the deal is HS {deal.hs_code}",
+                                    message=f"inspector recorded HS {loading.hs_code}, the deal is HS {', '.join(ours)}",
                                     data={"loaded_hs": loading.hs_code}))
         pi, po = await _pi_po(deal.deal_id)
         ordered = getattr(po, "quantity_mt", None) or getattr(pi, "quantity_mt", None)
@@ -1084,6 +1126,7 @@ async def check_shipment(deal) -> CheckResult:
                                     message=(f"{loading.loaded_quantity_mt:g} MT loaded, "
                                              f"{ordered:g} MT ordered (tolerance {tol:.0%})"),
                                     data={"loaded": loading.loaded_quantity_mt, "ordered": ordered}))
+        findings += _products_loaded(deal, loading, tol)
         if pi is not None and po is not None and pi.quantity_mt and po.quantity_mt \
                 and abs(pi.quantity_mt - po.quantity_mt) > pi.quantity_mt * tol:
             findings.append(Finding(code="shipment_pi_po_mismatch", severity="review",

@@ -6748,6 +6748,24 @@ Feature: Today, requests, agreements and the private pages
     Then a toast says "The forwarder was told to book"
     And I see "Given to Delta Lines"
 
+  @TC-UI-218 @P1 @positive
+  Scenario: A trade for a list of products is started from two pasted lists
+    When I open "/prospects"
+    And I click "Trade with several products"
+    And in the dialog I fill "Buyer company" with "List Buyer {uid}"
+    And in the dialog I fill "Buyer's country (2 letters)" with "AE"
+    And in the dialog I fill "Supplier company" with "List Mill {uid}"
+    And in the dialog I fill "Paste the list from an e-mail (one product per line)" with "1121 basmati rice (HS 1006.30.20), 60 MT at USD 1,200; Broken rice (HS 10064000), 40 MT at USD 600"
+    And in the dialog I press "Read the list"
+    Then a toast says "2 products read"
+    When I choose "the supplier asks" in "The prices are what"
+    And in the dialog I fill "Paste the list from an e-mail (one product per line)" with "1121 basmati rice 60 MT at USD 950; Broken rice 40 MT at USD 450"
+    And in the dialog I press "Read the list"
+    Then I see "2 products, 100 MT"
+    When in the dialog I press "Start trade"
+    Then I see "Products in this order"
+    And I see "Broken rice"
+
   @TC-UI-211 @P1 @compliance @positive
   Scenario: System Health shows when India's warning lists were read
     When I open "/health"
@@ -7900,6 +7918,25 @@ Feature: A local supplier entered by staff starts the normal workflow
     When staff create a deal with a known buyer at 1250 and the local supplier "Local Mill" at 900
     Then no outreach e-mail is composed
     And deal "D" has status "NEGOTIATING"
+
+  @TC-RSK-103 @P0 @money @positive
+  Scenario: An order of two products goes from the escrow to the last payment
+    Given a deal "D" driven to "escrow funded" from fixture "FX-STD"
+    And the order of deal "D" lists two products
+    When deal "D" is driven to "PO_ISSUED"
+    Then the purchase order lists both products and adds up
+    When the inspector passes both products and the order goes on to the last payment
+    Then deal "D" has status "PAID"
+    And every shipping paper names both products
+
+  @TC-RSK-104 @P0 @money @negative
+  Scenario: Less of one product is loaded: that product's price goes back to the buyer
+    Given a deal "D" driven to "escrow funded" from fixture "FX-STD"
+    And the order of deal "D" lists two products
+    And deal "D" is driven to "PO_ISSUED"
+    When the inspector passes the order but 1 MT of the cheaper product is missing
+    Then a pending gate "REFUND_ESCROW" exists at level "L0"
+    And the money back is 1 MT at the cheaper product's price
 ```
 
 ## 10. Open defects and decisions

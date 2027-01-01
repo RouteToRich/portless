@@ -20,19 +20,19 @@
 <h2>Goods to inspect</h2>
 <table>
   <thead><tr><th>Commodity</th><th>HS code</th><th class="num">Ordered (MT)</th><th>Tolerance</th><th>Purchase order</th></tr></thead>
-  <tbody><tr>
-    <td><strong>{{ product }}</strong><div class="small muted">{{ quality_spec }}</div></td>
-    <td class="mono">{{ hs_code }}</td>
-    <td class="num">{{ quantity_mt | qty }}</td>
+  <tbody>{% for g in goods %}<tr>
+    <td><strong>{{ g.product }}</strong><div class="small muted">{{ [g.quality, g.packing] | select | join(" · ") or quality_spec }}</div></td>
+    <td class="mono">{{ g.hs_code }}</td>
+    <td class="num">{{ g.quantity_mt | qty }}</td>
     <td>± {{ tolerance_pct }}%</td>
     <td class="mono">{{ po_id or "—" }}</td>
-  </tr></tbody>
+  </tr>{% endfor %}</tbody>
 </table>
 
 <h2>Scope</h2>
 <ol class="clauses">
   <li><strong>Quality.</strong> Draw representative samples per the agency's standard sampling plan and test against the specification above. Report every parameter with its result.</li>
-  <li><strong>Quantity and weight.</strong> Verify the number of packages and net / gross weight; report the loaded quantity in MT.</li>
+  <li><strong>Quantity and weight.</strong> Verify the number of packages and net / gross weight; report the loaded quantity in MT{% if several %} of each product{% endif %}.</li>
   <li><strong>Packing and marks.</strong> Confirm new, export-worthy packing and the marks <span class="mono">{{ marks }}</span>. No supplier name, price or invoice in or on the packages.</li>
   <li><strong>Container.</strong> Check the container is clean, dry, odour-free and seaworthy before stuffing; photograph inside and out.</li>
   <li><strong>Supervised loading and sealing.</strong> Supervise the stuffing of all goods and affix the seal. Report container number(s), seal number(s), the loaded HS heading and photographs of the sealed doors.</li>

@@ -31,16 +31,20 @@
 <table>
   <thead><tr><th>#</th><th>Marks & description</th><th>HS code</th><th class="num">Quantity (MT)</th><th class="num">Unit price ({{ currency }}/MT)</th><th class="num">Amount ({{ currency }})</th></tr></thead>
   <tbody>
+  {% for g in goods %}
     <tr>
-      <td>1</td>
-      <td><strong>{{ product }}</strong>
+      <td>{{ loop.index }}</td>
+      <td><strong>{{ g.product }}</strong>{% if g.quality or g.packing %}<div class="small muted">{{ [g.quality, g.packing] | select | join(" · ") }}</div>{% endif %}
+
+        {% if loop.first %}
         <div class="small muted">Marks: {{ marks }}{% if packages %} · {{ packages }} {{ package_type or "packages" }}{% endif %}</div>
-        {% if quantity_note %}<div class="small muted">{{ quantity_note }}</div>{% endif %}</td>
-      <td class="mono">{{ hs_code }}</td>
-      <td class="num">{{ shipped_quantity_mt | qty }}</td>
-      <td class="num">{{ unit_price | money(None, 2) }}</td>
-      <td class="num">{{ total_value | money }}</td>
+        {% if quantity_note %}<div class="small muted">{{ quantity_note }}</div>{% endif %}{% endif %}</td>
+      <td class="mono">{{ g.hs_code }}</td>
+      <td class="num">{{ g.quantity_mt | qty }}</td>
+      <td class="num">{{ g.unit_price | money(None, 2) }}</td>
+      <td class="num">{{ g.amount | money }}</td>
     </tr>
+  {% endfor %}
   </tbody>
 </table>
 {{ m.totals([], "Total " ~ incoterm ~ " " ~ (port_of_destination or ""), total_value, currency) }}

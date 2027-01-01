@@ -9,7 +9,7 @@
 {% set o = v.order %}
 
 {% if o %}<section class="{{ 'next' if o.open }}"><h2>{{ _("The order") }}</h2>
-<dl><dt>{{ _("Quantity") }}</dt><dd><bdi>{{ "%g"|format(o.quantity_mt) }} MT</bdi></dd><dt>{{ _("Your price") }}</dt><dd>{{ o.price }} {{ _("per MT") }}, {{ o.terms }}</dd><dt>{{ _("Total") }}</dt><dd><b>{{ o.total }}</b></dd>
+<dl>{% for x in o.lines %}<dt><bdi>{{ x.product }}</bdi></dt><dd><bdi>{{ x.quantity }}</bdi>, {{ x.price }} {{ _("per MT") }}</dd>{% endfor %}<dt>{{ _("Quantity") }}</dt><dd><bdi>{{ "%g"|format(o.quantity_mt) }} MT</bdi></dd><dt>{{ _("Your price") }}</dt><dd>{% if not o.lines %}{{ o.price }} {{ _("per MT") }}, {% endif %}{{ o.terms }}</dd><dt>{{ _("Total") }}</dt><dd><b>{{ o.total }}</b></dd>
 {% if o.packing %}<dt>{{ _("Packing") }}</dt><dd><bdi>{{ o.packing }}</bdi></dd>{% endif %}</dl>
 {% if o.open %}
 <p>{{ _("Please answer within {hours} hours. The purchase order follows once the payment is secured in escrow.", hours=o.hours) }}</p>

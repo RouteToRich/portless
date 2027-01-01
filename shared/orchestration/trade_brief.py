@@ -65,6 +65,7 @@ async def brief(deal_id: str) -> dict[str, Any]:
     from shared.product_label import product_title
 
     out: dict[str, Any] = {"deal_id": deal_id}
+    products: list[str] = []
     try:
         from services.deals.repository import get_repository as deals_repo  # type: ignore[import]
         deal = await deals_repo().get(deal_id)
@@ -74,6 +75,9 @@ async def brief(deal_id: str) -> dict[str, Any]:
                 out["spec"] = spec_text(deal) or None
             except Exception:  # noqa: BLE001
                 pass
+            from shared.orchestration import order_lines
+            products = order_lines.codes(deal)
+            out.update({"goods": order_lines.goods(deal), "product": order_lines.names(deal)})
             out.update({
                 "hs_code": deal.hs_code, "market": getattr(deal, "market", None),
                 "quantity_mt": getattr(deal, "quantity_mt", None),
@@ -108,11 +112,12 @@ async def brief(deal_id: str) -> dict[str, Any]:
             out.update({"carrier": freight[-1].provider, "carrier_booking": freight[-1].ext_ref})
     except Exception as exc:  # noqa: BLE001
         logger.debug("TradeBrief: orders of %s unavailable: %s", deal_id, exc)
-    out["product"] = product_title(out.get("hs_code")) if out.get("hs_code") else None
+    out["product"] = out.get("product") or (product_title(out.get("hs_code")) if out.get("hs_code") else None)
     try:  # market quality rules (MRLs, phytosanitary, labelling) become the inspector's checks
         from shared import catalogue
         if out.get("hs_code"):
-            out["quality_requirements"] = catalogue.quality_requirements_for(out["hs_code"], out.get("market"))
+            out["quality_requirements"] = list(dict.fromkeys(
+                r for c in products or [out["hs_code"]] for r in catalogue.quality_requirements_for(c, out.get("market"))))
     except Exception:  # noqa: BLE001
         pass
     out["desk"] = " | ".join(x for x in (
@@ -128,7 +133,7 @@ def _qty(b: dict[str, Any]) -> str:
 
 def note(b: dict[str, Any], audience: str, extra: str = "") -> str:
     """The trade in one line for ``carrier`` / ``inspector`` / ``escrow`` / ``payout`` / ``customs``."""
-    product = f"{b['product']} (HS {b['hs_code']})" if b.get("product") else (f"HS {b['hs_code']}" if b.get("hs_code") else "")
+    product = b["goods"] if b.get("goods") else f"{b['product']} (HS {b['hs_code']})" if b.get("product") else (f"HS {b['hs_code']}" if b.get("hs_code") else "")
     route = " → ".join(x for x in (b.get("port_of_loading"), b.get("port_of_destination")) if x)
     refs = [f"PortLess deal {b['deal_id']}"]
     if audience in ("escrow", "customs") and b.get("pi_id"):

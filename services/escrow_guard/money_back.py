@@ -290,6 +290,17 @@ async def _accepted(hold: EscrowHoldRecord, item: MoneyBack) -> EscrowHoldRecord
 # Less loaded than ordered
 # ---------------------------------------------------------------------------
 
+async def _loading(deal_id: str) -> Any:
+    from shared.orchestration import compliance
+    return (await compliance.get_record(deal_id)).loading
+
+
+def _loaded_value(paper: Any, loading: Any) -> float:
+    """What was loaded costs, each product at its own price on the invoice / purchase order."""
+    from shared.orchestration import order_lines
+    return order_lines.amount(order_lines.at_loading(paper.order_lines, loading))
+
+
 async def _short_of_supplier(deal: Any, loaded: float) -> list[tuple[str | None, float]]:
     """(leg id, USD) the supplier is not owed because it loaded less than its order says."""
     from services.dealmaker.repository import get_repository as orders  # type: ignore[import]
@@ -303,6 +314,9 @@ async def _short_of_supplier(deal: Any, loaded: float) -> list[tuple[str | None,
                 out.append((leg.leg_id, round(po.total_value - po.agreed_price * leg.loaded_mt, 2)))
         return out
     po = await orders().get_po_by_deal(deal.deal_id)
+    if po is not None and po.order_lines:
+        less = round(po.total_value - _loaded_value(po, await _loading(deal.deal_id)), 2)
+        return [(None, less)] if less > 0 else []
     if po is None or loaded >= po.quantity_mt:
         return []
     return [(None, round(po.total_value - po.agreed_price * loaded, 2))]
@@ -323,6 +337,22 @@ async def check_loading(deal: Any, loaded_mt: float | None) -> str | None:
         return None
     missing = round(pi.quantity_mt - loaded_mt, 3)
     total = round(max(0.0, pi.total_value - round(pi.agreed_price * loaded_mt, 2)), 2) if missing > 0 else 0.0
+    reason = f"{loaded_mt:g} of {pi.quantity_mt:g} MT were loaded"
+    if pi.order_lines:
+        from shared.orchestration import order_lines
+        loading = await _loading(deal.deal_id)
+        seen = order_lines.loaded_by_line(loading)
+        if not seen:
+            if missing > 0:
+                await _tell_person(hold, "MONEY_BACK:which_product_is_short",
+                                   f"{reason}, but not of which product. The buyer's money back depends on it.",
+                                   "record_the_loaded_tonnes_of_each_product")
+            return None
+        short = {r["product"]: round(r["quantity_mt"] - seen.get(r["line_no"], 0.0), 3) for r in pi.order_lines}
+        short = {k: v for k, v in short.items() if v > 0}
+        missing = round(sum(short.values()), 3)
+        total = max(0.0, round(pi.total_value - _loaded_value(pi, loading), 2))
+        reason += " (less " + ", ".join(f"{v:g} MT {k}" for k, v in short.items()) + ")" if short else ""
     old = None
     async with svc._money_claim(hold):
         hold = await _hold(hold.escrow_id)
@@ -337,7 +367,7 @@ async def check_loading(deal: Any, loaded_mt: float | None) -> str | None:
                 hold = await _put(hold, old)
             item = None
             refused = any(m.kind == "short_loaded" and m.status == "REFUSED" and m.loaded_mt == loaded_mt
-                          for m in hold.money_back)
+                          and m.reason == reason for m in hold.money_back)
             if due >= SMALLEST_USD and not refused:
                 shares = await _short_of_supplier(deal, loaded_mt)
                 charged = round(sum(m.supplier_amount for m in paid), 2)
@@ -346,7 +376,7 @@ async def check_loading(deal: Any, loaded_mt: float | None) -> str | None:
                     supplier_amount=round(max(0.0, sum(s for _, s in shares) - charged), 2),
                     quantity_mt=missing, ordered_mt=pi.quantity_mt, loaded_mt=loaded_mt, created_at=_now(),
                     supplier_shares={leg or "": usd for leg, usd in shares} if not paid else {},
-                    reason=f"{loaded_mt:g} of {pi.quantity_mt:g} MT were loaded")
+                    reason=reason)
                 hold = await _put(hold, item)
     if old is not None:
         await chargebacks.withdraw(hold.deal_id, old.money_back_id)
@@ -481,6 +511,17 @@ async def _price(hold: EscrowHoldRecord, item: MoneyBack) -> tuple[float, float]
     return round(pi.agreed_price * qty, 2), round(getattr(po, "agreed_price", 0.0) * qty, 2)
 
 
+async def _several_products(deal_id: str) -> str:
+    """Said on the approval: the offer above is an average and the bad product may cost more or less."""
+    from services.dealmaker.repository import get_repository as orders  # type: ignore[import]
+    pi = await orders().get_pi_by_deal(deal_id)
+    rows = getattr(pi, "order_lines", None) or []
+    if not rows:
+        return ""
+    return ("The amount is the order's average price: change it if the bad product is worth more or less ("
+            + ", ".join(f"{r['product']} {r['unit_price']:,.2f}/MT" for r in rows) + "). ")
+
+
 async def advance(deal_id: str, *, without_photos: bool = False) -> bool:
     """Quantity and photos are there: work out the offer and ask for approval. True when asked."""
     hold = await get_repository().get_hold_by_deal(deal_id)
@@ -509,12 +550,13 @@ async def advance(deal_id: str, *, without_photos: bool = False) -> bool:
     who = (f"The supplier pays {item.supplier_amount:,.2f} of it." if item.supplier_amount else
            f"PortLess bears it: the goods passed the inspection. If the supplier or the insurer has to pay, set that on "
            f"the deal page first (the supplier's price for this part is {bought:,.2f}).")
+    several = await _several_products(deal_id)
     await _ask(hold, item, (
         f"The buyer reports {item.quantity_mt:g} of {item.loaded_mt:g} MT as bad ({photos} file(s) sent). Offer a partial "
         f"refund of {item.amount:,.2f} {hold.currency}"
         + (f" (the bad part cost {worth:,.2f}; more is not left in the escrow)" if item.amount < worth - _TOL else "")
-        + f". If the buyer agrees it goes back and {rest:,.2f} stays for us; if not, it becomes a full dispute. {who} "
-        f"The buyer wrote: {item.reason[:200]}"), [] if photos else ["no_photos"])
+        + f". If the buyer agrees it goes back and {rest:,.2f} stays for us; if not, it becomes a full dispute. {who} {several}"
+        f"The buyer wrote: {item.reason[:200]}"), ([] if photos else ["no_photos"]) + (["which_product_is_bad"] if several else []))
     return True
 
 

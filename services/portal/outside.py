@@ -64,8 +64,9 @@ async def _goods(page: Page) -> dict[str, Any]:
 
 
 def _start(page: Page, state: dict[str, Any], f: dict[str, Any], company: str) -> dict[str, Any]:
+    from shared.orchestration import order_lines
     return {**facts._common(page, state), "company": company, "quantity_mt": f["shipped_quantity_mt"],
-            "hs_code": f["hs_code"], "containers": f["container_numbers"], "seals": f["seal_numbers"],
+            "hs_code": ", ".join(order_lines.codes(page.deal)), "containers": f["container_numbers"], "seals": f["seal_numbers"],
             "from": f["port_of_loading"], "to": f["port_of_destination"] or f["market"]}
 
 
@@ -74,10 +75,16 @@ def _start(page: Page, state: dict[str, Any], f: dict[str, Any], company: str) -
 async def _papers_say(f: dict[str, Any]) -> dict[str, Any]:
     from services.docugen.service import _freight_split  # type: ignore[import]
     from shared.catalogue import line_for
+    from shared.orchestration import order_lines
     value = round(float(f["unit_price"] or 0) * f["shipped_quantity_mt"], 2)
+    if f["order_lines"]:
+        value = order_lines.amount(order_lines.at_loading(f["order_lines"], f["loading"]))
     fob = _freight_split(f, value)[2] if value else None
-    line = line_for(f["hs_code"])
-    return {"value": value, "fob": fob, "hs": (line.hs8_codes if line else None) or [str(f["hs_code"])]}
+    hs = []
+    for code in order_lines.codes(f["deal"]):
+        line = line_for(code)
+        hs += (line.hs8_codes if line else None) or [code]
+    return {"value": value, "fob": fob, "hs": hs}
 
 
 async def customs(page: Page, state: dict[str, Any]) -> dict[str, Any]:

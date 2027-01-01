@@ -76,7 +76,8 @@ def _render_pi(*, pi_id: str, deal_id: str, deal: Any, buyer_name: str, buyer_ad
                product_description: str, quantity_mt: float, agreed_price: float, currency: str,
                total_value: float, incoterm: str, port_of_destination: str, payment_terms: str,
                validity_days: int, issued_at: datetime, expires_at: datetime,
-               qc_provider: str | None, escrow_provider: str | None, packing: str = "") -> str:
+               qc_provider: str | None, escrow_provider: str | None, packing: str = "",
+               lines: list[dict[str, Any]] | None = None) -> str:
     from shared.documents.countries import country_name
     from shared.documents.facts import party
     buyer = party(deal, "buyer")
@@ -90,7 +91,23 @@ def _render_pi(*, pi_id: str, deal_id: str, deal: Any, buyer_name: str, buyer_ad
         "payment_terms": payment_terms, "validity_days": validity_days, "issued_at": issued_at,
         "expires_at": expires_at, "qc_provider": qc_provider, "escrow_provider": escrow_provider,
         "tolerance_pct": _QTY_TOLERANCE_PCT, "packing": packing,
+        "goods": lines or [{"product": product_description, "hs_code": deal.hs_code, "quantity_mt": quantity_mt,
+                            "unit_price": agreed_price, "amount": total_value}],
     }, exporter_fields=_PI_EXPORTER_FIELDS, required={"buyer address": buyer_address})
+
+
+def _price_list(deal: Any, side: str, agreed: float, quantity_mt: float) -> tuple[list[dict[str, Any]], float, float]:
+    """(products with their prices, total, average per MT). An order of one product has no list."""
+    from shared.orchestration import order_lines
+    lines = order_lines.lines_of(deal)
+    if not lines:
+        return [], agreed * quantity_mt, agreed
+    if abs(order_lines.total_mt(lines) - quantity_mt) > 0.01:
+        raise OrderListMismatch(f"the products of the order add up to {order_lines.total_mt(lines):g} MT, but "
+                                f"{quantity_mt:g} MT were agreed: correct the list first")
+    rows = order_lines.priced(lines, side, agreed)
+    total = order_lines.amount(rows)
+    return rows, total, total / quantity_mt
 
 
 async def _packing_of(deal_id: str) -> str:
@@ -124,6 +141,10 @@ class InvalidDealState(Exception):
         self.deal_id = deal_id
         self.current = current
         self.required = required
+
+
+class OrderListMismatch(ValueError):
+    """The list of products no longer fits the agreed quantity."""
 
 
 class MarginGuardError(Exception):
@@ -378,7 +399,7 @@ async def issue_pi(req: IssuePiRequest) -> PiResponse:
 
     now = datetime.now(timezone.utc)
     pi_id = _new_pi_id()
-    total_value = req.agreed_price * req.quantity_mt
+    lines, total_value, unit_price = _price_list(deal, "buyer", req.agreed_price, req.quantity_mt)
     expires_at = valid_until(now, req.validity_days)
 
     # ── Render template ───────────────────────────────────────────────────
@@ -386,11 +407,11 @@ async def issue_pi(req: IssuePiRequest) -> PiResponse:
     html = _render_pi(
         pi_id=pi_id, deal_id=req.deal_id, deal=deal, buyer_name=buyer_name, buyer_address=buyer_address,
         buyer_vat_number=buyer_vat_number, product_description=product_description,
-        quantity_mt=req.quantity_mt, agreed_price=req.agreed_price, currency=req.currency,
+        quantity_mt=req.quantity_mt, agreed_price=unit_price, currency=req.currency,
         total_value=total_value, incoterm=req.incoterm, port_of_destination=req.port_of_destination,
         payment_terms=req.payment_terms, validity_days=req.validity_days, issued_at=now,
         expires_at=expires_at, qc_provider=req.qc_provider, escrow_provider=req.escrow_provider,
-        packing=packing_spec,
+        packing=packing_spec, lines=lines,
     )
 
     content_hash = _sha256(html)
@@ -401,7 +422,8 @@ async def issue_pi(req: IssuePiRequest) -> PiResponse:
         pi_id=pi_id,
         deal_id=req.deal_id,
         status="SENT",
-        agreed_price=req.agreed_price,
+        agreed_price=unit_price,
+        order_lines=lines,
         currency=req.currency,
         quantity_mt=req.quantity_mt,
         total_value=total_value,
@@ -637,7 +659,7 @@ async def issue_po(req: IssuePoRequest) -> PoResponse:
 
     now = datetime.now(timezone.utc)
     po_id = _new_po_id()
-    total_value = req.agreed_price * req.quantity_mt
+    lines, total_value, unit_price = _price_list(deal, "supplier", req.agreed_price, req.quantity_mt)
     delivery_deadline_str = (
         req.delivery_deadline.isoformat()
         if isinstance(req.delivery_deadline, date)
@@ -651,7 +673,9 @@ async def issue_po(req: IssuePoRequest) -> PoResponse:
         "supplier_name": supplier_name, "supplier_address": supplier_address,
         "supplier_gstin": supplier_gstin or "", "supplier_iec": supplier_iec or "",
         "hs_code": deal.hs_code, "product_description": product_description,
-        "quantity_mt": req.quantity_mt, "agreed_price": req.agreed_price, "currency": req.currency,
+        "quantity_mt": req.quantity_mt, "agreed_price": unit_price, "currency": req.currency,
+        "goods": lines or [{"product": product_description, "hs_code": deal.hs_code, "quantity_mt": req.quantity_mt,
+                            "unit_price": unit_price, "amount": total_value}],
         "total_value": total_value, "incoterm": req.incoterm, "port_of_loading": req.port_of_loading,
         "payment_terms": req.payment_terms, "delivery_deadline": req.delivery_deadline,
         "quality_spec": req.quality_spec or "", "packing": packing_spec, "issued_at": now,
@@ -665,7 +689,8 @@ async def issue_po(req: IssuePoRequest) -> PoResponse:
         po_id=po_id,
         deal_id=req.deal_id,
         status="ISSUED",
-        agreed_price=req.agreed_price,
+        agreed_price=unit_price,
+        order_lines=lines,
         currency=req.currency,
         quantity_mt=req.quantity_mt,
         total_value=total_value,
@@ -805,7 +830,7 @@ async def _render_again(pi: PiRecord, *, expires_at: datetime, escrow_provider: 
         total_value=pi.total_value, incoterm=pi.incoterm, port_of_destination=pi.port_of_destination,
         payment_terms=pi.payment_terms, validity_days=pi.validity_days, issued_at=pi.issued_at,
         expires_at=expires_at, qc_provider=pi.qc_provider, escrow_provider=escrow_provider,
-        packing=pi.packing_spec or "",
+        packing=pi.packing_spec or "", lines=pi.order_lines,
     )
     return {"storage_uri": await _write_document(pi.deal_id, f"{pi.pi_id}.html", html), "content_hash": _sha256(html)}
 

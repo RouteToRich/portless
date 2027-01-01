@@ -27,13 +27,15 @@
 <table style="margin-top:10px">
   <thead><tr><th>Marks & numbers</th><th>Number and kind of packages; description of goods</th><th>HS code</th><th>Origin criterion</th><th class="num">Quantity</th></tr></thead>
   <tbody>
+  {% for g in goods %}
     <tr>
       <td>{{ marks }}</td>
-      <td><strong>{{ product }}</strong>{% if packages %}<div class="small muted">{{ packages }} {{ package_type or "packages" }}</div>{% endif %}</td>
-      <td class="mono">{{ hs_code }}</td>
+      <td><strong>{{ g.product }}</strong>{% if packages and loop.first %}<div class="small muted">{{ packages }} {{ package_type or "packages" }}</div>{% endif %}</td>
+      <td class="mono">{{ g.hs_code }}</td>
       <td>Wholly obtained / produced in {{ country_of_origin }}</td>
-      <td class="num">{{ shipped_quantity_mt | qty }} MT</td>
+      <td class="num">{{ g.quantity_mt | qty }} MT</td>
     </tr>
+  {% endfor %}
   </tbody>
 </table>
 

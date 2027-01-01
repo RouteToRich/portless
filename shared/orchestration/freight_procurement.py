@@ -196,7 +196,8 @@ async def request_quotes(deal_id: str, *, by: str, ready_date: str | None = None
     boxes = _plan(deal)
     from shared import company_profile
     from shared.product_label import product_label
-    product = product_label(getattr(deal, "hs_code", "") or "") or f"HS {getattr(deal, 'hs_code', '')}"
+    from shared.orchestration import order_lines
+    product = order_lines.names(deal) or product_label(getattr(deal, "hs_code", "") or "") or f"HS {getattr(deal, 'hs_code', '')}"
     lines = [f"Please quote ocean freight for {', '.join(f'{n} x {c}' for c, n in boxes.items())} of {product} "
              f"({getattr(deal, 'quantity_mt', '')} MT), {pol or 'Nhava Sheva / Mundra'} to {pod or getattr(deal, 'market', '')}.",
              f"Cargo ready: {ready_date or 'to be confirmed'}.",

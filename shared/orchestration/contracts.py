@@ -272,6 +272,9 @@ async def create(deal_id: str, body: ContractIn, *, by: str) -> Contract:
     deal = await get_deal(deal_id)
     if _status(deal) != "PAID":
         raise ContractError("an agreement starts from a completed (PAID) deal")
+    from shared.orchestration import order_lines
+    if order_lines.lines_of(deal):
+        raise ContractError("a yearly agreement covers one product: use Reorder for an order of several products")
     buyer = _party(deal, "buyer")
     if buyer is None or not buyer.email:
         raise ContractError("the buyer of this deal has no e-mail address")

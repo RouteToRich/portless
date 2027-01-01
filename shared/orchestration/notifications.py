@@ -105,6 +105,25 @@ def _signature() -> str:
 # Templates — (subject, body) per notification kind
 # ---------------------------------------------------------------------------
 
+def _rows(source: Any) -> Any:
+    """The price list: given as rows, or the one on an invoice / purchase order."""
+    return source if source is None or isinstance(source, list) else getattr(source, "order_lines", None)
+
+
+def _goods(ctx: dict[str, Any], single: str, source: Any = None, show: Any = None) -> str:
+    """The product line of an order e-mail; several products are listed with their prices."""
+    rows = _rows(source) or ctx.get("lines")
+    if not rows:
+        return single
+    from shared.orchestration import order_lines
+    listed = order_lines.mail_block(rows, title="  Products", money=show).split("\n")
+    return "\n".join([listed[0], *(f"  {x}" for x in listed[1:])]) + "\n"
+
+
+def _average(source: Any) -> str:
+    return " on average" if _rows(source) else ""
+
+
 def _tpl_pi_issued(ctx: dict[str, Any]) -> tuple[str, str]:
     pi = ctx["pi"]
     subject = f"Proforma Invoice {pi.pi_id} for your order — deal {ctx['deal_id']}"
@@ -113,9 +132,9 @@ def _tpl_pi_issued(ctx: dict[str, Any]) -> tuple[str, str]:
         f"{_dear(pi.buyer_name)},\n\n"
         f"Please find below the Proforma Invoice for the order we agreed on.\n\n"
         f"  Proforma Invoice : {pi.pi_id}\n"
-        f"  Product (HS)     : {ctx.get('hs_code', '')}\n"
-        f"  Quantity         : {_qty(pi.quantity_mt)} MT\n"
-        f"  Unit price       : {_fmt_money(pi.agreed_price, pi.currency)} / MT ({pi.incoterm})\n"
+        + _goods(ctx, f"  Product (HS)     : {ctx.get('hs_code', '')}\n", pi, lambda x: _fmt_money(x, pi.currency))
+        + f"  Quantity         : {_qty(pi.quantity_mt)} MT\n"
+        f"  Unit price       : {_fmt_money(pi.agreed_price, pi.currency)} / MT{_average(pi)} ({pi.incoterm})\n"
         f"  Total value      : {_fmt_money(pi.total_value, pi.currency)}\n"
         f"  Destination port : {pi.port_of_destination}\n"
         f"  Payment terms    : {pi.payment_terms}\n"
@@ -197,9 +216,10 @@ def _tpl_order_confirmed_buyer(ctx: dict[str, Any]) -> tuple[str, str]:
         "Thank you — your order is confirmed. Here is everything in one place.\n\n"
         "ORDER\n"
         f"  Proforma Invoice : {pi.pi_id}\n"
-        f"  Product          : {ctx.get('product') or ''} (HS {ctx.get('hs_code', '')})\n"
-        f"  Quantity         : {_qty(pi.quantity_mt)} MT\n"
-        f"  Price            : {_fmt_money(pi.agreed_price, pi.currency)} / MT {pi.incoterm} — total {_fmt_money(pi.total_value, pi.currency)}\n"
+        + _goods(ctx, f"  Product          : {ctx.get('product') or ''} (HS {ctx.get('hs_code', '')})\n", pi,
+                 lambda x: _fmt_money(x, pi.currency))
+        + f"  Quantity         : {_qty(pi.quantity_mt)} MT\n"
+        f"  Price            : {_fmt_money(pi.agreed_price, pi.currency)} / MT {pi.incoterm}{_average(pi)} — total {_fmt_money(pi.total_value, pi.currency)}\n"
         f"  Destination port : {pi.port_of_destination}\n"
         + (f"  Packing          : {ctx['packing']}\n" if ctx.get("packing") else "")
         + "\nPAYMENT — NEUTRAL ESCROW\n"
@@ -235,9 +255,9 @@ def _tpl_order_confirmed_supplier(ctx: dict[str, Any]) -> tuple[str, str]:
         f"{_dear(ctx.get('supplier_name'))},\n\n"
         "Thank you for confirming. The order is now confirmed on our side too — here is the full plan.\n\n"
         "ORDER\n"
-        f"  Product          : {ctx.get('product') or ''} (HS {ctx.get('hs_code', '')})\n"
-        f"  Quantity         : {_qty(ctx.get('quantity_mt'))} MT\n"
-        + (f"  Price            : {_price(ctx, price)} / MT FOB {ctx.get('port_of_loading') or ''}\n" if price else "")
+        + _goods(ctx, f"  Product          : {ctx.get('product') or ''} (HS {ctx.get('hs_code', '')})\n", show=lambda x: _price(ctx, x))
+        + f"  Quantity         : {_qty(ctx.get('quantity_mt'))} MT\n"
+        + (f"  Price            : {_price(ctx, price)} / MT FOB {ctx.get('port_of_loading') or ''}{_average(ctx.get('lines'))}\n" if price else "")
         + (f"  Packing          : {ctx['packing']}\n" if ctx.get("packing") else "")
         + "  Purchase order   : issued as soon as the buyer's payment is secured in escrow (within days)\n"
         "\nINSPECTION AT YOUR FACILITY\n"
@@ -336,9 +356,9 @@ def _tpl_po_issued(ctx: dict[str, Any]) -> tuple[str, str]:
         f"{_dear(po.supplier_name)},\n\n"
         f"We are pleased to confirm the order. Please find the Purchase Order details below.\n\n"
         f"  Purchase Order   : {po.po_id}\n"
-        f"  Product (HS)     : {ctx.get('hs_code', '')}\n"
-        f"  Quantity         : {_qty(po.quantity_mt)} MT\n"
-        f"  Unit price       : {_po_money(ctx, po.agreed_price, po.currency)} / MT ({po.incoterm})\n"
+        + _goods(ctx, f"  Product (HS)     : {ctx.get('hs_code', '')}\n", po, lambda x: _po_money(ctx, x, po.currency))
+        + f"  Quantity         : {_qty(po.quantity_mt)} MT\n"
+        f"  Unit price       : {_po_money(ctx, po.agreed_price, po.currency)} / MT{_average(po)} ({po.incoterm})\n"
         f"  Total value      : {_po_money(ctx, po.total_value, po.currency)}\n"
         f"  Port of loading  : {po.port_of_loading}\n"
         f"  Delivery by      : {po.delivery_deadline}\n"
@@ -429,7 +449,8 @@ def _tpl_supplier_order_request(ctx: dict[str, Any]) -> tuple[str, str]:
     """Firm order request before the buyer gets a Proforma Invoice — the supplier
     commits first (shared/orchestration/supplier_commitment.py)."""
     from shared.product_label import product_phrase
-    product = product_phrase(ctx.get("hs_code", "") or "")
+    lines = ctx.get("lines")
+    product = f"{len(lines)} products" if lines else product_phrase(ctx.get("hs_code", "") or "")
     qty = _qty(ctx.get("quantity_mt"))
     price = _price(ctx, ctx.get("price"))
     hours = ctx.get("hours") or 24
@@ -446,9 +467,9 @@ def _tpl_supplier_order_request(ctx: dict[str, Any]) -> tuple[str, str]:
         f"{_dear(ctx.get('supplier_name'))},\n\n"
         f"{opening}\n\n"
         "Please confirm the following terms:\n\n"
-        f"  Product          : {product} (HS {ctx.get('hs_code', '')})\n"
-        f"  Quantity         : {qty} MT\n"
-        f"  Price            : {price} per MT FOB Indian port of loading\n"
+        + _goods(ctx, f"  Product          : {product} (HS {ctx.get('hs_code', '')})\n", show=lambda x: _price(ctx, x))
+        + f"  Quantity         : {qty} MT\n"
+        f"  Price            : {price} per MT FOB Indian port of loading{_average(lines)}\n"
         "  Payment          : Purchase Order issued only after the buyer has paid into a neutral escrow\n"
         "                     account; production advance at the Purchase Order, balance from escrow as\n"
         "                     the shipment clears and is accepted\n"
@@ -1328,13 +1349,16 @@ async def notify_order_confirmed(deal: Any, pi: Any, escrow: Any) -> list[str | 
               "agency": agency_name, "carrier": "Maersk", "packing": packed}
     commitment = await supplier_commitment.get(deal.deal_id)
     supplier_price = getattr(commitment, "confirmed_price", None) if commitment else None
+    from shared.orchestration import order_lines
     from shared.orchestration.continuations import _supplier_port
     port = await _supplier_port(deal.deal_id)
+    lines = order_lines.lines_of(deal)
     buyer = await notify_party(deal.deal_id, "buyer", "order_confirmed_buyer",
                                {**common, "pi": pi, "escrow": escrow, "port_of_loading": port}, deal=deal)
     supplier = await notify_party(deal.deal_id, "supplier", "order_confirmed_supplier",
                                   {**common, "quantity_mt": getattr(pi, "quantity_mt", None),
                                    "supplier_price": supplier_price, "port_of_loading": port,
+                                   "lines": order_lines.priced(lines, "supplier", supplier_price) if lines else None,
                                    "supplier_name": _party_name(deal, "supplier")}, deal=deal)
     return [buyer, supplier]
 

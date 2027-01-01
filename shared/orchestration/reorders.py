@@ -65,6 +65,9 @@ async def reorder(deal_id: str, *, by: str, quantity_mt: float | None = None, or
     buyer, supplier = _party(old, "buyer"), _party(old, "supplier")
     if buyer is None:
         raise ValueError(f"deal {deal_id} has no buyer party")
+    from shared.orchestration import order_lines
+    if order_lines.lines_of(old):
+        return await _reorder_list(old, buyer, supplier, by=by, quantity_mt=quantity_mt, org_id=org_id)
     parties = [p.model_copy() for p in (buyer, supplier) if p is not None]
     new = await create_deal(CreateDealRequest(
         operator_id=by, hs_code=old.hs_code, market=old.market, margin_floor_pct=getattr(old, "margin_floor_pct", None),
@@ -85,6 +88,28 @@ async def reorder(deal_id: str, *, by: str, quantity_mt: float | None = None, or
         await update_status(new.deal_id, UpdateStatusRequest(target_status=DealStatus.MATCHING,
                                                              reason=f"reorder of {deal_id} by {by}"))
     logger.info("Reorders: %s reordered as %s by %s", deal_id, new.deal_id, by)
+    return await get_deal(new.deal_id)
+
+
+async def _reorder_list(old: Any, buyer: Any, supplier: Any, *, by: str, quantity_mt: float | None, org_id: str | None) -> Any:
+    """Several products: the same list at the last prices, straight to the same two companies."""
+    from services.dealmaker.repository import get_repository as papers  # type: ignore[import]
+    from services.deals.repository import get_repository as deals_repo  # type: ignore[import]
+    from services.deals.service import get_deal  # type: ignore[import]
+    from shared.orchestration import order_lines, prearranged
+    if supplier is None:
+        raise ValueError(f"deal {old.deal_id} has no supplier party")
+    lines = order_lines.lines_of(old)
+    pi, po = await papers().get_pi_by_deal(old.deal_id), await papers().get_po_by_deal(old.deal_id)
+    sell = {r["line_no"]: r["unit_price"] for r in getattr(pi, "order_lines", None) or []}
+    buy = {r["line_no"]: r["unit_price"] for r in getattr(po, "order_lines", None) or []}
+    times = float(quantity_mt) / order_lines.total_mt(lines) if quantity_mt else 1.0
+    new = await prearranged.start(
+        by=by, org_id=org_id or getattr(old, "org_id", "portless"), market=old.market, buyer=buyer.model_dump(), supplier=supplier.model_dump(),
+        lines=[x.model_copy(update={"quantity_mt": round(x.quantity_mt * times, 3), "buyer_price": sell.get(x.line_no, x.buyer_price),
+                                    "supplier_price": buy.get(x.line_no, x.supplier_price)}) for x in lines])
+    await deals_repo().set_fields(new.deal_id, {"reorder_of": old.deal_id})
+    logger.info("Reorders: %s (%d products) reordered as %s by %s", old.deal_id, len(lines), new.deal_id, by)
     return await get_deal(new.deal_id)
 
 

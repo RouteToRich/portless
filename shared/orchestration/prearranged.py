@@ -21,9 +21,11 @@ from uuid import uuid4
 logger = logging.getLogger(__name__)
 
 
-async def start(*, by: str, org_id: str, hs_code: str, market: str, quantity_mt: float, buyer: dict[str, Any],
-                supplier: dict[str, Any], buyer_price_usd: float, supplier_price_usd: float,
-                supplier_quote_written: bool = False, incoterm: str = "FOB") -> Any:
+async def start(*, by: str, org_id: str, market: str, buyer: dict[str, Any], supplier: dict[str, Any],
+                hs_code: str | None = None, quantity_mt: float | None = None, buyer_price_usd: float | None = None,
+                supplier_price_usd: float | None = None, supplier_quote_written: bool = False, incoterm: str = "FOB",
+                lines: list[Any] | None = None) -> Any:
+    """One product (code, quantity, two prices) or ``lines`` (order_lines.OrderLine) for a list of products."""
     from services.deals.repository import get_repository as deals_repo  # type: ignore[import]
     from services.deals.schemas import (  # type: ignore[import]
         CreateDealRequest, DealStatus, MatchResult, SupplierOffer, UpdateStatusRequest,
@@ -32,6 +34,14 @@ async def start(*, by: str, org_id: str, hs_code: str, market: str, quantity_mt:
     from shared.domain.enums import PartyRole
     from shared.domain.models import Party
 
+    from shared.orchestration import order_lines
+    if lines:
+        lines = order_lines.prepare(lines)
+        hs_code, quantity_mt = order_lines.main_code(lines), order_lines.total_mt(lines)
+        buyer_price_usd = round(order_lines.average(lines, "buyer"), 4)
+        supplier_price_usd = round(order_lines.average(lines, "supplier"), 4)
+    if not (hs_code and quantity_mt and buyer_price_usd and supplier_price_usd):
+        raise ValueError("enter the HS code, the quantity and both prices, or a list of products")
     if supplier_price_usd >= buyer_price_usd:
         raise ValueError("the supplier's price must be below the buyer's — there is no margin")
     supplier_id = supplier.get("supplier_id") or f"SUP-{uuid4().hex[:8].upper()}"
@@ -53,6 +63,7 @@ async def start(*, by: str, org_id: str, hs_code: str, market: str, quantity_mt:
     await deals_repo().save(current.model_copy(update={
         "quantity_mt": float(quantity_mt), "buyer_target_price_usd": float(buyer_price_usd),
         "winning_supplier_id": supplier_id, "match_results": [match], "prearranged_by": by,
+        "order_lines": lines if lines and len(lines) > 1 else [],
         "updated_at": datetime.now(timezone.utc),
     }))
     await upsert_supplier_offer(deal.deal_id, SupplierOffer(

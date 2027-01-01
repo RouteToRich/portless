@@ -18,13 +18,15 @@
 <table style="margin-top:12px">
   <thead><tr><th>Description</th><th>HS code</th><th class="num">Quantity (MT)</th><th class="num">Invoice value ({{ currency }}, {{ incoterm }})</th><th class="num">FOB value ({{ currency }})</th></tr></thead>
   <tbody>
+  {% for g in goods %}
     <tr>
-      <td><strong>{{ product }}</strong></td>
-      <td class="mono">{{ hs_code }}</td>
-      <td class="num">{{ shipped_quantity_mt | qty }}</td>
-      <td class="num">{{ total_value | money }}</td>
-      <td class="num">{{ fob_value | money if fob_value else "—" }}</td>
+      <td><strong>{{ g.product }}</strong></td>
+      <td class="mono">{{ g.hs_code }}</td>
+      <td class="num">{{ g.quantity_mt | qty }}</td>
+      <td class="num">{{ g.amount | money }}</td>
+      <td class="num">{{ g.fob | money if g.fob else "—" }}</td>
     </tr>
+  {% endfor %}
   </tbody>
 </table>
 {% if fob_basis %}<p class="small muted" style="margin-top:6px">{{ fob_basis }}</p>{% endif %}

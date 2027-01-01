@@ -1366,3 +1366,75 @@ async def bill_free(ctx: Ctx, number: str) -> None:
     assert ((await _insurance(ctx)).get("declaration") or {}).get("certificate_no") == number, await _insurance(ctx)
     wait = (await bill_of_lading.state(await _deal(ctx)))["wait_for"]
     assert not any("insurance certificate" in w for w in wait), wait
+
+
+# ── several products in one order (shared/orchestration/order_lines.py) ────
+
+@step(r'the order of deal "([^"]+)" lists two products')
+async def two_products(ctx: Ctx, _alias: str) -> None:
+    """A dear and a cheap grade whose average is the agreed price, on the deal and on its invoice."""
+    from services.dealmaker.repository import get_repository as papers
+    from services.deals.repository import get_repository as deals
+    from shared.orchestration import order_lines
+    deal, pi = await _deal(ctx), await papers().get_pi_by_deal(ctx.ids["D"])
+    half, sell, buy = pi.quantity_mt / 2, pi.agreed_price, deal.match_results[0].fob_price_usd if deal.match_results else 1000.0
+    lines = order_lines.prepare([
+        order_lines.OrderLine(product="Basmati rice grade A", hs_code=fx.HS_CODE, quantity_mt=half, buyer_price=sell + 200, supplier_price=buy + 150),
+        order_lines.OrderLine(product="Basmati rice grade B", hs_code=fx.HS_CODE, quantity_mt=half, buyer_price=sell - 200, supplier_price=buy - 150)])
+    await deals().set_fields(deal.deal_id, {"order_lines": [x.model_dump() for x in lines]})
+    rows = order_lines.priced(lines, "buyer", sell)
+    assert order_lines.amount(rows) == pi.total_value, (rows, pi.total_value)
+    await papers().save_pi(pi.model_copy(update={"order_lines": rows}))
+
+
+@step(r"the purchase order lists both products and adds up")
+async def po_lists(ctx: Ctx) -> None:
+    from services.dealmaker.repository import get_repository
+    po = await get_repository().get_po_by_deal(ctx.ids["D"])
+    assert len(po.order_lines) == 2 and abs(sum(r["amount"] for r in po.order_lines) - po.total_value) < 0.01, po.order_lines
+
+
+async def _passes(ctx: Ctx, missing: float = 0.0) -> None:
+    """The inspector passes the goods; staff enter the loaded tonnes of each product from the report."""
+    from shared.orchestration import order_lines
+    deal = await _deal(ctx)
+    loaded = [{"line_no": x.line_no, "loaded_mt": x.quantity_mt - (missing if x.line_no == 2 else 0)} for x in order_lines.lines_of(deal)]
+    await inspector_passes(ctx, sum(x["loaded_mt"] for x in loaded))
+    await _ok(ctx, "POST", f"/shield-link/deals/{deal.deal_id}/loading", {
+        "container_numbers": ["CONT-1"], "seal_numbers": ["SEAL-1"], "lines": loaded, "photos": ["https://photos.invalid/1.jpg"]})
+    await ctx.settle()
+
+
+@step(r"the inspector passes both products and the order goes on to the last payment")
+async def list_to_the_end(ctx: Ctx) -> None:
+    await approve_all(ctx, "RELEASE_ESCROW_TRANCHE")
+    await _passes(ctx)
+    await approve_all(ctx, "RELEASE_ESCROW_TRANCHE")
+    ctx.extra["driven"].append("qc")
+    await drive(ctx, "settled")
+
+
+@step(r"the inspector passes the order but ([\d.]+) MT of the cheaper product is missing")
+async def one_short(ctx: Ctx, mt: str) -> None:
+    await approve_all(ctx, "RELEASE_ESCROW_TRANCHE")
+    await _passes(ctx, float(mt))
+
+
+@step(r"the money back is ([\d.]+) MT at the cheaper product's price")
+async def cheaper_back(ctx: Ctx, mt: str) -> None:
+    from services.dealmaker.repository import get_repository
+    pi, hold = await get_repository().get_pi_by_deal(ctx.ids["D"]), await _hold(ctx)
+    asked = [m for m in hold.money_back if m.status == "ASKED"]
+    assert [m.amount for m in asked] == [round(float(mt) * pi.order_lines[1]["unit_price"], 2)], hold.money_back
+
+
+@step(r"every shipping paper names both products")
+async def papers_name(ctx: Ctx) -> None:
+    from services.docugen.repository import get_repository
+    seen = 0
+    for doc in await get_repository().list_by_deal(ctx.ids["D"]):
+        if str(getattr(doc.doc_type, "value", doc.doc_type)) in ("CI", "PL", "CoO", "SDF", "SHIPPING_BILL"):
+            page = _html(doc.storage_uri)
+            assert "grade A" in page and "grade B" in page, doc.doc_type
+            seen += 1
+    assert seen == 5, seen

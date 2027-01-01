@@ -20,14 +20,16 @@
 <table>
   <thead><tr><th>#</th><th>Description of goods</th><th>HS code</th><th class="num">Quantity (MT)</th><th class="num">Unit price ({{ currency }}/MT)</th><th class="num">Amount ({{ currency }})</th></tr></thead>
   <tbody>
+  {% for g in goods %}
     <tr>
-      <td>1</td>
-      <td><strong>{{ product_description }}</strong><div class="small muted">Origin: India · Quality as agreed, verified by independent inspection before shipment</div>{% if packing %}<div class="small"><strong>Packing:</strong> {{ packing }}</div>{% endif %}</td>
-      <td class="mono">{{ hs_code }}</td>
-      <td class="num">{{ quantity_mt | qty }}</td>
-      <td class="num">{{ agreed_price | money(None, 2) }}</td>
-      <td class="num">{{ total_value | money }}</td>
+      <td>{{ loop.index }}</td>
+      <td><strong>{{ g.product }}</strong>{% if g.quality %}<div class="small muted">{{ g.quality }}</div>{% endif %}<div class="small muted">Origin: India · Quality as agreed, verified by independent inspection before shipment</div>{% if g.packing or packing %}<div class="small"><strong>Packing:</strong> {{ g.packing or packing }}</div>{% endif %}</td>
+      <td class="mono">{{ g.hs_code }}</td>
+      <td class="num">{{ g.quantity_mt | qty }}</td>
+      <td class="num">{{ g.unit_price | money(None, 2) }}</td>
+      <td class="num">{{ g.amount | money }}</td>
     </tr>
+  {% endfor %}
   </tbody>
 </table>
 {{ m.totals([("Quantity tolerance", "± " ~ tolerance_pct ~ "% at the contract price")], "Total " ~ incoterm ~ " " ~ (port_of_destination or ""), total_value, currency) }}

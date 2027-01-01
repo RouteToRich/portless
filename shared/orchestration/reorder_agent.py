@@ -78,6 +78,9 @@ async def offer_repeat(deal_id: str, *, by: str = "reorder_agent", quantity_mt: 
     buyer = reorders._party(old, "buyer")  # noqa: SLF001
     if buyer is None or not getattr(buyer, "email", None):
         return {"deal_id": deal_id, "offered": False, "reason": "the buyer has no e-mail"}
+    from shared.orchestration import order_lines
+    if order_lines.lines_of(old):
+        return {"deal_id": deal_id, "offered": False, "reason": "an order of several products is repeated with Reorder on its page"}
     from services.trade_min.relationships import blocked_contacts  # type: ignore[import]
     if {buyer.email.lower(), buyer.email.lower().rpartition("@")[2]} & await blocked_contacts():
         return {"deal_id": deal_id, "offered": False, "reason": "the buyer declined or asked not to be contacted"}

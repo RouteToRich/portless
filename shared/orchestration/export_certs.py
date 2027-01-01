@@ -206,7 +206,9 @@ async def recorded(deal_id: str) -> list[dict[str, Any]]:
 
 
 async def status(deal: Any) -> dict[str, Any]:
-    need = required(getattr(deal, "hs_code", None), getattr(deal, "market", None))
+    from shared.orchestration import order_lines
+    products = order_lines.codes(deal)
+    need = list(dict.fromkeys(k for c in products for k in required(c, getattr(deal, "market", None))))
     need += [k for k in await _for_this_order(deal) if k not in need]
     have = {r["kind"]: r for r in await recorded(deal.deal_id)}
     declared = (getattr(deal, "insurance", None) or {}).get("declaration") or {}
@@ -216,7 +218,7 @@ async def status(deal: Any) -> dict[str, Any]:
     preferential = have.get("preferential_coo") or {}
     if preferential.get("number") and "certificate_of_origin" not in have:  # it proves the origin too: one certificate is enough
         have["certificate_of_origin"] = {**preferential, "kind": "certificate_of_origin"}
-    agreement = agreement_for(getattr(deal, "hs_code", None), getattr(deal, "market", None))
+    agreement = next(filter(None, (agreement_for(c, getattr(deal, "market", None)) for c in products)), None)
     labels = {**KINDS, **({"preferential_coo": f"{agreement.certificate} (the buyer pays the lower duty only with it"
                            + ("; we may declare the origin ourselves)" if agreement.self_declared else ")")} if agreement else {})}
     return {"deal_id": deal.deal_id, "required": [{"kind": k, "label": labels[k], "certificate": have.get(k)} for k in need],

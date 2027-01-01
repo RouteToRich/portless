@@ -268,8 +268,12 @@ async def standby_suppliers(deal: Any) -> list[dict[str, Any]]:
                                               "price": float(o.fob_price_usd_per_mt), "email": None, "score": 0.0})
         row["email"] = row["email"] or o.email
         row["company_name"] = row["company_name"] or o.company_name
-    for row in await _manual_standbys(deal, set(rows)):
-        rows.setdefault(row["supplier_id"], row)
+    from shared.orchestration import order_lines
+    if order_lines.lines_of(deal):  # a price for one product says nothing about the whole list
+        rows = {k: v for k, v in rows.items() if k == getattr(deal, "winning_supplier_id", None)}
+    else:
+        for row in await _manual_standbys(deal, set(rows)):
+            rows.setdefault(row["supplier_id"], row)
     out = list(rows.values())
     for row in out:
         if not row["email"]:
@@ -332,7 +336,8 @@ async def ready_for_pi(deal_id: str, *, agreed_price: float, quantity_mt: float 
 
 async def _request(rec: Commitment, deal: Any, *, supplier_id: str, company: str, email: str | None,
                    price: float, introduced: bool) -> None:
-    from shared.orchestration import notifications, packing
+    from shared.orchestration import notifications, order_lines, packing
+    products = order_lines.lines_of(deal)
     rec.status = "requested"
     rec.attempts.append(Attempt(supplier_id=supplier_id, company_name=company, email=email,
                                 price_usd_per_mt=price, requested_at=_now()))
@@ -343,6 +348,7 @@ async def _request(rec: Commitment, deal: Any, *, supplier_id: str, company: str
         deal.deal_id, "supplier", "supplier_order_request",
         {"supplier_name": company, "price": price, "quantity_mt": rec.quantity_mt,
          "hs_code": getattr(deal, "hs_code", ""), "hours": confirm_hours(), "introduced": introduced,
+         "lines": order_lines.priced(products, "supplier", price) if products else None,
          "packing": packing.describe(buyer_packing), "packing_special": packing.special(buyer_packing)},
         suffix=f"{supplier_id}-{len(rec.attempts)}", deal=deal,
     )

@@ -87,6 +87,7 @@ def test_purchase_order(monkeypatch):
         "product_description": "Basmati rice", "quantity_mt": 20.0, "agreed_price": 1000.0, "currency": "USD", "total_value": 20000.0,
         "incoterm": "FOB", "port_of_loading": "Tuticorin, IN", "payment_terms": "From escrow, in stages", "delivery_deadline": date(2027, 4, 5),
         "quality_spec": "Broken max 5%, moisture max 14%", "packing": "25 kg PP bags", "issued_at": DAY,
+        "goods": [{"product": "Basmati rice", "hs_code": "10063020", "quantity_mt": 20.0, "unit_price": 1000.0, "amount": 20000.0}],
     }, exporter_fields=service._PO_EXPORTER_FIELDS, required={"supplier address": "x"}))
 
 

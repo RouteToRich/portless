@@ -373,9 +373,12 @@ async def refresh_cost_sheet(session: NegotiationSession) -> NegotiationSession:
         inspection_types: list[str] | None = None
         supplier_currency: str | None = None
         sale_incoterm: str | None = None
+        products: list[Any] = []
+        from shared.orchestration import order_lines
         try:
             from services.deals.service import get_deal  # type: ignore[import]
             deal = await get_deal(session.deal_id)
+            products = order_lines.lines_of(deal)
             market = getattr(deal, "market", None) or market
             from shared.orchestration import inspection_plan
             inspection_types = inspection_plan.normalise(deal.inspection_types) if getattr(
@@ -414,8 +417,9 @@ async def refresh_cost_sheet(session: NegotiationSession) -> NegotiationSession:
             escrow_fee_pct=fee_pct, usd_inr_rate=rate,
             packing=session.packing, packing_in_supplier_price=session.packing_in_supplier_price,
             inspection_types=inspection_types, hs_code=getattr(session, "product_code", None),
-            supplier_currency=supplier_currency, incentive_pct=await _incentive_pct(session.product_code),
-            sale_incoterm=sale_incoterm,
+            supplier_currency=supplier_currency, sale_incoterm=sale_incoterm, order_lines=products,
+            incentive_pct=(await order_lines.weighted_pct(products, _incentive_pct) if products
+                           else await _incentive_pct(session.product_code)),
         )
         session.cost_sheet = sheet.model_dump(mode="json")
         try:
@@ -432,7 +436,8 @@ async def refresh_cost_sheet(session: NegotiationSession) -> NegotiationSession:
             measured = cbm_mod.shipment(session.packing, float(session.quantity_mt or 20.0))
             session.cost_sheet["container_choice"] = await container_choice.choose(
                 market, session.product_code, float(session.quantity_mt or 20.0),
-                cbm=measured["cbm"] if measured["cbm_source"] == "packages" else None, gross_kg=measured["gross_kg"])
+                cbm=measured["cbm"] if measured["cbm_source"] == "packages" else order_lines.volume(products),
+                gross_kg=measured["gross_kg"])
         except Exception as exc:  # noqa: BLE001 - the sheet stands without it
             logger.debug("Cost sheet: container choice for %s failed: %s", session.negotiation_id, exc)
     except Exception as exc:  # noqa: BLE001
@@ -796,6 +801,28 @@ def negotiation_subject(session: NegotiationSession, party: str, stage: str | No
     return f"{title} export order{' — ' + qty if qty else ''}: payment secured in escrow"
 
 
+async def _with_products(session: NegotiationSession, party: str, message: str, price: float | None) -> str:
+    """An order of several products is negotiated on its average price; the e-mail says what that means
+    for each product. A list that cannot be read stops nothing: the e-mail still waits for its approval."""
+    if not message or not price:
+        return message
+    from shared import company_profile
+    from shared.orchestration import order_lines
+    try:
+        from services.deals.service import get_deal  # type: ignore[import]
+        lines = order_lines.lines_of(await get_deal(session.deal_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Negotiation %s: list of products not read: %s", session.negotiation_id, exc)
+        return message
+    if not lines:
+        return message
+    rows = order_lines.priced(lines, party, price)
+    block = order_lines.mail_block(rows, title=f"Price per product (average USD {price:,.2f}/MT)")
+    sign = company_profile.signature()
+    body = message[: -len(sign)] if message.endswith(sign) else message
+    return f"{body.rstrip()}\n\n{block}{sign}"
+
+
 async def _post_graph_notify(
     session: NegotiationSession,
     final_state: NegotiationGraphState,
@@ -809,6 +836,8 @@ async def _post_graph_notify(
     """
     buyer_msg = final_state.get("buyer_outbound_message", "")
     supplier_msg = final_state.get("supplier_outbound_message", "")
+    buyer_msg = await _with_products(session, "buyer", buyer_msg, session.last_offer_to_buyer)
+    supplier_msg = await _with_products(session, "supplier", supplier_msg, session.last_offer_to_supplier)
 
     # First outbound is an introduction, not a negotiation update — "Round 1"
     # in a cold email reads as if the recipient missed prior messages. Reply

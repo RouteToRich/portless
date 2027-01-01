@@ -86,6 +86,9 @@ class PiRecord(Remembering):
     escrow_provider: str | None = None
     packing_spec: str | None = None
     """The buyer's packing requirements as printed on the PI (shared/orchestration/packing.py)."""
+    order_lines: list[dict] = Field(default_factory=list)
+    """Several products: each with its price and amount (order_lines.priced); ``total_value`` is their sum
+    and ``agreed_price`` the average per tonne."""
 
     # Derived / rendered
     storage_uri: str | None = None
@@ -214,6 +217,8 @@ class PoRecord(Remembering):
     quality_spec: str | None
     packing_spec: str | None = None
     """The buyer's packing the supplier must use (and the inspector checks)."""
+    order_lines: list[dict] = Field(default_factory=list)
+    """Several products, at the supplier's prices."""
 
     # Margin gate result (recorded for audit)
     net_margin_pct: float | None = None

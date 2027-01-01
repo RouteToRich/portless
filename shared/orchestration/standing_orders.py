@@ -165,6 +165,9 @@ async def create(deal_id: str, body: StandingOrderIn, *, by: str, contract_id: s
     deal = await get_deal(deal_id)
     if _status(deal) != "PAID":
         raise StandingOrderError("a standing order starts from a completed (PAID) deal")
+    from shared.orchestration import order_lines
+    if order_lines.lines_of(deal):
+        raise StandingOrderError("a standing order repeats one product: use Reorder for an order of several products")
     buyer, supplier = _party(deal, "buyer"), _party(deal, "supplier")
     if buyer is None or not buyer.email:
         raise StandingOrderError("the buyer of this deal has no e-mail address")

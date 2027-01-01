@@ -152,7 +152,7 @@ Feature: shared/orchestration/shared_booking — unit tests
       And a['chosen']['total_usd'] == 2000.0 and b['chosen']['total_usd'] == 1000.0 and (a['boxes'] == {'40HC': 2})
       And [r['forwarder_id'] for r in a['requests']] == ['F1'] and a['quotes'][0]['shared'] == gid
       And await sb.choose(gid, 'F1', by='ops@x') and len(w.mails) == 1
-      And it raises ValueError matching 'chosen'
+      And it raises ValueError matching 'given to Alpha already'
       And … 1 more assertion(s)
 
     @unit @shared_booking @async

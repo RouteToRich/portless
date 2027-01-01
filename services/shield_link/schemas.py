@@ -366,6 +366,11 @@ class DealQcResponse(BaseModel):
     next_step: str = ""
 
 
+class LoadedProduct(BaseModel):
+    line_no: int = Field(ge=1)
+    loaded_mt: float = Field(ge=0, le=100_000)
+
+
 class LoadingRecordRequest(BaseModel):
     """Supervised loading (stuffing) record: what went into which container
     under which seal — from the inspector's report, entered by an operator or
@@ -373,6 +378,8 @@ class LoadingRecordRequest(BaseModel):
     container_numbers: list[str] = Field(min_length=1)
     seal_numbers: list[str] = Field(min_length=1)
     loaded_quantity_mt: float | None = None
+    lines: list[LoadedProduct] = Field(default_factory=list)
+    """Several products in one order: the loaded tonnes of each; their sum is the loaded quantity."""
     hs_code: str | None = None
     goods_description: str | None = None
     inspector_ref: str | None = None

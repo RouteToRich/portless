@@ -51,7 +51,7 @@
 <section class="{{ 'next' if inv and inv.can_accept }}"><h2>{{ _("Invoice") }}</h2>
 {% if not inv %}<p class="soft">{{ _("Your invoice appears here once the price is agreed.") }}</p>
 {% else %}
-<dl><dt>{{ _("Price") }}</dt><dd>{{ inv.price }} {{ _("per MT") }}, {{ inv.terms }}</dd><dt>{{ _("Total") }}</dt><dd><b>{{ inv.total }}</b></dd>
+<dl>{% for x in inv.lines %}<dt><bdi>{{ x.product }}</bdi></dt><dd><bdi>{{ x.quantity }}</bdi>, {{ x.price }} {{ _("per MT") }}</dd>{% endfor %}<dt>{{ _("Price") }}</dt><dd>{% if not inv.lines %}{{ inv.price }} {{ _("per MT") }}, {% endif %}{{ inv.terms }}</dd><dt>{{ _("Total") }}</dt><dd><b>{{ inv.total }}</b></dd>
 {% if inv.packing %}<dt>{{ _("Packing") }}</dt><dd><bdi>{{ inv.packing }}</bdi></dd>{% endif %}
 <dt>{{ _("Inspection") }}</dt><dd>{{ v.inspection.plan }}</dd>
 {% if v.escrow.name %}<dt>{{ _("Payment held by") }}</dt><dd>{{ v.escrow.name }}</dd>{% endif %}

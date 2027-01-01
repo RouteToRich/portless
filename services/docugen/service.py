@@ -247,6 +247,20 @@ def _needs_phyto(hs_code: str) -> bool:
     return digits[:2].isdigit() and 6 <= int(digits[:2]) <= 14
 
 
+def _fobs(c: dict, freight: float | None, insurance: float | None, fob: float | None) -> None:
+    """FOB value of each product: freight by weight, insurance by value; they add up to the total."""
+    rows = c["goods"]
+    if len(rows) == 1 or fob is None:
+        for r in rows:
+            r["fob"] = fob if len(rows) == 1 else None
+        return
+    tonnes, value, left = sum(r["quantity_mt"] for r in rows), sum(r["amount"] for r in rows), fob
+    for r in rows[:-1]:
+        r["fob"] = round(r["amount"] - (freight or 0) * r["quantity_mt"] / tonnes - (insurance or 0) * r["amount"] / value, 2)
+        left -= r["fob"]
+    rows[-1]["fob"] = round(left, 2)
+
+
 def _cargo(f: dict, req: GenerateDocumentRequest) -> dict:
     """Packages, gross weight and CBM — what the request says, else worked out from the agreed
     packing spec (cbm.py), else the catalogue stowage factor (CBM only, marked estimate)."""
@@ -327,14 +341,23 @@ async def _common(req: GenerateDocumentRequest, f: dict, doc_id: str) -> dict:
     if f["loaded_quantity_mt"] and abs(f["loaded_quantity_mt"] - f["quantity_mt"]) > 0.001:
         quantity_note = (f"Contract quantity {f['quantity_mt']:,.3f} MT; quantity loaded and invoiced "
                          f"{f['loaded_quantity_mt']:,.3f} MT (within the ±{_QTY_TOLERANCE_PCT}% tolerance).")
+    goods = [{"product": f["product"], "hs_code": f["hs_code"], "quantity_mt": shipped, "unit_price": unit_price,
+              "amount": round(unit_price * shipped, 2)}]
+    product, hs_code = f["product"], f["hs_code"]
+    if f["order_lines"]:  # several products: every paper lists them at their own price
+        from shared.orchestration import order_lines
+        goods = order_lines.at_loading(f["order_lines"], f["loading"])
+        product = "; ".join(dict.fromkeys(g["product"] for g in goods))
+        hs_code = ", ".join(dict.fromkeys(g["hs_code"] for g in goods))
     return {
+        "goods": goods, "several": len(goods) > 1,
         "doc_id": doc_id, "deal_id": req.deal_id,
         "insurance_certificate": ((getattr(f["deal"], "insurance", None) or {}).get("declaration") or {}).get("certificate_no"),
         "doc_date": req.invoice_date or date.today(),
-        "buyer": buyer, "supplier": supplier, "product": f["product"], "hs_code": f["hs_code"],
+        "buyer": buyer, "supplier": supplier, "product": product, "hs_code": hs_code,
         "currency": f["currency"], "unit_price": unit_price,
         "quantity_mt": f["quantity_mt"], "shipped_quantity_mt": shipped, "quantity_note": quantity_note,
-        "total_value": round(unit_price * shipped, 2),
+        "total_value": round(sum(g["amount"] for g in goods), 2),
         "incoterm": req.incoterm or f["incoterm"],
         "port_of_loading": req.port_of_loading or f["port_of_loading"],
         "port_of_destination": destination,
@@ -352,7 +375,7 @@ async def _common(req: GenerateDocumentRequest, f: dict, doc_id: str) -> dict:
         "po_id": getattr(f["po"], "po_id", None),
         "quality_spec": getattr(f["po"], "quality_spec", None) or f"Specification as agreed in the deal correspondence ({req.deal_id})",
         "tolerance_pct": _QTY_TOLERANCE_PCT, "notify_party": None,
-        "needs_phyto": _needs_phyto(f["hs_code"]),
+        "needs_phyto": any(_needs_phyto(g["hs_code"]) for g in goods),
         "invoice_ref": await _invoice_ref(req.deal_id),
         "shipping_bill_number": f["shipping_bill_number"],
         "let_export_order": req.let_export_order or f["let_export_order"],
@@ -382,7 +405,9 @@ async def _pl(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
 
 async def _coo(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     from shared.orchestration import export_certs
-    agreement = export_certs.agreement_for(f["hs_code"], f["market"])
+    for g in c["goods"]:
+        g["agreement"] = export_certs.agreement_for(g["hs_code"], f["market"])
+    agreement = next((g["agreement"] for g in c["goods"] if g["agreement"]), None)
     # Certificates under an agreement come from the Export Inspection Council, the others from a chamber.
     c.update(country_of_origin=req.country_of_origin, agreement=agreement,
              chamber_name=req.coo_chamber or ("Export Inspection Council (EIC)" if agreement else
@@ -392,6 +417,7 @@ async def _coo(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
 
 async def _sdf(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     freight, insurance, fob, basis = _freight_split(f, c["total_value"])
+    _fobs(c, freight, insurance, fob)
     c.update(fob_value=fob, fob_basis=basis, freight_value=freight, insurance_value=insurance)
     return c, ("iec", "ad_code"), {"FOB value (freight / insurance split)": fob}
 
@@ -401,10 +427,14 @@ async def _shipping_bill(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec
     hs_policy = None
     try:
         from shared.orchestration import compliance
-        status, note = await compliance.hs_policy_status(f["hs_code"])
-        hs_policy = f"{status}{': ' + note if note else ''}"
+        said = {}
+        for code in dict.fromkeys(g["hs_code"] for g in c["goods"]):
+            status, note = await compliance.hs_policy_status(code)
+            said[code] = f"{status}{': ' + note if note else ''}"
+        hs_policy = next(iter(said.values())) if len(said) == 1 else "; ".join(f"{k} {v}" for k, v in said.items())
     except Exception:  # noqa: BLE001
         pass
+    _fobs(c, freight, insurance, fob)
     c.update(fob_value=fob, fob_basis=basis, freight_value=freight, insurance_value=insurance, hs_policy=hs_policy,
              rodtep_declaration=req.rodtep_declaration, draw_back_claim=req.draw_back_claim)
     return c, ("iec", "gstin", "ad_code", "lut_arn"), {
@@ -420,6 +450,9 @@ async def _sales_contract(req: GenerateDocumentRequest, f: dict, c: dict) -> Spe
              funding_days=int(os.getenv("ESCROW_FUNDING_GRACE_DAYS", "14") or 14),
              acceptance_hours=int(eg.inspection_window_hours))
     c["total_value"] = round(c["unit_price"] * c["quantity_mt"], 2)
+    c["goods"] = f["order_lines"] or [{**c["goods"][0], "quantity_mt": c["quantity_mt"], "amount": c["total_value"]}]
+    if f["order_lines"]:
+        c["total_value"] = round(sum(g["amount"] for g in c["goods"]), 2)
     return c, ("address", "iec"), {
         "buyer address": c["buyer"]["address"], "port of destination": c["port_of_destination"],
         "governing law and dispute forum (PORTLESS_CONTRACT_LAW)": c["governing_law"]}
@@ -429,6 +462,7 @@ async def _inspection_order(req: GenerateDocumentRequest, f: dict, c: dict) -> S
     po = f["po"]
     c.update(ready_by=getattr(po, "delivery_deadline", None),
              quantity_mt=getattr(po, "quantity_mt", None) or c["quantity_mt"])
+    c["goods"] = f["order_lines"] or [{**c["goods"][0], "quantity_mt": c["quantity_mt"]}]
     return c, ("address",), {"supplier address (inspection site)": c["supplier"]["address"]}
 
 

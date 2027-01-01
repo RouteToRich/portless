@@ -226,6 +226,7 @@ def build(
     supplier_currency: str | None = None,
     incentive_pct: float = 0.0,
     sale_incoterm: str | None = None,
+    order_lines: list[Any] | None = None,
 ) -> CostSheet:
     """The deal's cost sheet from what is known now (quotes where they exist)."""
     from shared.orchestration import landed_cost
@@ -258,6 +259,9 @@ def build(
     try:
         from shared import catalogue
         _mt20 = catalogue.container_for(hs_code)[0] if hs_code else None
+        if order_lines:
+            from shared.orchestration import order_lines as several
+            _mt20 = several.mt_per_20(order_lines)
     except Exception:  # noqa: BLE001
         _mt20 = None
     _plan = container_plan(qty, _mt20)
@@ -304,6 +308,9 @@ def build(
     # 3. Sea leg.
     if freight_usd_per_mt:
         freight, f_src = float(freight_usd_per_mt), ("quote" if freight_is_quote else "estimate")
+    elif order_lines:
+        from shared.orchestration import order_lines as several
+        freight, f_src = several.freight_per_mt(market, order_lines), "estimate"
     else:
         freight, f_src = landed_cost.freight_per_mt(market, hs_code), "estimate"
     if f_src != "quote":

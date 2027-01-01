@@ -1256,11 +1256,15 @@ async def on_negotiation_agreed(event: DomainEvent) -> None:
     _, quantity_mt = await _negotiation_numbers(deal_id, deal)
     try:  # an agreed price is the strongest buyer-side evidence the price book gets
         from shared import pricebook
-        await pricebook.record(pricebook.PriceObservation(
-            hs_code=deal.hs_code, side="buyer", kind="buyer_agreed", market=deal.market,
-            price_usd_per_mt=float(agreed_price), quantity_mt=quantity_mt, deal_id=deal_id,
-            note="negotiation agreed price",
-        ))
+        from shared.orchestration import order_lines
+        products = order_lines.lines_of(deal)
+        for p in (order_lines.priced(products, "buyer", float(agreed_price)) if products else
+                  [{"hs_code": deal.hs_code, "unit_price": float(agreed_price), "quantity_mt": quantity_mt}]):
+            await pricebook.record(pricebook.PriceObservation(
+                hs_code=p["hs_code"], side="buyer", kind="buyer_agreed", market=deal.market,
+                price_usd_per_mt=p["unit_price"], quantity_mt=p["quantity_mt"], deal_id=deal_id,
+                note="negotiation agreed price",
+            ))
     except Exception as exc:  # noqa: BLE001
         logger.debug("Price book: agreed price not recorded for %s: %s", deal_id, exc)
 

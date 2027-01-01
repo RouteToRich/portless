@@ -90,7 +90,7 @@ async def deal_facts(deal_id: str, deal: Any | None = None) -> dict[str, Any]:
     pp = getattr(freight, "provider_payload", None) or {}
     return {
         "deal": deal, "deal_id": deal_id, "hs_code": getattr(deal, "hs_code", ""), "market": getattr(deal, "market", ""),
-        "product": product_name(getattr(deal, "hs_code", "")),
+        "product": product_name(getattr(deal, "hs_code", "")), "order_lines": list(getattr(pi, "order_lines", None) or []),
         "buyer": party(deal, "buyer"), "supplier": party(deal, "supplier"),
         "pi": pi, "po": po, "qc": qc, "freight": freight, "cha": cha, "hold": hold, "payouts": payouts,
         "commitment": commitment, "loading": loading, "session": session,

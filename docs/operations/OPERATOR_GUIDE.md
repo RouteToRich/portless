@@ -99,6 +99,13 @@ verified before its first payout.
   supplier offered more than this order takes, "Sell the other N MT" opens a prospect for a second buyer. The supplier is asked
   for its price again before anything is promised.
 
+- **Several products in one order**: when you know the buyer and the supplier, press "Trade with several products" on Prospects or
+  the Deal Board and paste both price lists. The offers use one average price, and every e-mail says what it means for each
+  product. The card "Products in this order" shows what each product earns. Change the list there before the first offer waits for
+  your approval. When the goods are loaded, enter the tonnes of every product: the invoice and the customs papers need them, and if
+  one product is short, the buyer gets back that product's own price. If a buyer answers with a price for only one product, you read
+  the e-mail yourself. An order with a list has one supplier and cannot run as a standing order; "Reorder" repeats it.
+
 **Never** release money outside its approval; if something looks wrong, pause with the Kill
 Switch first (see `RUNBOOKS.md`).
 

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from shared.domain.enums import AutonomyLevel, DealStatus, EscrowStatus, FreightStatus, QcStatus
 from shared.domain.models import Party
+from shared.orchestration.order_lines import OrderLine
 from shared.record_merge import Remembering
 
 
@@ -298,7 +299,7 @@ class DealRecord(Remembering):
       - ``status_history`` — immutable audit trail of every status transition
     """
     FINAL = {"status": frozenset(["CANCELLED", "NEGOTIATION_FAILED", "PAID", "REFUNDED"])}
-    WHOLE = frozenset(["match_results", "limits", "selected_pair", "radar_estimate", "composition", "inspection_types"])
+    WHOLE = frozenset(["match_results", "order_lines", "limits", "selected_pair", "radar_estimate", "composition", "inspection_types"])
 
     # ── Identity ─────────────────────────────────────────────────────────
     deal_id: str
@@ -345,6 +346,9 @@ class DealRecord(Remembering):
     quantity_mt: float | None = None
     """Shipment quantity the buyer asked for (RFQ lead / negotiation); the
     pipeline default applies when None."""
+    order_lines: list[OrderLine] = Field(default_factory=list)
+    """Several products in one order (order_lines.py); empty for an order of one product. ``quantity_mt``
+    is then their sum and ``hs_code`` the product with the most money in it."""
     buyer_candidates: list[BuyerCandidate] = Field(default_factory=list)
     """Buyer outreach funnel: every buyer the scan identified, in contact order."""
     supplier_offers: list[SupplierOffer] = Field(default_factory=list)

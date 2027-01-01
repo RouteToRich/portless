@@ -476,7 +476,9 @@ async def _book_qc(req: QcBookingRequest, *, reinspection: bool = False,
     from shared.orchestration import samples as _samples
     sample_ref = _samples.approved_ref(deal) if deal is not None else None
     from shared.orchestration import refusals as _refusals
-    lab = _refusals.tests_for(getattr(deal, "hs_code", None), getattr(deal, "market", None)) if deal is not None else []
+    from shared.orchestration import order_lines
+    lab = list(dict.fromkeys(t for c in order_lines.codes(deal) for t in _refusals.tests_for(
+        c or None, getattr(deal, "market", None)))) if deal is not None else []
     note = trade_brief.note({**brief, "inspection_types": [phase]}, "inspector",
                             extra=f"{inspection_plan.label(phase)}: {inspection_plan.META[phase]['when']}"
                             + (f"; quality {sample_ref}" if sample_ref else "")
@@ -520,7 +522,8 @@ async def _book_qc(req: QcBookingRequest, *, reinspection: bool = False,
             "inspection_date": inspection.isoformat(),
             "ship_date": qc_schedule.ship_date_for(inspection).isoformat(),
             "hs_code": hs_code,
-            "product_name": _product_name(hs_code),
+            "product_name": order_lines.names(deal) or _product_name(hs_code),
+            "products": [x.model_dump(exclude={"buyer_price", "supplier_price"}) for x in order_lines.lines_of(deal)],
             "quantity_mt": req.quantity_mt or 0.0,
             "supplier": supplier,
             "min_packed_pct": qc_schedule.min_packed_pct(),
@@ -783,6 +786,7 @@ async def order_ship(req: FreightBookingRequest, deal: Any, order_type: str) -> 
     hs_code = req.hs_code or getattr(deal, "hs_code", "")
     quantity = req.quantity_mt or brief.get("quantity_mt") or getattr(deal, "quantity_mt", None) or 0.0
     from shared import company_profile
+    from shared.orchestration import order_lines
     try:
         result = await connector.book({
             "deal_id": req.deal_id,
@@ -795,6 +799,7 @@ async def order_ship(req: FreightBookingRequest, deal: Any, order_type: str) -> 
             "container_numbers": req.container_numbers,
             **_box_plan(req, hs_code, quantity),
             "hs_code": hs_code,
+            "hs_codes": order_lines.codes(deal),
             "commodity": brief.get("product"),
             "quantity_mt": quantity,
             **(await _cargo_measure(req.deal_id, hs_code, quantity)),
@@ -1127,11 +1132,14 @@ async def record_loading(deal_id: str, req: LoadingRecordRequest) -> dict[str, A
     """Store the supervised-loading record (container, seal, loaded quantity)
     and emit ``shipment.loading_recorded`` — the shipment compliance check then
     decides whether the QC tranche and the freight booking go ahead."""
-    from shared.orchestration import compliance
-    await _fetch_deal(deal_id)
+    from shared.orchestration import compliance, order_lines
+    deal = await _fetch_deal(deal_id)
+    lines = order_lines.loaded_lines(deal, [x.model_dump() for x in req.lines]) if req.lines else []
+    if lines:
+        req = req.model_copy(update={"loaded_quantity_mt": round(sum(x["loaded_mt"] for x in lines), 3)})
     rec = await compliance.record_loading(deal_id, compliance.LoadingRecord(
         container_numbers=req.container_numbers, seal_numbers=req.seal_numbers,
-        loaded_quantity_mt=req.loaded_quantity_mt, hs_code=req.hs_code,
+        loaded_quantity_mt=req.loaded_quantity_mt, lines=lines, hs_code=req.hs_code,
         goods_description=req.goods_description, inspector_ref=req.inspector_ref,
         photos=req.photos, container_surveys=req.container_surveys, source=req.source,
     ))
@@ -1261,12 +1269,13 @@ async def _file_cha(req: ChaFilingRequest) -> ThirdPartyOrderResponse:
     from shared.connectors.shields import IcegateConnector
     connector = IcegateConnector()
     try:
-        from shared.orchestration import trade_brief
+        from shared.orchestration import order_lines, trade_brief
         result = await connector.book({
             "deal_id": req.deal_id,
             "documents": req.documents,
             "rodtep_declaration": req.rodtep_declaration,
             "hs_code": getattr(deal, "hs_code", ""),
+            "items": [x.model_dump(include={"line_no", "product", "hs_code", "quantity_mt"}) for x in order_lines.lines_of(deal)],
             "note": trade_brief.note(await trade_brief.brief(req.deal_id), "customs"),
         })
     except ConnectorError as exc:

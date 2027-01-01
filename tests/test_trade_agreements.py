@@ -133,7 +133,11 @@ async def test_the_portal_is_asked_again_after_the_start(monkeypatch):
 async def test_the_certificate_application_names_the_agreement():
     from services.docugen import service as docs
     f = {"hs_code": "090422", "market": "GB"}
-    ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin="India", coo_chamber=None), f, {"buyer": {"address": "x"}})
+
+    def common() -> dict:
+        return {"buyer": {"address": "x"}, "goods": [{"hs_code": "090422"}]}
+
+    ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin="India", coo_chamber=None), f, common())
     assert ctx["agreement"].id == "GB" and ctx["chamber_name"] == "Export Inspection Council (EIC)"
-    ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin="India", coo_chamber=None), {**f, "market": "US"}, {"buyer": {"address": "x"}})
+    ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin="India", coo_chamber=None), {**f, "market": "US"}, common())
     assert ctx["agreement"] is None and "FIEO" in ctx["chamber_name"]

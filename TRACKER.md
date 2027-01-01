@@ -49,13 +49,13 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**26 of 115 tasks done.** Still open:
+**27 of 115 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
-| After the first trades | 16 | 6 |
+| After the first trades | 16 | 5 |
 | Later | 3 | 4 |
 <!-- counts:end -->
 
@@ -432,8 +432,9 @@ Do these one by one, each after a few trades without a surprise.
 
 - [ ] **C22 · Turn the notes of the first trade into automatic steps** `grow` `build`
   - After: Y64
-- [ ] **C23 · Several products in one order** `grow` `build`
+- [x] **C23 · Several products in one order** `grow` `build`
   - Why: buyers often order a list, such as two rice grades and three pack sizes. Price, papers, inspection and containers per line.
+  - Result: paste the buyer's and the supplier's price list into "Trade with several products", and it becomes one order of up to 12 products. Each product has its own price, profit, export check, certificates, inspection entry and line on every paper. The money stays simple: one escrow and one total. If less of one product is loaded, the buyer gets back exactly that product's price. It works for one known buyer and one known supplier; the radar does not find lists by itself, and a list cannot run as a standing order. Tested from the escrow to the last payment on the simulators, not with real companies yet.
 - [x] **C24 · Better view of orders with several suppliers** `grow` `build`
   - Do: status per supplier on the deal board and in the evidence file; cheapest container choice per supplier; sell one supplier's extra stock to a second buyer.
   - Result: built. The deal board and the evidence file show each supplier and where it stands. Each supplier gets its own cheapest containers. One button offers a supplier's remaining tonnes to a second buyer. Four faults are repaired: the deal board, the profit table, the evidence file and the repeat order counted only one supplier's purchase, so the profit looked too high. Not tried with real suppliers yet.

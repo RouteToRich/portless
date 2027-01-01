@@ -19,21 +19,21 @@
 <h2>Goods and price</h2>
 <table>
   <thead><tr><th>Commodity</th><th>HS code</th><th class="num">Quantity (MT)</th><th class="num">Price ({{ currency }}/MT)</th><th class="num">Value ({{ currency }})</th></tr></thead>
-  <tbody><tr>
-    <td><strong>{{ product }}</strong><div class="small muted">{{ quality_spec }}</div></td>
-    <td class="mono">{{ hs_code }}</td>
-    <td class="num">{{ quantity_mt | qty }}</td>
-    <td class="num">{{ unit_price | money(None, 2) }}</td>
-    <td class="num">{{ total_value | money }}</td>
-  </tr></tbody>
+  <tbody>{% for g in goods %}<tr>
+    <td><strong>{{ g.product }}</strong><div class="small muted">{{ [g.quality, g.packing] | select | join(" · ") or quality_spec }}</div></td>
+    <td class="mono">{{ g.hs_code }}</td>
+    <td class="num">{{ g.quantity_mt | qty }}</td>
+    <td class="num">{{ g.unit_price | money(None, 2) }}</td>
+    <td class="num">{{ g.amount | money }}</td>
+  </tr>{% endfor %}</tbody>
 </table>
 {{ m.totals([("Quantity tolerance", "± " ~ tolerance_pct ~ "% at the contract price")], "Contract value", total_value, currency) }}
 
 <h2>Terms</h2>
 <ol class="clauses">
   <li><strong>Quality.</strong> {{ quality_spec }}. Quality, quantity and packing are determined at loading by {{ qc_provider_name }}, chosen by the buyer; its certificate is final as to the condition of the goods at loading.</li>
-  <li><strong>Quantity.</strong> {{ quantity_mt | qty }} MT, ± {{ tolerance_pct }}% at the seller's option, invoiced at the contract price on the quantity loaded.</li>
-  <li><strong>Price and delivery.</strong> {{ unit_price | money(currency) }} per MT {{ incoterm_named(incoterm, port_of_destination, "port of destination to be confirmed by the buyer") }}. Shipment from {{ port_of_loading or "an Indian seaport" }} within {{ shipment_days }} days of the escrow being funded. Partial shipment not allowed; transhipment allowed.</li>
+  <li><strong>Quantity.</strong> {{ quantity_mt | qty }} MT, ± {{ tolerance_pct }}% at the seller's option, invoiced at the contract price on the quantity loaded{% if several %} of each product{% endif %}.</li>
+  <li><strong>Price and delivery.</strong> {% if several %}The prices per product above, {% else %}{{ unit_price | money(currency) }} per MT {% endif %}{{ incoterm_named(incoterm, port_of_destination, "port of destination to be confirmed by the buyer") }}. Shipment from {{ port_of_loading or "an Indian seaport" }} within {{ shipment_days }} days of the escrow being funded. Partial shipment not allowed; transhipment allowed.</li>
   <li><strong>Payment.</strong> 100% of the contract value into the neutral escrow account{% if escrow_provider %} ({{ escrow_provider }}){% endif %} within {{ funding_days }} days of this contract. Released to the seller in stages:
     {{ m.timeline(tranches, total_value, currency) }}
     Remittance purpose code: <strong>{{ exporter.purpose_code }}</strong>.</li>

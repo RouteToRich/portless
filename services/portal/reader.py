@@ -152,8 +152,9 @@ def compare(kind: str, text: str, order: dict[str, Any], *, today: date | None =
     words = dc._norm(text)
     hs = re.sub(r"\D", "", str(order.get("hs_code") or ""))[:6]
     codes = [re.sub(r"\D", "", c) for c in _HS.findall(text)]
+    ours = [re.sub(r"\D", "", str(c))[:6] for c in order.get("hs_codes") or []] or [hs]
     if hs and codes:
-        judge(any(c[:6] == hs[: len(c[:6])] for c in codes), "hs_code", hs, codes[0])
+        judge(any(c[:6] == h[: len(c[:6])] for c in codes for h in ours), "hs_code", ", ".join(dict.fromkeys(ours)), codes[0])
     product = [w for w in dc._norm(order.get("product")).split() if len(w) > 3]
     if any(w in words for w in product):
         same += 1
@@ -228,7 +229,10 @@ async def order_facts(page: Any) -> dict[str, Any]:
 
     from . import links
     f = await deal_facts(page.deal_id, page.deal)
+    from shared.orchestration import order_lines
     out: dict[str, Any] = {"hs_code": f["hs_code"], "product": f["product"], "quantity_mt": f["quantity_mt"]}
+    if order_lines.lines_of(page.deal):
+        out.update(hs_codes=order_lines.codes(page.deal), product=order_lines.names(page.deal))
     if page.side == links.BUYER:
         pi = f["pi"]
         return {**out, "total_usd": getattr(pi, "total_value", None) if f["currency"] == "USD" else None,

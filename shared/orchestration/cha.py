@@ -215,12 +215,14 @@ async def incentives_to_declare(hs_code: str | None) -> list[str]:
 
 def pack_body(deal: Any, agent: dict[str, Any], documents: list[str], schemes: list[str], loading: dict[str, Any]) -> str:
     from shared import company_profile
+    from shared.orchestration import order_lines
     from shared.product_label import product_label
+    goods = order_lines.goods(deal) or f"{product_label(getattr(deal, 'hs_code', '') or '') or 'the goods'} (HS {getattr(deal, 'hs_code', '')})"
     lines = [
         f"Dear {agent['firm']},",
         "",
         f"Please prepare the Shipping Bill for our deal {deal.deal_id}: "
-        f"{product_label(getattr(deal, 'hs_code', '') or '') or 'the goods'} (HS {getattr(deal, 'hs_code', '')}), "
+        f"{goods}, "
         f"{getattr(deal, 'quantity_mt', '') or ''} MT, destination {getattr(deal, 'market', '') or ''}.",
         "",
         "Documents attached / linked:",
@@ -283,7 +285,8 @@ async def send_pack(deal_id: str, *, by: str, port: str | None = None) -> dict[s
     if agent is None:
         raise LookupError(f"no CHA with a valid licence at {port or 'the port of loading'} — add one on the Customs & Freight page")
     kyc = await kyc_status(agent["agent_id"])
-    schemes = await incentives_to_declare(getattr(deal, "hs_code", None))
+    from shared.orchestration import order_lines
+    schemes = list(dict.fromkeys([s for c in order_lines.codes(deal) for s in await incentives_to_declare(c or None)]))
     body = pack_body(deal, agent, await _documents(deal_id), schemes, await _loading(deal_id))
     from services.portal import links  # type: ignore[import]
     body = links.with_paragraph(body, await links.paragraph(deal_id, links.CUSTOMS, agent["email"]))

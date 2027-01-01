@@ -372,8 +372,9 @@ Feature: services/docugen — unit tests
       # tests/test_trade_agreements.py::test_the_certificate_application_names_the_agreement
       Given from services.docugen import service as docs
       And f = {'hs_code': '090422', 'market': 'GB'}
-      When ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin='India', coo_chamber=None), f, {'buyer': {'address': 'x'}})
-      And ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin='India', coo_chamber=None), {**f, 'market': 'US'}, {'buyer': {'address': 'x'}})
+      And def common() -> dict: return {'buyer': {'address': 'x'}, 'goods': [{'hs_code': '090422'}]}
+      When ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin='India', coo_chamber=None), f, common())
+      And ctx, _, _ = await docs._coo(SimpleNamespace(country_of_origin='India', coo_chamber=None), {**f, 'market': 'US'}, common())
       Then ctx['agreement'].id == 'GB' and ctx['chamber_name'] == 'Export Inspection Council (EIC)'
       And ctx['agreement'] is None and 'FIEO' in ctx['chamber_name']
 
