@@ -49,11 +49,11 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**15 of 110 tasks done.** Still open:
+**16 of 110 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
-| Now | 8 | 0 |
+| Now | 7 | 0 |
 | Before the first real trade | 46 | 8 |
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
@@ -75,10 +75,11 @@ Last checked: 2027-01-01
   - Why: GitHub starts our timers hours late or not at all, so replies and deadlines can wait overnight. This one address starts everything, the market scans too.
   - Do: create a random text of 32 characters or more, set it in Vercel as `SCHEDULER_SECRET`, redeploy. At a cron service such as cron-job.org, call `POST https://portless-five.vercel.app/scheduled/timer` every 10 minutes with the header `Authorization: Bearer <that text>`.
   - Done when: System Health shows every watcher running after a night with the console closed.
-- [ ] **Y04 · Create the Telegram bot** `now` `account`
+- [x] **Y04 · Create the Telegram bot** `now` `account`
   - Why: approvals, warnings and the daily list reach your phone.
   - Do: create a bot with @BotFather. Set `HITL_TELEGRAM_BOT_TOKEN` and `HITL_TELEGRAM_CHAT_ID` in Vercel, redeploy. In the console open System Health, press Connect, then Link my Telegram.
   - Done when: the Test button sends you a message and one approval works from the phone.
+  - Result: set up on 2027-01-01. The live app is connected to the bot and one person is linked. The first approval from the phone is still to be tried, as part of C11.
 - [ ] **Y05 · Give the GitHub checks their keys** `now` `setting`
   - Why: the uptime and after-deploy checks work already. The nightly test run has no keys, so it shows red, and no check can warn you on Telegram.
   - Do: on GitHub, in the repository's Settings, Secrets, Actions, add `HITL_TELEGRAM_BOT_TOKEN`, `HITL_TELEGRAM_CHAT_ID`, `MONGO_URI`, `LLM_GATEWAY_URL`, `LLM_GATEWAY_EMAIL`, `LLM_GATEWAY_PASSWORD` and `LLM_GATEWAY_ACCOUNT_ID`.
