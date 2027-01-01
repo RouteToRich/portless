@@ -29,7 +29,7 @@ Feature: shared/orchestration/cargo_insurance — unit tests
       And ddp = cargo_insurance.segments('DDP', 'EXW', marine_pct=0.5)
       And fob = cargo_insurance.segments('FOB', 'FOB')
       Then [s['key'] for s in cif] == ['marine_insurance'] and cif[0]['pct_of_price'] == 0.55
-      And 'Cargo Clauses (C)' in cif[0]['note']
+      And 'Cargo Clauses (A)' in cif[0]['note']
       And [s['key'] for s in ddp] == ['insurance_inland', 'marine_insurance'] and 'door' in ddp[1]['label']
       And '(A)' in cargo_insurance.segments('CIP', 'FOB')[0]['note']
       And [s['key'] for s in fob] == ['insurance_contingency']

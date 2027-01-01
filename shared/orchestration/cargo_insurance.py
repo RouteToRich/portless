@@ -7,15 +7,16 @@ carries under the sale term and the supplier's own term:
   FCA (on FOB the goods are the supplier's until they are on board) — line ``insurance_inland``,
   ``INSURANCE_INLAND_PCT`` (0.05 % of the price);
 - **sea leg** for CIF / CIP: PortLess insures to the named port / place at ``INSURED_VALUE_PCT``
-  (110) % of the invoice value, buyer named as the party paid — Institute Cargo Clauses (C) for CIF,
-  (A) for CIP — line ``marine_insurance`` (``LANDED_INSURANCE_PCT`` × 110 %);
+  (110) % of the invoice value, buyer named as the party paid — Institute Cargo Clauses (A), all risks,
+  for CIP and by our own choice for CIF too (Incoterms ask only for (C), which does not pay for water,
+  theft or rough handling) — line ``marine_insurance`` (``LANDED_INSURANCE_PCT`` × 110 %);
 - **D-terms** (DAP / DPU / DDP): the same cover, carried on to the buyer's door;
 - **F- and C-terms without insurance** (FOB / FCA / FAS / CFR / CPT): the buyer insures the main leg;
   PortLess keeps seller's-interest (contingency) cover for the case the buyer's cover does not
   respond — line ``insurance_contingency``, ``INSURANCE_CONTINGENCY_PCT`` (0.1).
 
-**Declaration.** Each shipment is declared under the open policy before the ship sails; the
-certificate number (``POST /deals/{id}/insurance/declaration``) is printed on the commercial invoice
+**Declaration.** Each shipment is declared before the ship sails, by e-mail or through the insurer's API
+(cargo_cover.py); the certificate number (``POST /deals/{id}/insurance/declaration``) is printed on the commercial invoice
 and the insurance declaration.
 
 **Claims.** ``POST /deals/{id}/insurance/claims`` opens a claim (reason, amount, delivery date); the
@@ -65,10 +66,10 @@ def segments(incoterm: str | None, supplier_basis: str | None = "FOB", *, marine
     base = landed_cost.insurance_pct() if marine_pct is None else marine_pct
     if term in INSURED_BY_SELLER:
         to = "to the buyer's door" if term in D_TERMS else "to the named port / place"
-        clauses = "Institute Cargo Clauses (A)" if term in ("CIP", *D_TERMS) else "Institute Cargo Clauses (C)"
+        from shared.documents.render import icc_clause
         out.append({"key": "marine_insurance", "label": f"Marine cargo insurance ({term}, {to})",
                     "pct_of_price": round(base * insured_value_pct() / 100.0, 4),
-                    "note": f"{insured_value_pct():g} % of the invoice value, {clauses}, warehouse to warehouse, "
+                    "note": f"{insured_value_pct():g} % of the invoice value, {icc_clause(term)}, warehouse to warehouse, "
                             "buyer named as the party paid"})
     else:
         out.append({"key": "insurance_contingency", "label": f"Seller's-interest (contingency) cover ({term})",
@@ -94,18 +95,34 @@ async def _save(deal_id: str, insurance: dict[str, Any]) -> None:
 
 
 async def record_declaration(deal_id: str, *, certificate_no: str, insurer: str | None,
-                             sum_insured_usd: float | None, by: str) -> dict[str, Any]:
+                             sum_insured_usd: float | None, by: str, premium_usd: float | None = None,
+                             policy: str | None = None) -> dict[str, Any]:
     if not (certificate_no or "").strip():
         raise ValueError("the insurance certificate number is required")
     if sum_insured_usd is not None and sum_insured_usd <= 0:
         raise ValueError("sum_insured_usd must be positive")
+    if premium_usd is not None and premium_usd < 0:
+        raise ValueError("premium_usd must not be negative")
     deal = await _deal(deal_id)
     ins = dict(getattr(deal, "insurance", None) or {})
     ins["declaration"] = {"certificate_no": certificate_no.strip(), "insurer": (insurer or "").strip() or None,
                           "sum_insured_usd": sum_insured_usd, "declared_by": by,
-                          "declared_at": datetime.now(timezone.utc).isoformat()}
+                          "declared_at": datetime.now(timezone.utc).isoformat(), "premium_usd": premium_usd,
+                          "policy": policy, "ship": await _booking_id(deal_id)}
+    if ins.get("cover"):
+        ins["cover"] = {**ins["cover"], "status": "insured", "problem": None, "can_accept": False}
     await _save(deal_id, ins)
     return ins["declaration"]
+
+
+async def _booking_id(deal_id: str) -> str | None:
+    """The ship a certificate was given for: another booking needs another certificate."""
+    try:
+        from shared.orchestration import bill_of_lading
+        return getattr(await bill_of_lading._freight(deal_id), "tpo_id", None)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("CargoInsurance: booking of %s unread: %s", deal_id, exc)
+        return None
 
 
 def certificate_no(deal: Any) -> str | None:

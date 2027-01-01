@@ -447,9 +447,9 @@ async def _insurance(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     route = getattr(getattr(f["session"], "cost_sheet", None), "supplier_route", None)
     from shared.orchestration import cargo_insurance
     c.update(insurance_certificate=cargo_insurance.certificate_no(f["deal"]))
+    declared = (getattr(f["deal"], "insurance", None) or {}).get("declaration") or {}
     c.update(sum_insured=round(c["total_value"] * cargo_insurance.insured_value_pct() / 100.0, 2),
-             policy_number=(os.getenv("PORTLESS_MARINE_POLICY") or "").strip(),
-             cover_clauses=(os.getenv("PORTLESS_MARINE_CLAUSES") or "").strip(),
+             policy_number=(os.getenv("PORTLESS_MARINE_POLICY") or "").strip() or declared.get("policy"),
              place_of_receipt=getattr(route, "city", None) or getattr(route, "state", None))
     return c, ("address",), {"marine open policy number (PORTLESS_MARINE_POLICY)": c["policy_number"]}
 

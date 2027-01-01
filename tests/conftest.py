@@ -122,6 +122,10 @@ os.environ.pop("ESCROW_SANDBOX_PROVIDERS", None)
 # Carrier simulator opt-in per test (tests/test_maersk_freight.py); Maersk books freight,
 # Cogoport quotes; every deal gets the pre-shipment inspection only unless a test asks.
 os.environ.pop("CARRIER_SANDBOX_PROVIDERS", None)
+# Insurer simulator opt-in per test (tests/test_cargo_cover.py); nobody is told about a shipment unless a test asks.
+for _insurer in ("INSURANCE_SANDBOX_PROVIDERS", "INSURANCE_SANDBOX_URL", "INSURANCE_PROVIDER", "INSURER_DECLARATION_EMAIL",
+                 "REDKIK_CLIENT_ID", "REDKIK_CLIENT_SECRET", "REDKIK_COMMODITY_IDS", "REDKIK_POLICY_CHECKED", "PORTLESS_MARINE_CLAUSES"):
+    os.environ.pop(_insurer, None)
 os.environ["FREIGHT_PROVIDER"] = "maersk"
 os.environ["FREIGHT_QUOTE_PROVIDER"] = "cogoport"
 os.environ["QC_DEFAULT_INSPECTION_TYPES"] = "PSI"

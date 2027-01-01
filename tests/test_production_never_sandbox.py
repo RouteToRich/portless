@@ -28,7 +28,8 @@ def test_each_setting_fails_readiness_and_stops_a_production_boot(monkeypatch, e
         readiness.assert_ready_or_log()
 
 
-@pytest.mark.parametrize("var", ["QC_SANDBOX_PROVIDERS", "ESCROW_SANDBOX_PROVIDERS", "CARRIER_SANDBOX_PROVIDERS"])
+@pytest.mark.parametrize("var", ["QC_SANDBOX_PROVIDERS", "ESCROW_SANDBOX_PROVIDERS", "CARRIER_SANDBOX_PROVIDERS",
+                                 "INSURANCE_SANDBOX_PROVIDERS"])
 def test_a_simulator_in_sandbox_mode_fails_too(monkeypatch, var):
     monkeypatch.setenv("ENV_PROFILE", "production")
     monkeypatch.setenv("INTEGRATION_MODE", "sandbox")

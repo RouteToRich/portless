@@ -2454,6 +2454,17 @@ async def _portless_costs(deal_id: str, principal: float, *, fees_estimated: flo
     return costs, basis
 
 
+async def _insurance_premium(deal_id: str) -> float | None:
+    """What the insurer really charged, once known. An unreadable deal keeps the estimate and every other cost."""
+    try:
+        from services.deals.repository import get_repository as _deals_repo  # type: ignore[import]
+        declared = (getattr(await _deals_repo().get(deal_id), "insurance", None) or {}).get("declaration") or {}
+        return None if declared.get("premium_usd") is None else float(declared["premium_usd"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Insurance premium of %s could not be read, the estimate stays: %s", deal_id, exc)
+        return None
+
+
 async def _order_costs(deal_id: str, principal: float) -> tuple[dict[str, float], dict[str, str]]:
     costs: dict[str, float] = {}
     basis: dict[str, str] = {}
@@ -2496,6 +2507,9 @@ async def _order_costs(deal_id: str, principal: float) -> tuple[dict[str, float]
         from services.dealmaker.repository import get_repository as _dm_repo  # type: ignore[import]
         if await _dm_repo().get_po_by_deal(deal_id) is not None:
             incurred.update({"inland_transport", "origin_handling"})
+        premium = await _insurance_premium(deal_id)
+        if premium is not None:
+            fees["marine_insurance"] = premium
         phases = max(1, int(sheet.get("inspection_phases") or 1))
         for key, usd in per_line.items():
             if key in ("escrow_fee", "contingency", "fx_buffer", "value_added_services", "export_incentive") or key not in incurred:

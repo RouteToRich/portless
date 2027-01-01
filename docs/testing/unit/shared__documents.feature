@@ -12,7 +12,7 @@ Feature: shared/documents — unit tests
       When from shared.documents.render import icc_clause, incoterm_named
       Then incoterm_named('cif', 'Jebel Ali') == 'CIF Jebel Ali, Incoterms® 2020'
       And incoterm_named(None, None, 'port to be confirmed') == 'FOB port to be confirmed, Incoterms® 2020'
-      And icc_clause('CIF').endswith('(C)') and icc_clause('CIP').endswith('(A)') and (icc_clause('FOB') is None)
+      And icc_clause('CIF').endswith('(A)') and icc_clause('DAP').endswith('(A)') and icc_clause('CIP').endswith('(A)') and (icc_clause('FOB') is None)
 
   Rule: tests/test_serverless_background.py
     Work after the answer, the watchers called from outside, and what a stopped host left half done.

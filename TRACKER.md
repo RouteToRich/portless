@@ -12,10 +12,10 @@ Work on one phase at a time. The only exception: start phase 2 now, next to phas
 |---|---|---|---|---|---|
 | 1. PortLess can talk | It writes to buyers and suppliers, reads the replies and warns you on your phone | Built and live. Gmail refuses the sign-in, so no reply is read | Y01, Y03, Y06 | Y01 to Y08, Y45 | C01 to C04, C11, C37 |
 | 2. A company that may export | A registered company with a bank account, licences and checked contracts | Nothing to build. Invoices stay marked DRAFT until the company details are entered | Y20, Y09, Y12 | Y09 to Y16, Y20 to Y37 | C14 |
-| 3. Real partners | Escrow, inspection, shipping and supplier payment work with your own accounts | Built, but tried only on our own simulators. Supplier payment in rupees is not built: it waits for your decision | Y38, Y39, Y44 | Y38 to Y44, Y46, Y47 | C05 to C10, C12 |
+| 3. Real partners | Escrow, inspection, shipping and supplier payment work with your own accounts | Built, but tried only on our own simulators. Supplier payment in rupees is not built: it waits for your decision | Y38, Y39, Y44 | Y38 to Y44, Y46, Y47 | C05 to C10, C12, C39 |
 | 4. First real trade | One small order, paid, with the profit in your bank | The safety checks are done. Your real products and the order itself are missing | Y52, Y53, Y60 | Y52 to Y56, Y58, Y60 to Y64 | C15 to C21, C38 |
 | 5. Hands off | PortLess does more steps alone and repeats good orders | Mostly built and switched off on purpose until the first trade has worked | Y65, Y66, Y69 | Y17 to Y19, Y48, Y49, Y51, Y57, Y59, Y65 to Y70 | C13, C22 to C29, C33, C35 |
-| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71, Y72 | C30 to C32, C34, C36 |
+| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71 to Y73 | C30 to C32, C34, C36, C40 |
 
 ## How ready is each step for a real trade
 
@@ -33,7 +33,7 @@ Work on one phase at a time. The only exception: start phase 2 now, next to phas
 | Buyer pays into escrow | Needs a real trial | Tazapay account (Y38), then the trial (C06) | Nothing |
 | Order from the supplier | Needs your decision | Rupees or dollars (Y12), then the order in rupees (C05) | The first orders, until you set limits (Y65) |
 | Inspect the goods | Needs a real trial | QIMA account (Y39), then the trial (C07) | A failed inspection |
-| Ship | Needs a real trial | Maersk account or forwarder (Y40, Y41), then the trial (C08) | The booking, until you set limits (Y65) |
+| Ship | Needs a real trial | Maersk account or forwarder (Y40, Y41), then the trial (C08). An open insurance policy (Y34) | The booking, until you set limits (Y65) |
 | Customs | Needs your setup | A customs agent who files (Y33, Y42). PortLess compares the papers | Approving the agent's checklist |
 | Pay the supplier | Needs your decision | Payment route (Y12, Y44), then the connection (C10). Until then pay from the bank and record it in the console | Every payment, until you set a payment limit (Y65) |
 | Repeat orders | After the first trade | A first finished trade (Y63) | Nothing, inside your limits |
@@ -49,13 +49,13 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**17 of 110 tasks done.** Still open:
+**18 of 113 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
-| After the first trades | 14 | 11 |
+| After the first trades | 15 | 12 |
 | Later | 3 | 5 |
 <!-- counts:end -->
 
@@ -188,7 +188,11 @@ Last checked: 2027-01-01
   - Do: choose a licensed agent at your port. Enter the firm, e-mail, port, licence and expiry date in the console on the page Customs & Freight.
 - [ ] **Y34 · Insurance** `first trade` `account`
   - Why: goods can be lost at sea, and a buyer can fail to pay.
-  - Do: open marine cargo policy with an insurer or broker (`PORTLESS_MARINE_POLICY`), and ECGC cover against unpaid exports. Give Claude the real premium rates.
+  - Do: ask a marine insurance broker for an open cargo policy from an Indian insurer: all risks (Institute Cargo Clauses A), war and strikes, 110 % of the invoice value, sea and the road to the port. Ask who receives the declaration of each shipment. Put the policy number in `PORTLESS_MARINE_POLICY` and that e-mail address in `INSURER_DECLARATION_EMAIL` in Vercel. Ask the broker about ECGC cover too. Give Claude the real premium rates.
+  - Done when: System Health shows "The insurer is told about every shipment" in green.
+- [ ] **Y73 · Ask Redkik about insurance without e-mails** `grow` `account`
+  - Why: Redkik sells cover per shipment through its system, so the certificate arrives without anybody writing. PortLess is connected to it, tried on our simulator only.
+  - Do: ask them for written answers to two questions. Does an insurer licensed in India stand behind the policy for an Indian exporter? Is the cover Institute Cargo Clauses (A)? With two yes, ask for test keys. Show the answers to your broker or lawyer.
 - [ ] **Y35 · Lawyer reads the contracts and rules** `first trade` `check`
   - Why: these texts bind you.
   - Do: sales contract, supplier terms, yearly agreement, privacy policy, customer checks (KYC and anti-money-laundering), blocked-country lists, how long records are kept, and which countries allow a first e-mail to a company you do not know. Ask that the inspection result is final for the payment stages. Ask the bank whether our sanctions check is enough for it.
@@ -388,6 +392,12 @@ Do these one by one, each after a few trades without a surprise.
 - [x] **C15 · Track the last paper certificates** `first trade` `build`
   - Do: insurance and fumigation certificates, e-way bill, and who hands over the original bill of lading and when.
   - Result: each paper is on the deal page with its number, date and end date. The bill of lading is handed over only when the buyer's whole payment is in escrow.
+- [x] **C39 · Tell the insurer about every shipment** `first trade` `build`
+  - Why: an uninsured shipment was noticed only when somebody read the daily list.
+  - Result: as soon as a ship is booked for an order we insure, the insurer gets the declaration by e-mail and its certificate number is recorded from the answer. The original bill of lading waits for the certificate. Invoices and contracts now promise all-risks cover (Clauses A) for CIF too. Redkik is connected as the way without e-mails; PortLess buys there by itself only up to what the order was priced with, and asks you above that. All of it is tried on simulators only.
+- [ ] **C40 · Trial with Redkik's test system** `grow` `test`
+  - Do: sign-in, price, purchase, certificate, cancelling, and the points the public description leaves open (`docs/integrations/CARGO_INSURANCE.md`).
+  - After: Y73
 - [x] **C16 · India's official warning lists** `first trade` `build`
   - Why: PortLess answers for whom it buys from and sells to; the lists were loaded by hand.
   - Result: the Home Ministry's lists (banned organisations, unlawful associations, listed persons) are read every day and every company is compared with them. DGFT no longer publishes its denied list as a file. It answers one exporter code at a time, behind a picture code, so a person looks it up and records the answer (System Health, "Record a look-up"). The SEBI list refuses programs and is left out.
@@ -454,7 +464,7 @@ Do these one by one, each after a few trades without a surprise.
 - **Selling and buying:** first e-mails, price requests, negotiation with a price floor, matching, several suppliers per order, reorders, standing orders, yearly agreements.
 - **Papers:** invoice, purchase order and 13 trade documents on one design, compared with each other and with the files partners send.
 - **Money:** staged escrow, two-person approval, payout limits, part of the money back when less is loaded or part of the goods is bad, books in Tally and Zoho layout, daily comparison with the providers.
-- **Goods:** inspection, booking, tracking, customs hand-over, insurance record, demurrage warnings.
+- **Goods:** inspection, booking, tracking, customs hand-over, insurance of every shipment, demurrage warnings.
 - **Rules:** export policy, blocked countries, sanctions, country profiles, watch on new notices.
 - **People:** console, Today page, Telegram approvals, limits per deal, private pages for buyers, suppliers, customs agents and forwarders, request page, three more languages.
 - **Safety:** Kill Switch, audit log, recovery of half-done work, warnings, rate limits, 7,000 automatic tests.

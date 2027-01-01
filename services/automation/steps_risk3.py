@@ -1266,3 +1266,103 @@ async def no_outreach(ctx: Ctx) -> None:
 
 
 _USED = (_approve, drive, finish_payouts, milestone, natural_gate, add_board)
+
+
+# ── cargo insurance (shared/orchestration/cargo_cover.py) ──────────────────
+
+_INSURER = "marine@insurer.invalid"
+
+
+async def _insurance(ctx: Ctx) -> dict[str, Any]:
+    return (await _deal(ctx)).insurance or {}
+
+
+@step(r"our shipments are insured through Redkik, which asks (\d+(?:\.\d+)?) % of the value")
+async def redkik_insures(ctx: Ctx, pct: str) -> None:
+    from services.insurance_sandbox import redkik
+    ctx.set_env("INSURANCE_PROVIDER", "redkik")
+    redkik.STATE.reset()
+    redkik.STATE.play["rate_pct"] = float(pct)
+
+
+@step(r"our shipments are declared to our insurer by e-mail")
+async def insurer_by_mail(ctx: Ctx) -> None:
+    from services.email_gateway import sender
+    from services.email_gateway.schemas import SendEmailResult, SendOutcome
+    ctx.set_env("INSURANCE_PROVIDER", "email")
+    ctx.set_env("INSURER_DECLARATION_EMAIL", _INSURER)
+    ctx.set_env("PORTLESS_MARINE_POLICY", "OMP-QA-1")
+    real = sender.send_email
+
+    async def delivered(req: Any) -> SendEmailResult:
+        """A connected mailbox: nothing leaves this process either way."""
+        await real(req)
+        ctx.extra.setdefault("insurer_mail", []).extend([req] if req.to_address == _INSURER else [])
+        return SendEmailResult(outcome=SendOutcome.SENT)
+    ctx.patch(sender, "send_email", delivered)
+
+
+@step(r"the goods of a CIF order are booked on a ship")
+async def cif_on_ship(ctx: Ctx) -> None:
+    await on_maersk(ctx)
+
+
+@step(r"the shipment is insured under a certificate from Redkik within the price of the order")
+async def insured_by_redkik(ctx: Ctx) -> None:
+    from services.insurance_sandbox import redkik
+    ins = await _insurance(ctx)
+    cover, paper = ins.get("cover") or {}, ins.get("declaration") or {}
+    assert cover.get("status") == "insured" and cover["premium_usd"] <= cover["limit_usd"], cover
+    assert paper["certificate_no"] == redkik.STATE.bookings[cover["booking_id"]]["reference"], paper
+    assert len(redkik.STATE.bookings) == 1, redkik.STATE.bookings
+
+
+@step(r"no cover is bought and the daily list asks about the price")
+async def cover_waits(ctx: Ctx) -> None:
+    from services.insurance_sandbox import redkik
+    from shared.orchestration import bill_of_lading
+    ctx.set_env("EXPORT_CERTS_REQUIRED", "true")
+    assert not redkik.STATE.bookings, redkik.STATE.bookings
+    papers = await bill_of_lading.open_papers(await _deal(ctx), _now())
+    assert any(p["paper"] == "insurance" and "allowed USD" in p["do"] for p in papers), papers
+
+
+@step(r"staff accept the insurer's price")
+async def accept_premium(ctx: Ctx) -> None:
+    cover = (await _insurance(ctx))["cover"]
+    await _ok(ctx, "POST", f"/deals/{_deal_id(ctx)}/insurance/arrange", {"max_premium_usd": cover["premium_usd"]})
+
+
+@step(r"the shipment is insured at the accepted price")
+async def insured_at_price(ctx: Ctx) -> None:
+    cover = (await _insurance(ctx))["cover"]
+    assert cover["status"] == "insured" and cover["premium_usd"] > cover["limit_usd"], cover
+
+
+@step(r"the insurer got one declaration with the sum insured and without the supplier")
+async def one_declaration(ctx: Ctx) -> None:
+    sent = ctx.extra.get("insurer_mail") or []
+    supplier = _party(await _deal(ctx), "supplier").legal_name
+    assert len(sent) == 1, [m.subject for m in sent]
+    assert "Sum insured: USD" in sent[0].body and "OMP-QA-1" in sent[0].body and supplier not in sent[0].body, sent[0].body
+
+
+@step(r"the original bill of lading waits for the insurance certificate")
+async def bill_waits(ctx: Ctx) -> None:
+    from shared.orchestration import bill_of_lading
+    ctx.set_env("EXPORT_CERTS_REQUIRED", "true")
+    wait = (await bill_of_lading.state(await _deal(ctx)))["wait_for"]
+    assert any("insurance certificate" in w for w in wait), wait
+
+
+@step(r'the insurer answers with certificate "([^"]+)"')
+async def insurer_answers(ctx: Ctx, number: str) -> None:
+    await mail(ctx, _INSURER, f"Re: {ctx.extra['insurer_mail'][0].subject}", f"Dear team,\nCertificate number: {number}\nRegards")
+
+
+@step(r'the certificate "([^"]+)" is on the order and the bill of lading no longer waits for it')
+async def bill_free(ctx: Ctx, number: str) -> None:
+    from shared.orchestration import bill_of_lading
+    assert ((await _insurance(ctx)).get("declaration") or {}).get("certificate_no") == number, await _insurance(ctx)
+    wait = (await bill_of_lading.state(await _deal(ctx)))["wait_for"]
+    assert not any("insurance certificate" in w for w in wait), wait

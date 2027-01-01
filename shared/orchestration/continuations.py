@@ -335,11 +335,14 @@ async def _issue_document(deal_id: str, doc_type: str, suffix: str = "", **field
 
 async def _issue_freight_documents(deal_id: str) -> None:
     """Freight booked: shipping instructions for the B/L, and the insurance
-    declaration when PortLess insures the cargo (CIF / CIP)."""
+    declaration when PortLess insures the cargo. The insurer is told first, so that
+    the declaration can print the certificate (cargo_cover.py)."""
+    from shared.orchestration import cargo_cover, cargo_insurance, landed_cost
     await _issue_document(deal_id, "SHIPPING_INSTRUCTIONS")
     from services.dealmaker.repository import get_repository as _dm_repo  # type: ignore[import]
     pi = await _dm_repo().get_pi_by_deal(deal_id)
-    if (getattr(pi, "incoterm", "") or "").upper() in ("CIF", "CIP"):
+    if pi is not None and landed_cost.term(pi.incoterm) in cargo_insurance.INSURED_BY_SELLER:
+        await _best_effort("FREIGHT_BOOKED→INSURANCE", deal_id, cargo_cover.arrange(deal_id))
         await _issue_document(deal_id, "INSURANCE_DECLARATION")
 
 

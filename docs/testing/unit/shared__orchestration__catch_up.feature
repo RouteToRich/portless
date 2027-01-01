@@ -38,9 +38,11 @@ Feature: shared/orchestration/catch_up — unit tests
       Given the world fixture
       And failed = lambda at: [_order(status='COMPLETED', qc_result='FAIL', qc_completed_at=at)]
       And world.orders = [_order(status='COMPLETED', qc_result='PASS', qc_completed_at=AGO, leg_id='L1')]
+      And world.deal, world.orders = (_deal(S.PO_ISSUED), [_order(status='BOOKED', superseded=True)])
       When for at in (NOW - timedelta(minutes=5), NOW - timedelta(days=3), NOW - 5 * HOUR)
       And world.deal = _deal(S.SUPPLIER_DISPATCH_READY)
       Then await catch_up.sweep(NOW) == 0
+      And await catch_up.fact_ahead(world.deal) is None
       And await catch_up.fact_ahead(world.deal) is None
       And not world.moved
 

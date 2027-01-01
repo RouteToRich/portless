@@ -134,6 +134,12 @@ async def _whatsapp() -> str:
     return await whatsapp.check()
 
 
+async def _redkik() -> str:
+    from shared.connectors.redkik import RedkikConnector
+    await RedkikConnector().sign_in()
+    return "Redkik accepted the keys"
+
+
 _APP_PASSWORD = "Google account > Security > App passwords"
 
 PROVIDERS: tuple[Provider, ...] = (
@@ -188,6 +194,12 @@ PROVIDERS: tuple[Provider, ...] = (
                      "you also put in WHATSAPP_VERIFY_TOKEN; then subscribe to \"messages\". Meta must approve the "
                      "message template order_update first (text in docs/operations/OPERATOR_GUIDE.md).",
         calls=("whatsapp",), optional=True),
+    Provider(
+        "redkik", "Redkik (cargo insurance)", "Each shipment is insured through the insurer's system and the certificate number arrives by itself.",
+        (("REDKIK_CLIENT_ID", "given by Redkik with the contract"), ("REDKIK_CLIENT_SECRET", "given by Redkik with the contract")), _redkik,
+        also=(("REDKIK_POLICY_CHECKED", "true, once Redkik confirmed in writing that an insurer licensed in India stands behind the policy"),),
+        webhook_note="Only with INSURANCE_PROVIDER=redkik. Without it shipments are declared by e-mail to your own insurer.",
+        optional=True),
 )
 _BY_ID = {p.id: p for p in PROVIDERS}
 _CALLERS = {name for p in PROVIDERS for name in p.calls}
@@ -333,7 +345,9 @@ async def with_proof(report: dict[str, Any]) -> dict[str, Any]:
     partners = {"escrow_provider": tuple(enabled_providers()), "payout_rail": ("payoneer",), "freight_provider": (freight,),
                 "qc_provider": tuple(enabled_qc_providers()), "customs": ("icegate",),
                 "carrier_tracking": ("carrier_tracking",), "smtp": ("mail_out",), "imap": ("mail_in",)}
-    only_simulator_off = {"qc_sandbox", "escrow_sandbox", "carrier_sandbox"}
+    only_simulator_off = {"qc_sandbox", "escrow_sandbox", "carrier_sandbox", "insurance_sandbox"}
+    if os.getenv("INSURANCE_PROVIDER", "").strip().lower() == "redkik":
+        partners["cargo_insurance"] = ("redkik",)
     checks = []
     for c in report.get("checks") or []:
         if c["status"] == "ok" and c["id"] in only_simulator_off:

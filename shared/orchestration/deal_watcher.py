@@ -700,6 +700,15 @@ async def sweep_stalled_deals(now: datetime | None = None, *, data_jobs: bool = 
     except Exception as exc:  # noqa: BLE001
         logger.error("DealWatcher: demurrage check failed: %s", exc)
 
+    # Shipments the insurer was not told about yet (cargo_cover.py).
+    try:
+        from shared.orchestration import cargo_cover
+        insured = await cargo_cover.sweep(deals)
+        if insured:
+            counts["shipments_insured"] = insured
+    except Exception as exc:  # noqa: BLE001
+        logger.error("DealWatcher: insurance check failed: %s", exc)
+
     # Buyer outreach follow-ups (MATCHING / NEGOTIATING deals waiting for a buyer).
     try:
         from shared.orchestration import outreach

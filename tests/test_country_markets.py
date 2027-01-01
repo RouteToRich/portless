@@ -366,7 +366,7 @@ def test_incoterm_wording_helpers():
     from shared.documents.render import icc_clause, incoterm_named
     assert incoterm_named("cif", "Jebel Ali") == "CIF Jebel Ali, Incoterms® 2020"
     assert incoterm_named(None, None, "port to be confirmed") == "FOB port to be confirmed, Incoterms® 2020"
-    assert icc_clause("CIF").endswith("(C)") and icc_clause("CIP").endswith("(A)") and icc_clause("FOB") is None
+    assert icc_clause("CIF").endswith("(A)") and icc_clause("DAP").endswith("(A)") and icc_clause("CIP").endswith("(A)") and icc_clause("FOB") is None
 
 
 # ---------------------------------------------------------------------------

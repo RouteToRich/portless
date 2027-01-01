@@ -47,6 +47,7 @@ _MUST_BE_BLANK = ("GMAIL_SENDER_ADDRESS", "GMAIL_APP_PASSWORD", "IMAP_USER", "IM
                   "TAZAPAY_API_KEY", "TAZAPAY_API_SECRET", "ESCROW_COM_API_KEY", "ESCROW_COM_EMAIL",
                   "ESCROW_SANDBOX_URL", "STRIPE_SECRET_KEY", "PAYONEER_CLIENT_ID",
                   "MAERSK_CONSUMER_KEY", "MAERSK_CLIENT_SECRET", "CARRIER_SANDBOX_URL",
+                  "REDKIK_CLIENT_ID", "REDKIK_CLIENT_SECRET", "INSURANCE_SANDBOX_URL", "INSURER_DECLARATION_EMAIL",
                   "SGS_API_KEY", "QIMA_API_KEY", "COGOPORT_API_KEY", "FREIGHTOS_API_KEY", "ICEGATE_API_KEY",
                   "QIMA_API_ACCESS_TOKEN", "QIMA_ACCOUNT", "QIMA_PASSWORD", "QIMA_PASSWORD_MD5",
                   "SGS_BOOKING_EMAIL", "BUREAU_VERITAS_BOOKING_EMAIL", "QC_SANDBOX_URL")
@@ -131,6 +132,8 @@ def worker_env(use_mongo: bool = True, *, live_apify: bool = False, view: bool =
         # Maersk booking / Track & Trace / eBL / VGM go to the carrier simulator.
         "CARRIER_SANDBOX_PROVIDERS": "maersk",
         "FREIGHT_PROVIDER": "maersk",
+        # Redkik quotes, sells and certifies cargo cover on the insurer simulator.
+        "INSURANCE_SANDBOX_PROVIDERS": "redkik",
         "MAERSK_CARRIER_SERVICE_CODE": "QA1",
     })
     if live_apify:

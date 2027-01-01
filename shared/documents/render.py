@@ -2,6 +2,7 @@
 first, then the shared layout (``shared/documents/templates``)."""
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,10 +29,14 @@ def incoterm_named(incoterm: str | None, place: str | None, fallback: str = "nam
 
 
 def icc_clause(incoterm: str | None) -> str | None:
-    """Cover the seller buys: Institute Cargo Clauses (C) — the minimum — under CIF, (A) — all risks,
-    as Incoterms® 2020 requires — under CIP; ``None`` when the seller does not insure."""
+    """Cover the seller buys, ``None`` when it does not insure: Institute Cargo Clauses (A), all risks.
+    Incoterms® 2020 ask for (A) under CIP and only for (C) under CIF; (C) does not pay for water, theft
+    or rough handling, so we give (A) there too. ``PORTLESS_MARINE_CLAUSES`` changes it for CIF only."""
     rule = (incoterm or "").upper().strip()
-    return {"CIF": "Institute Cargo Clauses (C)", "CIP": "Institute Cargo Clauses (A)"}.get(rule)
+    if rule not in ("CIF", "CIP", "DAP", "DPU", "DDP"):
+        return None
+    own = os.getenv("PORTLESS_MARINE_CLAUSES", "").strip() if rule == "CIF" else ""
+    return f"Institute Cargo Clauses {own or '(A)'}"
 
 def _below_thousand(n: int) -> str:
     words = []

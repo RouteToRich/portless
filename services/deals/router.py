@@ -2359,6 +2359,12 @@ class InsuranceDeclarationBody(BaseModel):
     certificate_no: str
     insurer: str | None = None
     sum_insured_usd: float | None = None
+    premium_usd: float | None = None
+
+
+class InsuranceArrangeBody(BaseModel):
+    max_premium_usd: float | None = Field(default=None, gt=0)
+    """Given by a person who accepts a price above what the order allowed."""
 
 
 class InsuranceClaimBody(BaseModel):
@@ -2463,9 +2469,46 @@ async def deal_cha_invoice(deal_id: str, body: ChaInvoiceBody, user: AuthUser = 
 
 @router.get("/{deal_id}/insurance")
 async def deal_insurance(deal_id: str, user: AuthUser = Depends(require_portless)) -> dict:
-    from shared.orchestration import cargo_insurance
+    from shared.orchestration import cargo_cover, cargo_insurance
     deal = await _org_deal(deal_id, user)
-    return {**(deal.insurance or {}), "overdue_claims": cargo_insurance.overdue(deal)}
+    return {**(deal.insurance or {}), "overdue_claims": cargo_insurance.overdue(deal), "arrangement": await cargo_cover.view(deal)}
+
+
+@router.post("/{deal_id}/insurance/arrange")
+async def insurance_arrange(deal_id: str, body: InsuranceArrangeBody, user: AuthUser = Depends(require_portless)) -> dict:
+    """Declare or insure the shipment now; with ``max_premium_usd`` a money approver accepts the price."""
+    from shared.audit_log import staff_relay
+    from shared.auth.roles import is_money_approver
+    from shared.orchestration import cargo_cover, kill_switch
+    await _org_deal(deal_id, user)
+    if body.max_premium_usd and not is_money_approver(getattr(user, "email", None)):
+        raise HTTPException(status_code=403, detail="Only a money approver accepts a price")
+    if await kill_switch.is_paused():
+        raise HTTPException(status_code=423, detail="The platform is paused")
+    if problem := cargo_cover.not_ready():
+        raise HTTPException(status_code=409, detail=problem)
+    cover = await cargo_cover.arrange(deal_id, by=_staff_name(user), again=True, max_premium_usd=body.max_premium_usd)
+    if cover is None:
+        raise HTTPException(status_code=409, detail="nothing to insure: no ship is booked, the buyer insures, or a certificate is recorded")
+    await staff_relay(user, "insurance.arranged", deal_id, status=cover.get("status"), premium_usd=cover.get("premium_usd"))
+    return cover
+
+
+@router.get("/{deal_id}/insurance/certificate")
+async def insurance_certificate(deal_id: str, user: AuthUser = Depends(require_portless)) -> Response:
+    """The certificate of a cover bought through the insurer's API."""
+    from shared.connectors.payments import ConnectorError
+    from shared.connectors.redkik import RedkikConnector
+    deal = await _org_deal(deal_id, user)
+    booking = ((deal.insurance or {}).get("cover") or {}).get("booking_id")
+    if not booking:
+        raise HTTPException(status_code=404, detail="this shipment was not insured through the API")
+    try:
+        data = await RedkikConnector().certificate(booking)
+    except ConnectorError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="insurance-{deal_id}.pdf"'})
 
 
 @router.post("/{deal_id}/insurance/declaration")
@@ -2475,7 +2518,8 @@ async def insurance_declaration(deal_id: str, body: InsuranceDeclarationBody,
     await _org_deal(deal_id, user)
     try:
         return await cargo_insurance.record_declaration(deal_id, certificate_no=body.certificate_no, insurer=body.insurer,
-                                                        sum_insured_usd=body.sum_insured_usd, by=_staff_name(user))
+                                                        sum_insured_usd=body.sum_insured_usd, by=_staff_name(user),
+                                                        premium_usd=body.premium_usd)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

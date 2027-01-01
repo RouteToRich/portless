@@ -2,7 +2,7 @@
 
 .PHONY: install dev up down gateway deals trade-min match-engine sourcing negotiator \
         dealmaker shield-link docugen escrow-guard hitl-approval exception-resolver \
-        email-gateway email-processor qc-sandbox escrow-sandbox carrier-sandbox
+        email-gateway email-processor qc-sandbox escrow-sandbox carrier-sandbox insurance-sandbox
 
 install:
 	pip install -r requirements.txt
@@ -71,3 +71,7 @@ escrow-sandbox:
 # Maersk Ocean Booking / Track & Trace / eBL / VGM simulator (tests and demos only; CARRIER_SANDBOX_URL=http://localhost:8016)
 carrier-sandbox:
 	uvicorn services.carrier_sandbox.main:app --reload --port 8016
+
+# Redkik cargo insurance simulator (tests and demos only; INSURANCE_SANDBOX_URL=http://localhost:8017)
+insurance-sandbox:
+	uvicorn services.insurance_sandbox.main:app --reload --port 8017

@@ -400,7 +400,20 @@ def evaluate() -> dict[str, Any]:
         ok_detail="no carrier on the simulator",
         fail_detail=f"CARRIER_SANDBOX_PROVIDERS={carrier_sandbox} — bookings go to the simulator, not the carrier",
     ))
-    from shared.orchestration import inspection_plan
+    from shared.orchestration import cargo_cover, inspection_plan
+    uninsured = cargo_cover.not_ready()
+    checks.append(_check(
+        "cargo_insurance", "operations", "The insurer is told about every shipment", uninsured is None, warn_only=True,
+        ok_detail="each shipment we insure is " + ("bought through Redkik" if cargo_cover.channel() == "redkik" else
+                                                   "declared by e-mail under our open policy"),
+        fail_detail=f"{uninsured}: until then a person declares each shipment, and the original bill of lading waits for the certificate",
+    ))
+    insurance_sandbox = os.getenv("INSURANCE_SANDBOX_PROVIDERS", "").strip() if integration_mode.sandbox() else ""
+    checks.append(_check(
+        "insurance_sandbox", "operations", "Insurer is real (no sandbox)", not insurance_sandbox, warn_only=not prod,
+        ok_detail="no insurer on the simulator",
+        fail_detail=f"INSURANCE_SANDBOX_PROVIDERS={insurance_sandbox}: covers are bought on the simulator, nothing is insured",
+    ))
     peo_offered = "PEO" in inspection_plan.default_types() or os.getenv("QC_OFFER_PEO", "true").lower() in ("1", "true", "yes")
     checks.append(_check(
         "qc_peo_service_type", "operations", "QIMA can book a pre-customs inspection (PEO)",

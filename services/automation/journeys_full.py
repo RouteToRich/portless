@@ -130,6 +130,9 @@ async def _payouts(deal_id: str) -> None:
 async def uc_full_flow() -> None:
     j.say(f"\n{'=' * 78}\n{S}: the whole positive flow, opportunity to cash, on every provider simulator\n{'=' * 78}")
     restore_registry = _sandbox_registry()
+    import os
+    insurer = os.environ.get("INSURANCE_PROVIDER")
+    os.environ["INSURANCE_PROVIDER"] = "redkik"  # the cover is bought on the insurer simulator
     from services.carrier_sandbox import main as carrier_sim
     from services.carrier_sandbox import maersk as maersk_sim
     from services.qc_sandbox import main as qc_sim
@@ -141,6 +144,7 @@ async def uc_full_flow() -> None:
     finally:
         await qima.aclose()
         restore_registry()
+        os.environ["INSURANCE_PROVIDER"] = insurer or ""
 
 
 async def _close_leftover_deals(hs_code: str) -> int:
@@ -431,6 +435,9 @@ async def _run(qima: httpx.AsyncClient, carrier_sim: Any, freight: Any) -> None:
             f"{getattr(tpo, 'provider', None)}; {await j.status(deal_id)}")
     if tpo is None:
         return
+    cover = ((await get_deal(deal_id)).insurance or {}).get("cover") or {}
+    j.check(S, "the shipment is insured with Redkik (simulator) before the ship leaves, within the price of the order",
+            cover.get("status") == "insured" and cover["premium_usd"] <= cover["limit_usd"], str(cover))
     await carrier_sim.control(f"/maersk/_sandbox/bookings/{tpo.ext_ref}/confirm")
     await freight.sync_deal(deal_id)
     await j.slow_settle()

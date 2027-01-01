@@ -124,6 +124,10 @@ Switch first (see `RUNBOOKS.md`).
 - **Customs agent and forwarders.** Each gets its own link in our e-mail. The agent enters the checklist, the Shipping Bill and the
   clearance; you approve the checklist before it files. Forwarders enter rates; after the inspection, "Take this quote" on the
   deal page asks that one to book.
+- **Cargo insurance** (deal page). When we sell CIF, CIP or to the buyer's door, PortLess tells your insurer about the shipment as
+  soon as the ship is booked and records the certificate number from the answer. The original bill of lading waits for it. If the
+  insurer asks more than the order was priced with, you see the price and decide. Setup and which insurer:
+  `docs/integrations/CARGO_INSURANCE.md`.
 - **Requests from buyers** (Prospects). Put the page address on your website, signature and business card. A company must confirm
   its mailbox first. A company whose checks are clear becomes a prospect by itself; the rest wait for "Start prospect" or "Refuse".
 - **Yearly agreement** (completed deal, Logistics tab). Quantity, rhythm, period and price rule; read the document, then Send. The

@@ -173,6 +173,14 @@ async def record(deal_id: str, kind: str, *, number: str | None, issued_on: str 
     return row
 
 
+async def forget(deal_id: str, kind: str) -> None:
+    """The paper no longer fits this shipment (the goods moved to another ship)."""
+    _memory[:] = [r for r in _memory if not (r["deal_id"] == deal_id and r["kind"] == kind)]
+    col = _collection()
+    if col is not None:
+        await col.delete_one({"_id": f"{deal_id}:{kind}"})
+
+
 async def recorded(deal_id: str) -> list[dict[str, Any]]:
     col = _collection()
     if col is None:

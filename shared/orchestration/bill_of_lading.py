@@ -3,7 +3,8 @@
 Whoever holds the original bill of lading can collect the goods. So it leaves us only when
 
 * the buyer's whole payment sits in escrow and is not disputed,
-* no compliance block is open, and
+* no compliance block is open,
+* an insurance certificate is recorded, when we insure the goods, and
 * the carrier has issued it,
 
 and it must be with the buyer before the ship arrives, or the container waits at the port on somebody's
@@ -46,7 +47,7 @@ def issued(order: Any | None) -> str | None:
 async def reasons_to_wait(deal: Any, order: Any | None) -> list[str]:
     """Why the buyer may not have it yet; empty when it may."""
     from services.escrow_guard.repository import get_repository  # type: ignore[import]
-    from shared.orchestration import compliance, kill_switch
+    from shared.orchestration import compliance, export_certs, kill_switch
     out = []
     if issued(order) is None:
         out.append("the carrier has not issued the bill of lading yet")
@@ -57,6 +58,8 @@ async def reasons_to_wait(deal: Any, order: Any | None) -> list[str]:
         out.append("the buyer has a dispute open")
     if await compliance.open_blocks(deal.deal_id):
         out.append("a compliance block is open")
+    if order is not None and export_certs.enabled() and "insurance" in (await export_certs.status(deal))["missing"]:
+        out.append("no insurance certificate is recorded, and we promised the buyer insured goods")
     if await kill_switch.is_paused():
         out.append("the platform is paused")
     return out
@@ -127,7 +130,7 @@ def _days_left(eta: Any, now: datetime) -> int | None:
 
 async def open_papers(deal: Any, now: datetime) -> list[dict[str, Any]]:
     """What is still to do for a ship at sea."""
-    from shared.orchestration import export_certs
+    from shared.orchestration import cargo_cover, export_certs
     order = await _freight(deal.deal_id)
     if order is None:
         return []
@@ -138,7 +141,7 @@ async def open_papers(deal: Any, now: datetime) -> list[dict[str, Any]]:
         why = "The ship has left and no insurance certificate is recorded." if order.last_milestone else \
             f"The ship leaves on {str(order.etd)[:10]}." if order.etd else "The goods are booked on a ship."
         out.append({"paper": "insurance", "ready": True, "title": "Tell the insurer about this shipment", "why": why,
-                    "do": "Declare it under your policy and record the certificate number on the deal page."})
+                    "do": cargo_cover.todo(deal) or "Declare it under your policy and record the certificate number on the deal page."})
     if not getattr(deal, "bl_handover", None) and (left is None or left <= _days_before()):
         wait = await reasons_to_wait(deal, order)
         if issued(order):

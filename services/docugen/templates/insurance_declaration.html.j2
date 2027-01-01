@@ -30,7 +30,7 @@
 
 <h2>Cover</h2>
 <ul class="checks">
-  <li>{% if cover_clauses %}Institute Cargo Clauses {{ cover_clauses }}{% else %}{{ icc_clause(incoterm) or "Institute Cargo Clauses (A)" }}{% endif %}, warehouse to warehouse</li>
+  <li>{{ icc_clause(incoterm) or "Institute Cargo Clauses (A)" }}, warehouse to warehouse</li>
   <li>Institute War and Strikes Clauses (Cargo)</li>
   <li>Sum insured {{ sum_insured | money(currency) }} — 110% of the {{ incoterm }} invoice value</li>
   <li>Claims payable at destination in {{ currency }}</li>

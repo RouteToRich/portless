@@ -119,7 +119,7 @@ async def test_ecgc_rating_suggests_a_tier_and_flags_open_deals(repo, published)
 def test_insurance_segments_per_incoterm():
     cif = cargo_insurance.segments("CIF", "FOB", marine_pct=0.5)
     assert [s["key"] for s in cif] == ["marine_insurance"] and cif[0]["pct_of_price"] == 0.55
-    assert "Cargo Clauses (C)" in cif[0]["note"]
+    assert "Cargo Clauses (A)" in cif[0]["note"]  # our choice: (C) does not pay for water or theft
     ddp = cargo_insurance.segments("DDP", "EXW", marine_pct=0.5)
     assert [s["key"] for s in ddp] == ["insurance_inland", "marine_insurance"] and "door" in ddp[1]["label"]
     assert "(A)" in cargo_insurance.segments("CIP", "FOB")[0]["note"]

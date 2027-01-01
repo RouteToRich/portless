@@ -52,7 +52,7 @@ Feature: shared/orchestration/daily_list — unit tests
     @unit @timer_and_partners @async
     Scenario: Licences that end are on todays list
       # tests/test_timer_and_partners.py::test_licences_that_end_are_on_todays_list
-      Given today = date.today()
+      Given today = daily_list.datetime.now(daily_list.timezone.utc).date()
       And for n, until in enumerate((today - timedelta(days=1), today + timedelta(days=10), today + timedelta(days=400), None)): await cha.put_agent(AGENT | {'firm': f'F…
       When items = {i.title: i for i in await daily_list._registrations(None, daily_list.datetime.now(daily_list.timezone.utc)) if i.path == '/partners'}
       Then set(items) == {'Customs agent F0', 'Customs agent F1', 'Customs agent F3'}

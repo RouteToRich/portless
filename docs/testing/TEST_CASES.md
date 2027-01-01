@@ -5371,6 +5371,37 @@ Feature: Cargo insurance declaration and claims
 ```
 
 ```gherkin
+@phase:export-desk @flow @money
+Feature: Every shipment we insure is insured before the ship leaves
+
+  Background:
+    Given I am "staff"
+
+  @TC-INS-007 @P1 @positive
+  Scenario: The cover is bought by itself while it costs what the order allowed
+    Given our shipments are insured through Redkik, which asks 0.3 % of the value
+    When the goods of a CIF order are booked on a ship
+    Then the shipment is insured under a certificate from Redkik within the price of the order
+
+  @TC-INS-008 @P1 @negative
+  Scenario: A dearer cover waits for a person
+    Given our shipments are insured through Redkik, which asks 3 % of the value
+    When the goods of a CIF order are booked on a ship
+    Then no cover is bought and the daily list asks about the price
+    When staff accept the insurer's price
+    Then the shipment is insured at the accepted price
+
+  @TC-INS-009 @P1 @positive
+  Scenario: Declared by e-mail, and the bill of lading waits for the certificate
+    Given our shipments are declared to our insurer by e-mail
+    When the goods of a CIF order are booked on a ship
+    Then the insurer got one declaration with the sum insured and without the supplier
+    And the original bill of lading waits for the insurance certificate
+    When the insurer answers with certificate "MC-2027-15"
+    Then the certificate "MC-2027-15" is on the order and the bill of lading no longer waits for it
+```
+
+```gherkin
 @phase:export-desk @flow @email
 Feature: Letter of intent and the broker-chain guard
 
