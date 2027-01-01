@@ -586,9 +586,8 @@ async def api_provider_reconciliation(run: bool = False, user: AuthUser = Depend
     """The books vs what Tazapay / Escrow.com / Payoneer report: the last daily run, or a new
     one with ``?run=true`` (read-only at the providers)."""
     from shared.orchestration import provider_reconciliation as pr
-    if run or pr.last_report() is None:
-        return await pr.run(alert=run)
-    return pr.last_report()
+    last = pr.last_report()
+    return await pr.run(alert=run) if run or last is None else last
 
 
 @router.get("/ledgers", response_model=list[DealLedger])

@@ -42,10 +42,11 @@ async def record(deal_id: str, amount_usd: float, *, period: str | None, ref: st
         raise ValueError("amount must be a number") from exc
     if amount <= 0:
         raise ValueError("amount must be above 0")
-    if not (ref or "").strip():
+    ref = (ref or "").strip()
+    if not ref:
         raise ValueError("the statement reference is required")
     row = {"interest_id": f"INT-{uuid4().hex[:10].upper()}", "deal_id": deal_id, "amount_usd": amount,
-           "period": period, "ref": ref.strip(), "belongs_to": belongs_to, "by": by,
+           "period": period, "ref": ref, "belongs_to": belongs_to, "by": by,
            "at": datetime.now(timezone.utc).isoformat()}
     col = _collection()
     if col is None:

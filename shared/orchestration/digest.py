@@ -157,8 +157,9 @@ async def build_digest(now: datetime | None = None) -> dict[str, Any]:
         for st in _OPEN_EXCEPTIONS:
             try:
                 recs = await _er_repo().list_by_status(ExceptionStatus(st))
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 recs = []
+                out["warnings"].append(f"{st} exceptions unavailable: {exc}")
             if recs:
                 counts[st] = len(recs)
             items += [{"exception_id": r.exception_id, "deal_id": r.deal_id, "status": st,

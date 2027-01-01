@@ -1417,6 +1417,15 @@ _MILESTONE_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+# "Not delivered", "undelivered", "to be delivered", "expected arrival": nothing has happened yet.
+_NOT_YET = re.compile(r"(?:\bun|\bnot (?:yet )?(?:been )?|n['\u2019]t (?:yet )?(?:been )?(?:be )?|\b(?:to|will|cannot|could not|can not) (?:not )?be "
+                      r"|\b(?:estimated|expected|scheduled|planned|attempted|failed|awaiting|before|until) (?:to be )?)$")
+
+
+def _happened(text: str, word: str) -> bool:
+    return any(not _NOT_YET.search(text[:m.start()]) for m in re.finditer(re.escape(word), text))
+
+
 def carrier_milestone(raw_status: Any) -> str | None:
     """Normalise a carrier's free-text event into the shield-link milestone
     vocabulary (DEPARTED / IN_TRANSIT / ARRIVED / CLEARED / DELIVERED)."""
@@ -1427,7 +1436,7 @@ def carrier_milestone(raw_status: Any) -> str | None:
     if upper in ("DEPARTED", "IN_TRANSIT", "ARRIVED", "CLEARED", "DELIVERED"):
         return upper
     for milestone, words in _MILESTONE_WORDS:
-        if any(w in text for w in words):
+        if any(_happened(text, w) for w in words):
             return milestone
     return None
 

@@ -186,7 +186,8 @@ def volume(lines: list[OrderLine]) -> float | None:
     """Cubic metres of the whole list, when the catalogue knows every product."""
     from shared import catalogue
     parts = [getattr(catalogue.line_for(x.hs_code), "m3_per_mt", None) for x in lines]
-    return round(sum(x.quantity_mt * m for x, m in zip(lines, parts)), 2) if lines and all(parts) else None
+    known = [m for m in parts if m]
+    return round(sum(x.quantity_mt * m for x, m in zip(lines, known)), 2) if lines and len(known) == len(lines) else None
 
 
 def freight_per_mt(market: str | None, lines: list[OrderLine]) -> float:
@@ -330,7 +331,8 @@ def read_list(text: str) -> list[dict[str, Any]]:
 def own_lines(body: str) -> str:
     """The reply without the quoted mail below it, line breaks kept (a price list needs them)."""
     from agents.negotiation_agent.guards import _new_reply_text  # type: ignore[import]
-    room, kept = len(_new_reply_text(body)), []
+    room = len(_new_reply_text(body))
+    kept: list[str] = []
     for line in body.splitlines():
         if len(" ".join(" ".join([*kept, line]).split())) > room:
             break
@@ -373,9 +375,9 @@ async def take_reply(deal_id: str, side: str, text: str) -> float | None:
     negotiation goes on with their average. None: a person reads it."""
     from services.deals.repository import get_repository as deals  # type: ignore[import]
     deal = await deals().get(deal_id)
-    lines = lines_of(deal)
+    lines = lines_of(deal) if deal is not None else []
     prices = match_reply(lines, text) if lines else None
-    if not prices:
+    if deal is None or not prices:
         return None
     if any(not 0.5 <= prices[x.line_no] / getattr(x, f"{side}_price") <= 2 for x in lines):
         return None  # a figure this far off is a misreading

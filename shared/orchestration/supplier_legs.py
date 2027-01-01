@@ -189,8 +189,7 @@ async def migrate(deal: Any) -> list[Any]:
 async def migrate_all(limit: int = 100_000) -> dict[str, int]:
     from services.deals.repository import get_repository  # type: ignore[import]
     counts = {"migrated": 0, "skipped": 0}
-    for deal in await get_repository().list_all(limit=limit) if hasattr(get_repository(), "list_all") else \
-            await get_repository().list_active(limit=limit):
+    for deal in await get_repository().list_active(limit=limit):
         if getattr(deal, "supplier_legs", None) or derived_leg(deal) is None:
             counts["skipped"] += 1
             continue

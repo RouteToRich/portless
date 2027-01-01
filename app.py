@@ -35,6 +35,10 @@ from typing import AsyncIterator
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from shared import test_system
+
+test_system.prepare()  # before any module reads its settings
+
 from shared.config import settings
 from shared.auth.dependencies import AuthUser, require_portless
 from shared.auth.middleware import AuthMiddleware
@@ -488,7 +492,8 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["meta"])
     async def health() -> dict[str, str]:
         commit = os.getenv("VERCEL_GIT_COMMIT_SHA", "").strip()
-        return {"status": "ok", "service": "portless-combined", **({"commit": commit} if commit else {})}
+        return {"status": "ok", "service": "portless-combined", **({"commit": commit} if commit else {}),
+                **({"test_system": "true"} if test_system.on() else {})}
 
     @app.get("/health/readiness", tags=["meta"])
     async def readiness() -> dict:

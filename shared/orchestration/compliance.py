@@ -778,7 +778,8 @@ async def check_prices(deal, *, buyer_price: float | None, supplier_price: float
     try:
         from shared import pricebook
         priors = await pricebook.public_priors(deal.hs_code, deal.market)
-        for side, price in (("buyer", buyer_price), ("supplier", supplier_price)):
+        sides: tuple[tuple[Literal["buyer", "supplier"], float | None], ...] = (("buyer", buyer_price), ("supplier", supplier_price))
+        for side, price in sides:
             if not price or price <= 0:
                 continue
             obs = [o for o in await pricebook.observations(deal.hs_code, side) if o.deal_id != deal.deal_id]

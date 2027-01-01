@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import directory, relationships
+from .company_relations import KINDS, new_products
 from .schemas import CounterpartyRecord
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,10 @@ def next_actions(rec: CounterpartyRecord, rows: list[dict], open_prospects: list
                      "opportunity_id": rec.open_opportunity_ids[0]})
     if not blocked and (rec.validation is None or rec.validation.status == "unverified"):
         acts.append({"kind": "check", "label": "Run the counterparty check (sanctions, e-mail, GST / IEC)"})
+    for r in new_products(rec)[:2] if not blocked else ():
+        acts.append({"kind": "also_deals_in", "hs_code": r["hs_code"], "label": (
+            f"Also {KINDS[r['kind']]} {r['what']} (its own words, {r['at'][:10]}): "
+            + ("scan this product for its country" if rec.role == "buyer" else "start a prospect with it as the supplier"))})
     if not rec.email and not rec.phone:
         acts.append({"kind": "find_contact", "label": "No contact yet — find one (contact finder) or add it by hand"})
     if rel.get("stage") == "replied" and rec.role == "buyer":

@@ -507,6 +507,7 @@ async def _price(hold: EscrowHoldRecord, item: MoneyBack) -> tuple[float, float]
     from services.dealmaker.repository import get_repository as orders  # type: ignore[import]
     pi = await orders().get_pi_by_deal(hold.deal_id)
     po = await orders().get_po_by_deal(hold.deal_id)
+    assert pi is not None, "an escrow is only opened for an invoice"
     qty = item.quantity_mt or 0.0
     return round(pi.agreed_price * qty, 2), round(getattr(po, "agreed_price", 0.0) * qty, 2)
 

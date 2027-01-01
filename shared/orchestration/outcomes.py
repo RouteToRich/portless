@@ -159,7 +159,11 @@ async def all_outcomes(*, kind: str | None = None, deal_id: str | None = None, l
     for o in _memory.values():
         if (kind is None or o.kind == kind) and (deal_id is None or o.deal_id == deal_id):
             rows.setdefault(o.outcome_id, o)
-    return sorted(rows.values(), key=lambda o: o.proposed_at, reverse=True)
+    return sorted(rows.values(), key=lambda o: _aware(o.proposed_at), reverse=True)
+
+
+def _aware(at: datetime) -> datetime:
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)  # Mongo answers without a zone
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +418,7 @@ def autonomy_evidence(rows: list[Outcome], *, threshold: float = 0.45) -> dict[s
     if len(resolved) < calibration_min():
         why.append(f"{len(resolved)} of {calibration_min()} matches resolved (signed or failed)")
     if not why:
-        ece = table["ece"] or 1.0
+        ece = 1.0 if table["ece"] is None else table["ece"]  # 0.0 is a perfect prediction
         if agreement and agreement >= 0.97 and sign_high and sign_high >= 0.7 and ece <= 0.08 and len(decided) >= 60:
             level = "L2"
             why.append("operators approve ≥97 % of proposals, ≥70 % of them sign, calibration error ≤8 %")

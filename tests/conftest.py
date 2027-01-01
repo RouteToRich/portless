@@ -89,6 +89,7 @@ os.environ["REGISTRATIONS_REQUIRED"] = "false"  # PortLess registrations before 
 os.environ["COUNTRY_PROFILE_REQUIRED"] = "false"  # outreach waits for a country profile: tests/test_country_markets.py
 os.environ["REGULATORY_WATCH_ENABLED"] = "false"  # no DGFT / CBIC fetch from the suite: tests/test_country_markets.py
 os.environ["QUESTION_AGENT_ENABLED"] = "false"  # questions answered from deal facts: tests/test_country_markets.py
+os.environ["RELATIONS_ENABLED"] = "false"  # replies read for what a company deals in: tests/test_company_relations.py
 os.environ["FX_PEGS_ENABLED"] = "false"  # Gulf USD pegs as reference rates: tests/test_trade_ops_batch.py
 os.environ["CONTAINER_SURVEY_REQUIRED"] = "false"  # empty-container survey before stuffing: tests/test_trade_ops_batch.py
 os.environ["DATA_JOBS_ENABLED"] = "false"  # courier / mission watcher jobs: tests/test_trade_ops_batch.py

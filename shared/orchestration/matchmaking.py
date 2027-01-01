@@ -61,6 +61,18 @@ _ACCEPT = re.compile(r"\b(accept(?:ed|able)?|agree(?:d)?|go ahead|we confirm|con
                      re.IGNORECASE)
 
 
+def accepts(text: str | None) -> bool:
+    """Pure: one sentence of the reply accepts, without a "not" and without a condition. "Your price is not
+    acceptable" and "we agree if pallets are included" are no acceptance: the offer stays open."""
+    from agents.negotiation_agent.guards import _NEGATION_PATTERN, _NON_COMMITTAL_PATTERN  # type: ignore[import]
+    from shared.prompt_injection import looks_like_injection
+    if looks_like_injection(text):
+        return False
+    said = (text or "").replace("’", "'")
+    return any(_ACCEPT.search(s) and not _NEGATION_PATTERN.search(s) and not _NON_COMMITTAL_PATTERN.search(s)
+               for s in re.split(r"[.;!?\n]+", said))
+
+
 def enabled() -> bool:
     return os.getenv("MATCHMAKING_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
@@ -1039,10 +1051,10 @@ async def handle_buyer_reply(deal: Any, cand: Any, from_address: str, body: str,
         if price:
             io = io.model_copy(update={"response": "countered", "responded_at": now})
             merged["target_price_basis"] = "counter"
-            merged.setdefault("target_price_incoterm", io.incoterm)
+            merged["target_price_incoterm"] = merged.get("target_price_incoterm") or io.incoterm
         elif verdict == "declined":
             io = io.model_copy(update={"response": "declined", "responded_at": now})
-        elif _ACCEPT.search(new_text):
+        elif accepts(new_text):
             io = io.model_copy(update={"response": "accepted", "responded_at": now})
             merged["target_price_usd_per_mt"] = io.price_low_usd_per_mt
             merged["target_price_incoterm"] = io.incoterm

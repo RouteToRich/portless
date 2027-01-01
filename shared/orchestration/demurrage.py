@@ -103,6 +103,11 @@ def assess(tpo: Any, country: str | None, now: datetime) -> list[dict[str, Any]]
     return rows
 
 
+def country_of(deal: Any) -> str | None:
+    """The country whose free days count: where the container is delivered."""
+    return getattr(deal, "destination_country", None) or getattr(deal, "market", None)
+
+
 async def _freight_orders(deal_id: str) -> list[Any]:
     try:
         from services.shield_link.repository import get_repository  # type: ignore[import]
@@ -130,8 +135,7 @@ async def sweep(deals: list[Any], now: datetime | None = None, *, send=None, not
         st = str(getattr(deal.status, "value", deal.status))
         if st not in ("IN_TRANSIT", "CLEARED"):
             continue
-        country = getattr(deal, "destination_country", None) or getattr(deal, "market", None)
-        res = await status(deal.deal_id, country, now)
+        res = await status(deal.deal_id, country_of(deal), now)
         for row in res["attention"]:
             key = (deal.deal_id, row["kind"], row["stage"])
             if key in _sent:

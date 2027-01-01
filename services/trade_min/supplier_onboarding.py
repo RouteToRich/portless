@@ -61,7 +61,7 @@ async def _store_file(record_id: str, filename: str, content: bytes, mime: str) 
     from pathlib import Path
     folder = Path(tempfile.gettempdir()) / "portless-docs" / "suppliers" / record_id.replace(":", "_")
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / filename
+    path = folder / (Path(filename.replace("\\", "/")).name or "document")  # never a path of the sender's choice
     path.write_bytes(content)
     logger.warning("SupplierOnboarding: %s stored on local disk (%s) — set up Google Drive", filename, path)
     return {"storage": "local", "path": str(path)}
@@ -110,10 +110,13 @@ async def bank_verified_for_deal(deal: Any) -> bool | None:
     """True / False for the deal's supplier; None when its directory record is unknown."""
     supplier = next((p for p in getattr(deal, "parties", None) or []
                      if str(getattr(getattr(p, "role", ""), "value", getattr(p, "role", ""))).lower() == "supplier"), None)
-    if supplier is None:
-        return None
+    return await bank_verified_for(supplier) if supplier is not None else None
+
+
+async def bank_verified_for(supplier: Any) -> bool | None:
+    """The same for one supplier: a deal party, or one of several suppliers of an order."""
     from . import product_facts
-    rec = await product_facts.find_record("supplier", name=getattr(supplier, "legal_name", None),
+    rec = await product_facts.find_record("supplier", name=getattr(supplier, "legal_name", None) or getattr(supplier, "company_name", None),
                                           website=getattr(supplier, "website", None),
                                           email=getattr(supplier, "email", None))
     if rec is None:

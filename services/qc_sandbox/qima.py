@@ -58,7 +58,7 @@ STATUS_TEXT = {"20": "WAITING_FOR_VALIDATION", "30": "VALIDATED", "60": "COMPLET
 SERVICE_TYPES = {"1": "PSI", "2": "DUPRO", "3": "IPC", "4": "CLC", "5": "PEO"}
 # 1-4 are QIMA's documented booking ids; "5" = PEO is the simulator's stand-in
 # (QIMA lists "peo" only as a search alias — the real id is per account).
-_ALIAS_TO_TYPE = {"psi": "1", "dupro": "2", "ipc": "3", "clc": "4"}
+_ALIAS_TO_TYPE = {"psi": "1", "dupro": "2", "ipc": "3", "clc": "4", "peo": "5"}
 _DEFAULT_SEARCH = "psi,ipc,dupro,clc,pm,peo,sr,fpsi,sc"
 
 

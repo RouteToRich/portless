@@ -109,7 +109,8 @@ class MongoDocuGenRepository:
         return load(DocumentRecord, d)
 
     async def list_by_deal(self, deal_id: str) -> list[DocumentRecord]:
-        cursor = self._col.find({"deal_id": deal_id}, sort=[("created_at", -1)])
+        # Oldest first, like the in-memory store: callers take the last one as the paper in force.
+        cursor = self._col.find({"deal_id": deal_id}, sort=[("created_at", 1), ("_id", 1)])
         results = []
         async for d in cursor:
             d.pop("_id", None)

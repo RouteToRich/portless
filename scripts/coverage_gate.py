@@ -5,7 +5,7 @@ module). Reads coverage.py's JSON report:
   python scripts/coverage_gate.py coverage.json
 
 ``OVERALL_MIN``, ``MONEY_MIN`` and ``FULL`` are ratchets: set just under today's numbers so the build fails
-when coverage drops, raised as tests are added (target: 95 % overall, 100 % on the money modules).
+when coverage drops, raised as tests are added (2027-01-01: 97 % overall; 100 % on the money modules).
 Exit 0 when every floor holds, 1 otherwise (each miss printed).
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import sys
 
-OVERALL_MIN = 91.5
+OVERALL_MIN = 96.0
 """Line + branch coverage of the product code (services/automation excluded — a test runner)."""
 
 MONEY_MIN: dict[str, float] = {

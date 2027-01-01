@@ -1176,7 +1176,7 @@ async def poll_tracking(deal_id: str) -> dict[str, Any]:
     Never raises: a tracking failure must not break the watcher sweep."""
     repo = get_repository()
     orders = await repo.list_by_deal(deal_id)
-    tpo = next((o for o in orders if o.order_type == "FREIGHT" and o.status != "FAILED"), None)
+    tpo = next((o for o in reversed(orders) if o.order_type == "FREIGHT" and o.status not in ("FAILED", "CANCELLED")), None)
     if tpo is None:
         return {"status": "no_booking", "deal_id": deal_id}
     if not (tpo.container_number or tpo.ext_ref):

@@ -1187,6 +1187,19 @@ async def only_l0(ctx: Ctx) -> None:
     assert all(g.autonomy_level == "L0" for g in await _gates(ctx)), [(g.action, g.autonomy_level) for g in await _gates(ctx)]
 
 
+@step(r'the supplier wrote "([^"]+)", read as "([^"]+)" "([^"]+)"')
+async def own_words(ctx: Ctx, text: str, kind: str, what: str) -> None:
+    """What the model reads from a reply; the catalogue runs without one, so its answer is given here."""
+    from datetime import datetime, timezone
+
+    from services.trade_min import company_relations as cr
+    from services.trade_min import directory
+    found = cr.checked({"relations": [{"kind": kind, "what": what, "sentence": text}]}, text)
+    assert found, "the sentence does not carry this relation"
+    rec = await _mill(ctx)
+    await (await directory.get_directory()).set_contact_preference(rec.id, cr.merged(rec, found, source="e-mail", at=datetime.now(timezone.utc)))
+
+
 @step(r'a local supplier with GSTIN "([^"]+)" exists')
 async def gstin_exists(ctx: Ctx, gstin: str) -> None:
     registry(ctx)

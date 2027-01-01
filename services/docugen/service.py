@@ -36,7 +36,7 @@ from uuid import uuid4
 
 from shared.bus import get_publisher
 from shared.documents.countries import country_name
-from shared.documents.facts import deal_facts
+from shared.documents.facts import deal_facts, supplier_route
 from shared.documents.render import environment as document_environment, render_document
 from shared.connectors.google_drive import GoogleDriveError, get_connector as get_drive_connector
 from shared.domain.enums import DocumentType
@@ -468,13 +468,13 @@ async def _inspection_order(req: GenerateDocumentRequest, f: dict, c: dict) -> S
 
 async def _shipping_instructions(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     freight = f["freight"]
-    route = getattr(getattr(f["session"], "cost_sheet", None), "supplier_route", None)
+    route = supplier_route(f["session"])
     cargo = _cargo(f, req)
     c.update(cbm=cargo["cbm"], cbm_source=cargo["cbm_source"], gross_weight_mt=cargo["gross_mt"],
              packages=c.get("packages") or cargo["packages"])
     c.update(rows=_rows(f, req), freight_provider=(getattr(freight, "provider", None) or "").title() or None,
              booking_ref=getattr(freight, "ext_ref", None),
-             place_of_receipt=getattr(route, "city", None) or getattr(route, "state", None) or c["supplier"].get("address"),
+             place_of_receipt=getattr(route, "city", None) or c["supplier"].get("address") or getattr(route, "state", None),
              bl_release="Telex / express release on the shipper's written instruction, after the buyer's escrow milestone")
     return c, ("address",), {"consignee address": c["buyer"]["address"], "port of discharge": c["port_of_destination"],
                              "container number (inspector's loading record)": c["containers"]}
@@ -482,7 +482,7 @@ async def _shipping_instructions(req: GenerateDocumentRequest, f: dict, c: dict)
 
 async def _insurance(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     import os
-    route = getattr(getattr(f["session"], "cost_sheet", None), "supplier_route", None)
+    route = supplier_route(f["session"])
     from shared.orchestration import cargo_insurance
     c.update(insurance_certificate=cargo_insurance.certificate_no(f["deal"]))
     declared = (getattr(f["deal"], "insurance", None) or {}).get("declaration") or {}
@@ -497,9 +497,9 @@ async def _acceptance(req: GenerateDocumentRequest, f: dict, c: dict) -> Spec:
     hold = f["hold"]
     final = next((t for t in (getattr(hold, "tranches", None) or []) if t.trigger == "ACCEPTED"), None)
     basis = req.acceptance_basis or "buyer_accepted"
-    c.update(basis=basis, delivered_at=getattr(f["freight"], "delivered_at", None) or getattr(hold, "delivery_confirmed_at", None) or getattr(hold, "inspection_window_opened_at", None),
+    c.update(basis=basis, delivered_at=getattr(f["freight"], "delivered_at", None) or getattr(hold, "delivery_confirmed_at", None) or getattr(hold, "inspection_opened_at", None),
              accepted_at=getattr(final, "released_at", None) or getattr(hold, "buyer_accepted_at", None) or date.today(),
-             acceptance_ref=getattr(hold, "accepted_by", None), acceptance_hours=int(eg.inspection_window_hours),
+             acceptance_hours=int(eg.inspection_window_hours),
              final_pct=getattr(final, "pct", 0.0), final_amount=getattr(final, "amount", None) or (getattr(hold, "amount", 0.0) * getattr(final, "pct", 0.0)))
     return c, (), {}
 

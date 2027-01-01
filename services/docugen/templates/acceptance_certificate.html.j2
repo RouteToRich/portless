@@ -27,7 +27,7 @@
 
 <h2>Acceptance</h2>
 {% if basis == "buyer_accepted" %}
-<p>The buyer confirmed in writing that the goods were received and are accepted.{% if acceptance_ref %} Reference: <span class="mono">{{ acceptance_ref }}</span>.{% endif %}</p>
+<p>The buyer confirmed in writing that the goods were received and are accepted.</p>
 {% else %}
 <p>The goods were delivered on {{ delivered_at | date }}. No claim was raised within the {{ acceptance_hours // 24 }}-day acceptance window, so under the Sales Contract the goods are deemed accepted.</p>
 {% endif %}

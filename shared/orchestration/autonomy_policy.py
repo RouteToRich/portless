@@ -48,7 +48,7 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ class ActionClass:
     follows_deal_profile: bool = False
     money_moving: bool = False
     default_timeout_seconds: int = _DAY
-    default_on_timeout: str = "REJECT"
+    default_on_timeout: Literal["APPROVE", "REJECT"] = "REJECT"
 
 
 @dataclass
@@ -79,7 +79,7 @@ class GateSpec:
     action: str
     level: str
     timeout_seconds: int
-    default_on_timeout: str
+    default_on_timeout: Literal["APPROVE", "REJECT"]
     source: str
     auto_approve_below_usd: float | None = None
     threshold_applied: bool = False
@@ -269,11 +269,11 @@ def _norm(level: Any) -> str | None:
     return value if value in _LEVEL_RANK else None
 
 
-def _norm_on_timeout(value: Any) -> str | None:
+def _norm_on_timeout(value: Any) -> Literal["APPROVE", "REJECT"] | None:
     if value is None:
         return None
     v = str(value).strip().upper()
-    return v if v in _ON_TIMEOUT else None
+    return "APPROVE" if v == "APPROVE" else "REJECT" if v == "REJECT" else None
 
 
 def _norm_seconds(value: Any) -> int | None:
@@ -371,7 +371,7 @@ def timeout_seconds(action: str) -> int:
     )
 
 
-def default_on_timeout(action: str) -> str:
+def default_on_timeout(action: str) -> Literal["APPROVE", "REJECT"]:
     cls = _BY_ACTION.get(action)
     return (
         _norm_on_timeout(_ov(action, "default_on_timeout"))

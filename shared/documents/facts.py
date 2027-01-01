@@ -48,6 +48,15 @@ async def _try(label: str, make: Any) -> Any:
         return None
 
 
+def supplier_route(session: Any) -> Any:
+    """The supplier's road to the port; the session keeps its cost sheet as a plain dict."""
+    sheet = getattr(session, "cost_sheet", None)
+    if isinstance(sheet, dict):
+        from shared.orchestration.trade_costs import SupplierRoute
+        return SupplierRoute.model_validate(sheet.get("supplier_route") or {})
+    return getattr(sheet, "supplier_route", None)
+
+
 async def deal_facts(deal_id: str, deal: Any | None = None) -> dict[str, Any]:
     from services.dealmaker.repository import get_repository as dm_repo
     from services.escrow_guard.repository import get_repository as eg_repo
@@ -75,8 +84,7 @@ async def deal_facts(deal_id: str, deal: Any | None = None) -> dict[str, Any]:
         session = await neg_repo().get_session_by_deal(deal_id)
     except Exception as exc:  # noqa: BLE001
         logger.debug("DocumentFacts: negotiation unavailable: %s", exc)
-    sheet = getattr(session, "cost_sheet", None)
-    route_port = getattr(getattr(sheet, "supplier_route", None), "port", None)
+    route_port = getattr(supplier_route(session), "port", None)
 
     quantity = (getattr(pi, "quantity_mt", None) or getattr(deal, "quantity_mt", None)
                 or getattr(session, "quantity_mt", None) or 0.0)

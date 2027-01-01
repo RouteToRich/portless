@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from . import money_back as mb, service as svc
@@ -28,7 +28,7 @@ from .schemas import EscrowHoldRecord, MoneyBack, RefundRequest
 
 logger = logging.getLogger(__name__)
 
-KIND = "failed_goods"
+KIND: Literal["failed_goods"] = "failed_goods"
 CHOICES = ("lower_price", "other_supplier", "cancel")
 REMIND_DAYS, ANSWER_DAYS = 4, 7
 _CUT_OFF = timedelta(minutes=15)
@@ -250,6 +250,7 @@ async def _replace(hold: EscrowHoldRecord, item: MoneyBack) -> bool:
         await chargebacks.close(deal_id, "the order with this supplier ended")
         await compliance.forget_loading(deal_id)
     pi = await orders().get_pi_by_deal(deal_id)
+    assert pi is not None, "an escrow is only opened for an invoice"
     return await sc.restart(deal, item.money_back_id, agreed_price=pi.agreed_price, quantity_mt=pi.quantity_mt,
                             note=item.reason) != "exhausted"
 

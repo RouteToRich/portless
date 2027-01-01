@@ -112,7 +112,7 @@ async def ready(deal_id: str, day: str, *, by: str) -> dict[str, Any]:
     if chargebacks.reinspection_charged():
         await chargebacks.record(deal_id, "reinspection", await chargebacks.reinspection_cost(deal_id, order), ref=order.tpo_id,
                                  reason="extra inspection during production after the goods failed the first one")
-    rec = await sc.get(deal_id)
+    rec = await sc.must_get(deal_id)
     rec.rework_status = "booked"
     await sc._save(rec)
     logger.info("Rework: extra inspection %s of deal %s on %s (%s)", order.tpo_id, deal_id, order.inspection_date, by)
@@ -124,7 +124,7 @@ async def passed(deal_id: str) -> bool:
     """The corrected goods passed: on to the final inspection."""
     from shared.orchestration import supplier_commitment as sc
     rec = await sc.get(deal_id)
-    if not is_open(rec):
+    if rec is None or not is_open(rec):
         return False
     rec.rework_status = "passed"
     await sc._save(rec)
@@ -139,7 +139,7 @@ async def _book_final(deal_id: str) -> None:
     if str(getattr(deal.status, "value", deal.status)) == "PO_ISSUED":  # the final one had never been booked
         await sc.book_qc_when_ready(deal_id)
         return
-    rec = await sc.get(deal_id)
+    rec = await sc.must_get(deal_id)
     day = qc_schedule.to_date(rec.qc_ready_date)
     if day is not None and day < qc_schedule.earliest_inspection_date():
         day = None  # the correction took longer than the date given before it
@@ -151,7 +151,7 @@ async def missed(deal_id: str, tpo_id: str, day: str | None) -> dict[str, Any] |
     from services.deals.service import get_deal  # type: ignore[import]
     from shared.orchestration import supplier_commitment as sc
     rec = await sc.get(deal_id)
-    if getattr(rec, "rework_status", None) != "booked":
+    if rec is None or rec.rework_status != "booked":
         return None
     rec.rework_status, rec.rework_tpo, rec.rework_date, rec.rework_at = "awaiting", tpo_id, None, sc._now()
     await sc._save(rec)
@@ -165,7 +165,9 @@ async def sweep(deal: Any, now: datetime, counts: dict[str, int]) -> bool:
     """True while the order waits here for the supplier or a person."""
     from shared.orchestration import deal_watcher as dw, supplier_commitment as sc
     rec = await sc.get(deal.deal_id)
-    status = getattr(rec, "rework_status", None)
+    if rec is None:
+        return False
+    status = rec.rework_status
     if status == "passed" and rec.qc_ready_status != "awaiting":
         final = await _inspections(deal.deal_id, "PSI")
         if final and all(o.status in ("CANCELLED", "FAILED") and not o.qc_result for o in final):

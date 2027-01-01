@@ -648,8 +648,6 @@ async def _create_and_gate_email(
     )
     await get_email_repository().save(record)
     safety_flags, leaks = await _draft_safety(session, party, to_address, body)
-    if str(getattr(session, "logistics_incoterm", "") or "").upper() == "DDP" and "ddp_requested" not in safety_flags:
-        safety_flags = [*safety_flags, "ddp_requested"]
 
     try:
         from services.hitl_approval.service import create_approval  # type: ignore[import]

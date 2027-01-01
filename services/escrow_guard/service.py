@@ -81,10 +81,11 @@ from .schemas import (
     ReleaseTrancheRequest,
     TrancheInput,
     TrancheSpec,
+    TrancheTrigger,
 )
 
 # Default staged-release schedule (pcts sum to 1.0). See target spec §4.1.
-DEFAULT_TRANCHES: list[tuple[str, str, float]] = [
+DEFAULT_TRANCHES: list[tuple[str, TrancheTrigger, float]] = [
     ("T1", "PO_ISSUED", 0.30),  # production advance
     ("T2", "QC_PASSED", 0.40),  # quality cleared (buyer-opted QC team CRF)
     ("T3", "CLEARED", 0.20),    # exported (BL + customs LEO)
@@ -372,7 +373,7 @@ async def handle_escrow_funded_webhook(
     raw_body: bytes,
     *,
     require_signature: bool = False,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Process escrow-funded webhook from payment provider.
 
     Verifies signature, transitions deal → ESCROW_FUNDED, emits escrow.funded.
@@ -773,7 +774,7 @@ async def _assert_payout_room(hold: EscrowHoldRecord, amount: float, total_owed:
             "payouts <= supplier owed",
         )
     retained = _retained_until_acceptance(hold, owed)
-    if retained and completed + pending + amount > owed - retained + _FUNDING_TOLERANCE:
+    if owed is not None and retained and completed + pending + amount > owed - retained + _FUNDING_TOLERANCE:
         raise InvalidDealState(
             deal_id,
             f"payout {amount:.2f} reaches the {retained:.2f} held back until the buyer accepts the goods "
@@ -1062,7 +1063,7 @@ async def handle_payout_webhook(
     raw_body: bytes,
     *,
     require_signature: bool = False,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Process Payoneer payout status webhook.
 
     COMPLETED → deal → PAID; emits payout.completed.
@@ -2474,7 +2475,7 @@ async def _order_costs(deal_id: str, principal: float) -> tuple[dict[str, float]
         sheet = getattr(session, "cost_sheet", None) if session is not None else None
         if not sheet:
             return costs, basis
-        qty = float(session.quantity_mt or sheet.get("quantity_mt") or 0.0)
+        qty = float(getattr(session, "quantity_mt", None) or sheet.get("quantity_mt") or 0.0)
         if qty <= 0:
             return costs, basis
         from shared.orchestration import trade_costs
@@ -2577,7 +2578,7 @@ async def _ledger_for(hold: EscrowHoldRecord, payouts: list[PayoutRecord]) -> De
     owed = next((p.total_owed for p in payouts if p.total_owed is not None), None)
     owed = await _owed_now(hold.deal_id, owed)
     retained = _retained_until_acceptance(hold, owed)
-    payable_ceiling = min(net, owed - retained) if retained else net
+    payable_ceiling = min(net, owed - retained) if owed is not None and retained else net
     costs, basis = await _portless_costs(hold.deal_id, hold.amount, fees_estimated=hold.fees_total)
     costs_total = round(sum(costs.values()), 2)
     fx_gl = await _fx_gain_loss(hold.deal_id, payouts)

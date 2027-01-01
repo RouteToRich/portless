@@ -103,7 +103,7 @@ class _Builder:
         self.currency = currency
         self.entries: list[JournalEntry] = []
 
-    def add(self, at: datetime | None, event: str, debit: str, credit: str, amount: float,
+    def add(self, at: datetime | None, event: str, debit: str, credit: str, amount: float | None,
             ref: str | None = None, memo: str | None = None) -> None:
         amount = round(float(amount or 0.0), 2)
         if amount <= 0:

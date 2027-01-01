@@ -912,8 +912,6 @@ async def buyer_agent_node(state: NegotiationGraphState) -> NegotiationGraphStat
     new_bid, flags = _settle_price(result, band, "buyer")
     if is_first_contact and (state.get("market_check") or {}).get("verdict") == "avoid":
         flags = flags + ["market_check_avoid"]  # the news argues against this trade: a person decides
-    if _quotes_price_without_basis(result.get("outbound_message", "")):
-        flags = flags + ["price_without_basis"]
     # A figure above the highest price we may quote never goes out unseen —
     # e.g. a range the model copied from somewhere instead of indicative_range.
     ceiling = max(band.high, (indicative or {}).get("high_usd_per_mt") or 0.0)
@@ -936,6 +934,8 @@ async def buyer_agent_node(state: NegotiationGraphState) -> NegotiationGraphStat
     if internal:
         logger.warning("Buyer draft used internal pricing terms — sentence removed")
         flags = flags + ["internal_terms"]
+    if _quotes_price_without_basis(body):  # after the removals: a removed sentence explains nothing
+        flags = flags + ["price_without_basis"]
     reasoning = f"[price: {band.basis}] {result.get('reasoning', '')}".strip()
     if state.get("routing") == "CALL_BOTH_AGENTS" and state.get("reasoning"):
         # The supplier agent drafted first in this pass — keep its reasoning too.
@@ -1074,8 +1074,6 @@ async def supplier_agent_node(state: NegotiationGraphState) -> NegotiationGraphS
     new_ask, flags = _settle_price(result, band, "supplier")
     if is_first_contact and (state.get("market_check") or {}).get("verdict") == "avoid":
         flags = flags + ["market_check_avoid"]  # the news argues against this trade: a person decides
-    if _quotes_price_without_basis(result.get("outbound_message", "")):
-        flags = flags + ["price_without_basis"]
     supplier_body, market = strip_market_claim(clean_outbound(result.get("outbound_message", "")))
     if market:
         logger.warning("Supplier draft compared our price to the market/benchmark — sentence removed")
@@ -1084,6 +1082,8 @@ async def supplier_agent_node(state: NegotiationGraphState) -> NegotiationGraphS
     if internal:
         logger.warning("Supplier draft used internal pricing terms — sentence removed")
         flags = flags + ["internal_terms"]
+    if _quotes_price_without_basis(supplier_body):  # after the removals: a removed sentence explains nothing
+        flags = flags + ["price_without_basis"]
     return {
         **state,
         "current_ask": new_ask,

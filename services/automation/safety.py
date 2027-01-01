@@ -106,6 +106,7 @@ def worker_env(use_mongo: bool = True, *, live_apify: bool = False, view: bool =
         "APIFY_MAX_RUNS_PER_DAY": "0",
         "APIFY_ENABLE_AI": "false",
         "KNOWLEDGE_ENABLED": "false",
+        "RELATIONS_ENABLED": "false",
         "DEAL_WATCHER_ENABLED": "false",
         "RECOVERY_LOOP_ENABLED": "false",
         "DAILY_DIGEST_ENABLED": "false",

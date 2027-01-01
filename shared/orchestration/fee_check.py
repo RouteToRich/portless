@@ -113,7 +113,7 @@ async def check(deal_id: str) -> dict[str, Any]:
     for kind in KINDS:
         amount = round(sum(r["amount_usd"] for r in rows if r["kind"] == kind), 2)
         source = "statement" if amount else None
-        if not amount and kind == "escrow" and getattr(ledger, "fees_total", 0):
+        if not amount and kind == "escrow" and getattr(ledger, "fees_total", None):
             amount, source = round(float(ledger.fees_total), 2), "provider quote"
         actual_pct = round(amount / base[kind] * 100, 3) if base[kind] and amount else None
         # A fee nobody assumed (bank charges, a payout fee priced at 0) is over at any amount;
@@ -150,8 +150,9 @@ async def check_margin(deal_id: str, found: dict[str, Any] | None = None) -> dic
         views = []
         if ledger.supplier_owed:
             views.append((principal * (1 - fee_pct / 100) - ledger.supplier_owed - others) / principal * 100)
-        if getattr(deal, "est_margin_pct", None) is not None:
-            views.append(float(deal.est_margin_pct) - max(0.0, fee_pct - escrow["assumed_pct"]))
+        planned = getattr(deal, "est_margin_pct", None)
+        if planned is not None:
+            views.append(float(planned) - max(0.0, fee_pct - escrow["assumed_pct"]))
         floor = getattr(deal, "margin_floor_pct", None)
         if floor is None:
             from shared.orchestration import landed_cost

@@ -45,6 +45,9 @@ async def add(record_id: str, text: str, by: str, remind_at: datetime | None = N
                              extra={"counterparty_id": rec.id, "website": rec.website})
     except Exception as exc:  # noqa: BLE001 - the note is kept on the record either way
         logger.debug("CompanyNotes: knowledge memory unavailable: %s", exc)
+    from shared.background import spawn
+    from . import company_relations
+    spawn(company_relations.learn(rec, text, source=f"note {note.note_id}"))
     return saved
 
 

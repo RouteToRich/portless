@@ -141,7 +141,7 @@ def test_empty_returned_route(monkeypatch):
 
     class Repo:
         async def list_by_deal(self, deal_id):
-            return [SimpleNamespace(tpo_id="T1", order_type="FREIGHT",
+            return [SimpleNamespace(tpo_id="T1", order_type="FREIGHT", status="BOOKED",
                                     model_copy=lambda update: SimpleNamespace(tpo_id="T1", **update))]
 
         async def save(self, rec):

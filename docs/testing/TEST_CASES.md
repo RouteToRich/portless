@@ -6837,6 +6837,15 @@ Feature: The console on a phone and with the keyboard
     And the keyboard focus can be seen
     When I press "Enter" on the keyboard
     Then I am on "/deals/{D}"
+
+  @TC-UI-219 @P2 @positive
+  Scenario: A company's profile shows what it wrote about its own business
+    Given the supplier wrote "We also make sesame seeds for export", read as "makes" "sesame seeds"
+    When I open "/counterparties"
+    And I click "Suppliers"
+    And I click "Local Mill {uid}"
+    Then I see "In its own words"
+    And I see "We also make sesame seeds for export"
 ```
 
 ## 8. End-to-end journeys
@@ -7988,6 +7997,20 @@ These came from reading the code. They are not changes already made.
 | DEF-28 | Defect, money | The scan list held a wrong code, so the radar compared the price of mannitol with glycerine companies. | `test_found_company.py` | Fixed 2027-01-01: search word checked per HS code |
 | DEF-29 | Defect | Found companies carried words of a web page as people, and the wrong country. | `test_found_company.py`, `test_buyer_seller_search.py` | Fixed 2027-01-01 |
 | DEF-30 | Defect, cost | A paid reader run whose server stopped in the middle was started and paid for again. | `test_data_readers.py` | Fixed 2027-01-01: the run is picked up again |
+| DEF-31 | Defect, money | "Your price is not acceptable" was read as a buyer's acceptance of our price. | `test_reply_readings.py` | Fixed 2027-01-01: read sentence by sentence; a refusal or a condition is never an acceptance |
+| DEF-32 | Defect | A second request note to a supplier erased the first one; a validity counted from 29 February stopped the offer. | `test_reply_readings.py` | Fixed 2027-01-01 |
+| DEF-33 | Defect | Match results with and without a time zone could not be sorted together, and a perfect record was read as a bad one. | `test_reply_readings.py`, `test_rest_watch_reports.py` | Fixed 2027-01-01 |
+| DEF-34 | Defect | The daily digest said nothing when the open exceptions could not be read. | `test_reply_readings.py` | Fixed 2027-01-01: shown as a warning |
+| DEF-35 | Defect, money | With several suppliers in one order the bank account was never checked before a payment, and a failed check counted as passed. | `test_rest_steps_continuations.py` | Fixed 2027-01-01: each supplier checked; no answer = not checked, a person decides |
+| DEF-36 | Defect, money | A complaint whose money could not be held was reported as held; an accepted invoice was lost when its approval could not be made. | `test_rest_mail_processor.py` | Fixed 2027-01-01: both go to a person with the reason |
+| DEF-37 | Defect | A notice whose approval failed once was never sent. | `test_rest_mail_notices.py` | Fixed 2027-01-01: tried again after 5 minutes |
+| DEF-38 | Defect, money | "We regret we can not go ahead" was read as a supplier's confirmation. | `test_reply_readings.py` | Fixed 2027-01-01 |
+| DEF-39 | Defect, money | On the real database an order booked again still used the old ship booking, inspection or invoice, because the lists came newest first there and oldest first in the tests. | `test_repositories_contract.py`, `test_rest_routes_shipment.py` | Fixed 2027-01-01: oldest first in both |
+| DEF-40 | Defect | The free days shown on the screen ignored the setting of the buyer's country. | `test_rest_routes_shield_link.py` | Fixed 2027-01-01 |
+| DEF-41 | Defect, security | A supplier paper with a path in its name could be written outside its folder. | `test_deal_resume.py` | Fixed 2027-01-01: only the name is used |
+| DEF-42 | Defect, money | Carrier news such as "Not delivered" or "To be delivered" was read as delivered, which opens the last payment. | `test_reply_readings.py` | Fixed 2027-01-01 |
+| DEF-43 | Defect | Papers did not show the supplier's port when only the cost sheet knew it. | `test_reply_readings.py` | Fixed 2027-01-01 |
+| DEF-44 | Defect | A price counted as explained by a sentence that was removed before sending. | `test_rest_words_drafting.py` | Fixed 2027-01-01: checked on the final text |
 
 Before automating, check these expected results against a running system, because the exact value could not be confirmed from the route alone: request body shapes for `/sourcing/verify/{id}`, `/shield-link/qc/quote`, `/shield-link/freight/quote`, `/trade-min/scan` and `/trade-min/catalogue`; console labels for "Scan", "Enrich", "Re-check", "Re-score", "Send", "Sign in" and "Sign out"; reminder timings that depend on `DEAL_*_AFTER_HOURS`.
 

@@ -154,6 +154,14 @@ def _mongo():
         return None
 
 
+async def must_get(deal_id: str) -> Commitment:
+    """The commitment of a deal known to have one."""
+    rec = await get(deal_id)
+    if rec is None:
+        raise LookupError(f"deal {deal_id} has no supplier commitment")
+    return rec
+
+
 async def get(deal_id: str) -> Commitment | None:
     col = _mongo()
     if col is not None:
@@ -366,6 +374,8 @@ _DECLINE = re.compile(
 _CONFIRM = re.compile(
     r"\b(?:we\s+(?:hereby\s+)?confirm|i\s+confirm|confirmed|we\s+accept|accepted|agreed|go\s+ahead|"
     r"please\s+(?:proceed|issue)|happy\s+to\s+proceed|we\s+can\s+proceed)\b", re.IGNORECASE)
+_REFUSES = re.compile(r"\b(?:not|never|don't|won't|if|unless|subject to|provided)\b", re.IGNORECASE)
+"""In one sentence with a "confirm": a refusal or a condition, never the confirmation itself."""
 _PO_ACK = re.compile(
     r"\b(?:acknowledg\w*|confirm\w*|received\s+(?:the|your)\s+(?:purchase\s+order|po)|we\s+accept|"
     r"(?:start|begin|commence)\w*\s+production|production\s+(?:will|has|is)\b)", re.IGNORECASE)
@@ -385,9 +395,11 @@ async def read_order_reply(body: str, requested_price: float) -> tuple[str, floa
     from services.email_processor.service import _extract_price  # type: ignore[import]
     named = await _extract_price(text, ignore_price=requested_price)
     other = named if named is not None and abs(named - requested_price) > 0.01 else None
-    if _DECLINE.search(text) and not _CONFIRM.search(text):
+    said = [s for s in re.split(r"[.;!?\n]+", text.replace("’", "'")) if s.strip()]
+    yes = any(_CONFIRM.search(s) and not _DECLINE.search(s) and not _REFUSES.search(s) for s in said)
+    if _DECLINE.search(text) and not yes:
         return "declined", other
-    if _CONFIRM.search(text) and other is None:
+    if yes and other is None:
         return "confirmed", None
     return "unclear", other
 
@@ -577,7 +589,7 @@ async def restart(deal: Any, ref: str, *, agreed_price: float, quantity_mt: floa
             "attempts": old.attempts or [Attempt(supplier_id=session.seller_id, email=session.seller_email, requested_at=_now(),
                                                  price_usd_per_mt=float(session.supplier_last_quote or 0), outcome="confirmed")]})
         await _save(rec)
-    if rec.status == "requested" and rec.current.outcome != "requested":
+    if rec.status == "requested" and getattr(rec.current, "outcome", None) != "requested":
         return await mark_and_advance(deal.deal_id, "failed_inspection", note[:300])
     return rec.status
 

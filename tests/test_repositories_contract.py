@@ -313,6 +313,12 @@ class TestShieldLink:
         await repo.save(self._order(tpo_id="T2", deal_id="D2", ext_ref="e2", idempotency_key="k2"))
         assert [t.tpo_id for t in await repo.list_by_deal("D1")] == ["T1"]
 
+    async def test_a_deals_orders_come_oldest_first(self, repo):
+        for day in (1, 2):
+            await repo.save(self._order(tpo_id=f"T{day}", ext_ref=f"e{day}", idempotency_key=f"k{day}",
+                                        created_at=datetime(2027, 1, day, tzinfo=UTC)))
+        assert [t.tpo_id for t in await repo.list_by_deal("D1")] == ["T1", "T2"]
+
 
 class TestDeals:
     @pytest.fixture(params=BACKENDS)
@@ -405,6 +411,11 @@ class TestDocuGen:
         await repo.save(self._doc())
         await repo.save(self._doc(doc_id="X2", deal_id="D2", idempotency_key="k2"))
         assert [d.doc_id for d in await repo.list_by_deal("D1")] == ["X1"]
+
+    async def test_a_deals_documents_come_oldest_first(self, repo):
+        for day in (1, 2):
+            await repo.save(self._doc(doc_id=f"X{day}", idempotency_key=f"k{day}", created_at=datetime(2027, 1, day, tzinfo=UTC)))
+        assert [d.doc_id for d in await repo.list_by_deal("D1")] == ["X1", "X2"]
 
 
 class TestExceptions:

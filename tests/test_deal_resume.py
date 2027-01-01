@@ -431,3 +431,13 @@ async def test_a_supplier_paper_is_kept_in_the_database_without_drive(monkeypatc
     monkeypatch.setattr("shared.connectors.google_drive.get_connector", lambda: SimpleNamespace(is_configured=lambda: False))
     assert await supplier_onboarding._store_file("supplier:x", "cheque.pdf", b"x", "application/pdf") == {
         "storage": "database", "uri": "mongo://stored_files/1"}
+
+
+async def test_a_supplier_papers_name_never_leaves_its_folder(monkeypatch, tmp_path):
+    from services.trade_min import supplier_onboarding
+    monkeypatch.setattr("shared.documents.store.keep", AsyncMock(return_value=None))
+    monkeypatch.setattr("shared.connectors.google_drive.get_connector", lambda: SimpleNamespace(is_configured=lambda: False))
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+    for name in ("../../../cheque.pdf", "..\\..\\..\\cheque.pdf"):
+        kept = await supplier_onboarding._store_file("supplier:x", name, b"x", "application/pdf")
+        assert kept["storage"] == "local" and kept["path"] == str(tmp_path / "portless-docs" / "suppliers" / "supplier_x" / "cheque.pdf")

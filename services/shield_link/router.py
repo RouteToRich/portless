@@ -463,7 +463,13 @@ async def api_shipment(deal_id: str) -> dict[str, Any]:
 async def api_demurrage(deal_id: str) -> dict[str, Any]:
     """Demurrage (container at the port) and detention (empty not returned) clocks against the free days."""
     from shared.orchestration import demurrage
-    return await demurrage.status(deal_id)
+    from .service import _fetch_deal
+    try:
+        country = demurrage.country_of(await _fetch_deal(deal_id))
+    except Exception as exc:  # noqa: BLE001 - the clocks are shown even when the deal cannot be read
+        logger.warning("Demurrage: country of %s unknown, general free days used: %s", deal_id, exc)
+        country = None
+    return await demurrage.status(deal_id, country)
 
 
 class EmptyReturnedRequest(BaseModel):
@@ -488,7 +494,7 @@ async def api_empty_returned(deal_id: str, req: EmptyReturnedRequest,
     except ValueError as exc:
         raise HTTPException(422, detail="returned_at must be an ISO date / time") from exc
     at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
-    tpo = orders[-1]
+    tpo = next((o for o in reversed(orders) if o.status not in ("FAILED", "CANCELLED")), orders[-1])
     await _repo().save(tpo.model_copy(update={"empty_returned_at": at, "updated_at": datetime.now(timezone.utc)}))
     await staff_relay(user, "shipment.empty_returned", deal_id, tpo_id=tpo.tpo_id, returned_at=at.isoformat(),
                       evidence=req.evidence)

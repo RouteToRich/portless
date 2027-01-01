@@ -51,7 +51,7 @@ def _aware(dt: Any) -> datetime | None:
 
 
 def _scrubbed(rec: Any) -> dict[str, Any]:
-    return {"email": None, "phone": None, "people": [], "contact_url": None,
+    return {"email": None, "phone": None, "people": [], "relations": [], "contact_url": None,
             "notes": [n.model_copy(update={"text": "[erased]"}) for n in (rec.notes or [])]}
 
 

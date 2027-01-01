@@ -134,6 +134,7 @@ async def merge(role: str, keep_id: str, merge_ids: list[str], by: str) -> Count
                   "current_suppliers"):
             if not data.get(f) and getattr(o, f, None):
                 data[f] = getattr(o, f)
+        data["relations"] = [*(data.get("relations") or []), *o.relations]
         data["notes"] = [*(data.get("notes") or []), *[n.model_dump() for n in o.notes]]
         data["screening_reviews"] = [*(data.get("screening_reviews") or []),
                                      *[s.model_dump() for s in o.screening_reviews]]

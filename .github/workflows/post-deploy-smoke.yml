@@ -34,11 +34,18 @@ jobs:
       HITL_TELEGRAM_CHAT_ID: ${{ secrets.HITL_TELEGRAM_CHAT_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the release report compares with the version before
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: pip install httpx
       - run: python scripts/need_keys.py --nice HITL_TELEGRAM_BOT_TOKEN HITL_TELEGRAM_CHAT_ID
+      - name: What goes live (shown on the page of this run)
+        run: python scripts/release_report.py "${BEFORE:-$AFTER~1}..$AFTER" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
       - name: Smoke check
         run: >
           python scripts/smoke_check.py --base "$PORTLESS_BACKEND_URL"

@@ -107,8 +107,9 @@ class MongoShieldLinkRepository:
         return [load(ThirdPartyOrderRecord, doc) async for doc in self._col.find({"ext_ref": ext_ref}, {"_id": 0}, sort=[("created_at", 1)])]
 
     async def list_by_deal(self, deal_id: str) -> list[ThirdPartyOrderRecord]:
+        # Oldest first, like the in-memory store: callers take the last one as the order in force.
         results = []
-        async for doc in self._col.find({"deal_id": deal_id}, sort=[("created_at", -1)]):
+        async for doc in self._col.find({"deal_id": deal_id}, sort=[("created_at", 1), ("_id", 1)]):
             doc.pop("_id", None)
             results.append(load(ThirdPartyOrderRecord, doc))
         return results

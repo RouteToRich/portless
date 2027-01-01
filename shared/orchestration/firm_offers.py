@@ -115,7 +115,10 @@ def parse_date(text: str | None, now: datetime | None = None) -> datetime | None
     except ValueError:
         return None
     if not year and out < now - timedelta(days=1):
-        out = out.replace(year=now.year + 1)
+        try:
+            out = out.replace(year=now.year + 1)
+        except ValueError:  # 29 February
+            return None
     return out
 
 
@@ -412,6 +415,12 @@ async def _thread_subject(deal: Any, side: str, counterparty_id: str) -> str | N
         return None
 
 
+async def _stored(deal: Any) -> Any:
+    """The deal as it is saved now: the caller's copy does not know whom it has just asked."""
+    from services.deals.repository import get_repository  # type: ignore[import]
+    return await get_repository().get(deal.deal_id) or deal
+
+
 def _requested(deal: Any) -> dict[str, Any]:
     return dict(((getattr(deal, "composition", None) or {}).get("firm_offer_requests")) or {})
 
@@ -454,7 +463,7 @@ async def request_firm_offer(deal: Any, side: str, counterparty_id: str, *, reas
     await record_deal_email(deal_id=deal.deal_id, direction="outbound", party=side, to_address=to, from_address="PortLess",
                             subject=subject, body=body, kind="firm_offer_request", delivered=outcome != "logged")
     from shared.orchestration import composition
-    await composition.note(deal.deal_id, {"firm_offer_requests": {**_requested(deal), key: _now().isoformat()}})
+    await composition.note(deal.deal_id, {"firm_offer_requests": {**_requested(await _stored(deal)), key: _now().isoformat()}})
     return outcome != "logged"
 
 

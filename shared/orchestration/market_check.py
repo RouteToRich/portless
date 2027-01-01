@@ -286,7 +286,10 @@ async def run(hs_code: str, market: str | None) -> MarketCheck:
     check.risks = [str(r)[:300] for r in (judged.get("risks") or [])][:6]
     for f in (judged.get("facts") or [])[:4]:
         try:
-            h = headlines[int(f.get("headline"))]
+            n = int(f.get("headline"))
+            if n < 0:
+                continue  # counted from the end, it would be another article
+            h = headlines[n]
         except (TypeError, ValueError, IndexError):
             continue  # a fact without a real headline never reaches a counterparty
         aud = [a for a in (f.get("audience") or ["buyer", "supplier"]) if a in ("buyer", "supplier")] or ["buyer", "supplier"]

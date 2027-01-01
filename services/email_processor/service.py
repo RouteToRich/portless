@@ -194,6 +194,18 @@ def _shortened(raw: InboundRawEmail) -> InboundRawEmail:
     return raw.model_copy(update={"body_text": text, "body_html": (raw.body_html or "")[:MAX_BODY_CHARS]})
 
 
+async def _learn_relations(raw: InboundRawEmail, inbound_id: str) -> None:
+    """What the company says about its business (company_relations.py). An extra: it never fails the mail."""
+    try:
+        from agents.negotiation_agent.guards import _new_reply_text  # type: ignore[import]
+        from services.trade_min import company_relations  # type: ignore[import]
+        from shared.orchestration import auto_mail
+        if auto_mail.classify(from_address=raw.from_address, subject=raw.subject, headers=raw.raw_headers, body=raw.body_text or "") is None:
+            await company_relations.learn_from_mail(raw.from_address, _new_reply_text(raw.body_text or ""), message_id=inbound_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.info("Relations not read from %s: %s", inbound_id, type(exc).__name__)
+
+
 async def process_inbound(
     raw: InboundRawEmail,
     negotiation_id_override: str | None = None,
@@ -215,6 +227,8 @@ async def process_inbound(
             )
         except Exception:  # noqa: BLE001 — memory never fails inbound processing
             logger.debug("Inbound memory skipped for %s", result.inbound_id)
+        from shared.background import spawn
+        spawn(_learn_relations(raw, result.inbound_id))
     return result
 
 
@@ -1073,6 +1087,12 @@ async def _handle_post_agreement_reply(
         and not pi_expired
     ):
         hitl_id = await _create_pi_acceptance_hitl(record, pi, mismatched_price=mismatched_price)
+        if not hitl_id:  # the yes of a buyer must not get lost
+            record = record.model_copy(update={"status": InboundEmailStatus.NEEDS_OPERATOR, "updated_at": datetime.now(timezone.utc)})
+            await repo.save(record)
+            return ProcessingResult(
+                inbound_id=record.inbound_id, status=InboundEmailStatus.NEEDS_OPERATOR, negotiation_id=record.negotiation_id,
+                message=f"The buyer accepts PI {pi.pi_id}, but the approval could not be created: confirm it by hand.")
         record = record.model_copy(update={
             "status": InboundEmailStatus.PROCESSED,
             "hitl_approval_id": hitl_id,
@@ -1225,16 +1245,19 @@ async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmai
     final_amount = round(sum((t.amount or 0.0) for t in pending_final), 2)
 
     if _reports_a_problem(raw.body_text or ""):
+        held = True
         try:
             if await money_back.complain(hold, f"Buyer e-mail: {words[:300]}", record.from_address) == "claim":
                 return await _handled(record, "Part of the goods is bad: the rest of the money is held, an offer is prepared.")
         except Exception as exc:  # noqa: BLE001
             logger.error("Delivery reply: could not raise dispute on %s: %s", hold.escrow_id, exc)
+            held = False
         hitl_id = await _create_price_hitl(
             record,
             summary=(f"Buyer {record.from_address} reports a problem with the delivered goods — "
-                     f"final tranche {final_amount:,.2f} {hold.currency} is on hold. Preview: {record.body_text[:200]}"),
-            risk_flags=["buyer_complaint", "escrow_disputed"],
+                     f"final tranche {final_amount:,.2f} {hold.currency} "
+                     f"{'is on hold' if held else 'could NOT be put on hold: open a dispute on the escrow now'}. Preview: {record.body_text[:200]}"),
+            risk_flags=["buyer_complaint", "escrow_disputed" if held else "escrow_not_held"],
         )
         record = record.model_copy(update={
             "status": InboundEmailStatus.NEEDS_OPERATOR, "hitl_approval_id": hitl_id,
@@ -1244,7 +1267,7 @@ async def _handle_delivery_reply(record: InboundEmailRecord, raw: InboundRawEmai
         return ProcessingResult(
             inbound_id=record.inbound_id, status=InboundEmailStatus.NEEDS_OPERATOR,
             negotiation_id=record.negotiation_id,
-            message=f"Buyer complaint — escrow {hold.escrow_id} disputed, approval {hitl_id} created.",
+            message=f"Buyer complaint — escrow {hold.escrow_id} {'disputed' if held else 'NOT held'}, approval {hitl_id} created.",
         )
 
     if not accepted:

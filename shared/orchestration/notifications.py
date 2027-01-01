@@ -32,7 +32,7 @@ import hashlib
 import logging
 import re
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -1242,7 +1242,7 @@ async def notify_party(
 
         repo = get_email_repository()
         existing = await repo.get(email_id)
-        if existing is not None and existing.status != EmailStatus.SKIPPED:
+        if existing is not None and existing.status != EmailStatus.SKIPPED and not _left_behind(existing):
             return email_id  # already drafted/sent — idempotent (a SKIPPED one is retried)
 
         ctx = {"deal_id": deal_id, **context}
@@ -1301,6 +1301,12 @@ async def notify_party(
     except Exception as exc:  # noqa: BLE001
         logger.error("Notifications: %s to %s for deal %s failed: %s", kind, party, deal_id, exc)
         return None
+
+
+def _left_behind(record: Any) -> bool:
+    """A draft whose approval was never made (the store was down): nobody would ever send it."""
+    at = record.created_at if record.created_at.tzinfo else record.created_at.replace(tzinfo=timezone.utc)
+    return record.status.value == "draft" and not record.approval_id and datetime.now(timezone.utc) - at > timedelta(minutes=5)
 
 
 def _party_name(deal: Any, role: str) -> str | None:

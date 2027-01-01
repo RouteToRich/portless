@@ -362,7 +362,7 @@ def _matches(r: CounterpartyRecord, hs_code: str | None, market: str | None, q: 
     if market and market.upper() not in r.markets:
         return False
     if q:
-        hay = " ".join(filter(None, [r.name, r.email, r.website, r.country])).lower()
+        hay = " ".join(filter(None, [r.name, r.email, r.website, r.country, *(x.get("what") for x in r.relations)])).lower()
         if q.lower() not in hay:
             return False
     return True

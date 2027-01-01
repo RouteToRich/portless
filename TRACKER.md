@@ -15,7 +15,7 @@ Work on one phase at a time. The only exception: start phase 2 now, next to phas
 | 3. Real partners | Escrow, inspection, shipping and supplier payment work with your own accounts | Built, but tried only on our own simulators. Supplier payment in rupees is not built: it waits for your decision | Y38, Y39, Y44 | Y38 to Y44, Y46, Y47 | C05 to C10, C12, C39 |
 | 4. First real trade | One small order, paid, with the profit in your bank | The safety checks are done. Your real products and the order itself are missing | Y52, Y53, Y60 | Y52 to Y56, Y58, Y60 to Y64 | C15 to C21, C38 |
 | 5. Hands off | PortLess does more steps alone and repeats good orders | Mostly built and switched off on purpose until the first trade has worked | Y65, Y66, Y69 | Y17 to Y19, Y48, Y49, Y51, Y57, Y59, Y65 to Y70 | C13, C22 to C29, C33, C35 |
-| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71 to Y75 | C30 to C32, C34, C36, C40, C41 |
+| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71 to Y76 | C30 to C32, C34, C36, C40, C41 |
 
 ## How ready is each step for a real trade
 
@@ -49,14 +49,14 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**29 of 116 tasks done.** Still open:
+**31 of 117 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
 | After the first trades | 17 | 4 |
-| Later | 3 | 3 |
+| Later | 4 | 1 |
 <!-- counts:end -->
 
 # Your tasks
@@ -202,6 +202,10 @@ Last checked: 2027-01-01
   - Why: PortLess then sees by itself when a sample has arrived and asks the buyer at the right moment.
   - Do: register for free at `developer.dhl.com` and ask for "Shipment Tracking - Unified". Put the key in Vercel yourself, never in the chat: `DHL_API_KEY`. For FedEx use `FEDEX_API_KEY` and `FEDEX_API_SECRET`, for UPS `UPS_CLIENT_ID` and `UPS_CLIENT_SECRET`. Then redeploy. India Post, Blue Dart and DTDC cannot be read.
   - Done when: a sent sample shows where it is.
+- [ ] **Y76 · Set up the test system** `later` `setting`
+  - Why: a new version or a new person can be tried without touching real orders. It is free.
+  - Do: follow the four steps in `docs/operations/TEST_SYSTEM.md` (about 20 minutes in Vercel and MongoDB Atlas). PortLess refuses to start there when a real key or the live database is entered.
+  - Done when: the second console shows the yellow line "Test system".
 - [ ] **Y35 · Lawyer reads the contracts and rules** `first trade` `check`
   - Why: these texts bind you.
   - Do: sales contract, supplier terms, yearly agreement, privacy policy, customer checks (KYC and anti-money-laundering), blocked-country lists, how long records are kept, and which countries allow a first e-mail to a company you do not know. Ask that the inspection result is final for the payment stages. Ask the bank whether our sanctions check is enough for it.
@@ -474,13 +478,15 @@ Do these one by one, each after a few trades without a surprise.
 - [x] **C33 · Example trades with real numbers** `grow` `test`
   - Why: five worked trades, used for training, tests and the pilot.
   - Result: docs/operations/EXAMPLE_TRADES.md. Rice, turmeric, shrimp, groundnuts from two suppliers and psyllium husk, each with all costs, the lowest price and what is left for you. Purchase prices follow published price levels of December 2026. Buyer prices are assumptions and freight is an estimate. A test sends the money of each trade through the escrow to the end. Writing them showed a costly fault, now repaired: freight for light goods was estimated too low (about 80 USD per tonne for psyllium to the US), so our lowest price was too low. Enter in the Catalogue how many tonnes of a light product fit in a 20-foot box.
-- [ ] **C34 · Keep the code healthy** `later` `test`
+- [x] **C34 · Keep the code healthy** `later` `test`
   - Do: test coverage back to 95 %, type checks on the money parts, tests that the tests catch mistakes, a test system next to the live one, a short report per release, a test for every bug fixed.
+  - Result: the tests now run 97 % of the code (it was 93 %; the goal was 95 %), and a change that lowers it below 96 % is stopped. The types of the 39 files that handle money are checked at every change. Once a week the computer puts small mistakes into the money code, and the tests must notice at least 80 % of them: the first try noticed only 46 %. After leaving out places where a mistake changes nothing and writing about 110 exact tests it is 85 %. Each release gets a short report of what changed, on the page of its check in GitHub. Writing the tests showed 14 faults. All are repaired and each has its own test. The costly ones: a refusal ("we regret we can not go ahead", "not accepted") could be read as a yes, "not delivered" could be read as delivered, and with several suppliers the bank account check was missing. The second copy of the app for trying things out is prepared, but it runs only after you set it up (Y76).
 - [x] **C35 · One view of errors** `grow` `build`
   - Why: warnings reach Telegram, but there is no picture of error rates per partner.
   - Result: System Health has a card "Calls that failed". It shows each partner, how many calls failed in 24 hours, the last 7 days and the last error. Telegram tells you once a day when a partner you need fails most of the time. Counting started with this version, so the card fills up over the first days.
-- [ ] **C36 · Better knowledge search** `later` `build`
+- [x] **C36 · Better knowledge search** `later` `build`
   - Do: let the shared knowledge service find relations between companies and products with the model instead of fixed patterns.
+  - Result: every reply of a company in your directory, and every note you write about one, is now read once by the model: what it buys, sells, makes or has stopped, whom it supplies and which certificates it holds. Only what really stands in the text is kept, with its sentence, under "In its own words" on the company's profile. A new product is added to the company, so the next search for that product finds it at no cost, and the profile proposes the next order. The same sentences go to the shared knowledge service, which connects companies and products. Prices, approvals and payments never use it. Tried with the real model on made-up e-mails.
 
 # Already built
 

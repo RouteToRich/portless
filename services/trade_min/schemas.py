@@ -440,6 +440,9 @@ class CounterpartyRecord(BaseModel):
     product_facts: dict[str, Any] = Field(default_factory=dict)
     """Per 6-digit HS code, what this buyer wants / this supplier supplies
     (shared/product_spec.ProductFacts as JSON: every fact with its source and date)."""
+    relations: list[dict[str, Any]] = Field(default_factory=list)
+    """What the company said about itself, read by the model with the sentence it stands on (company_relations.py):
+    ``{"kind", "what", "sentence", "hs_code", "source", "at"}`` — for staff, never written to anybody."""
     people: list[dict[str, Any]] = Field(default_factory=list)
     """Contact persons: ``{"name", "role", "email", "phone", "language", "source", "at"}``."""
     annual_volume_mt: float | None = None

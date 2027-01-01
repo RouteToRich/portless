@@ -145,6 +145,7 @@ def test_the_amount_can_be_changed_before_we_approve(w):
     run(mb.change("E-1", _item(w).money_back_id, amount=8000.0, supplier_amount=5000.0))
     gate = _open_gate(w)
     assert gate.approval_id != old and "8,000.00 USD less, of which the supplier pays 5,000.00" in gate.summary
+    assert _item(w).version == 2
     run(mb.change("E-1", _item(w).money_back_id, supplier_amount=0.0))
     assert "8,000.00 USD less, which PortLess bears" in _open_gate(w).summary
     with pytest.raises(svc.InvalidDealState):
@@ -158,7 +159,7 @@ def test_we_offer_no_lower_price(w):
     _fail()
     _decide(w, "REJECT")
     item = _item(w)
-    assert item.status == "OFFERED" and item.amount == 0 and fg.open_choices(item) == ["other_supplier", "cancel"]
+    assert item.status == "OFFERED" and item.amount == item.supplier_amount == 0 and fg.open_choices(item) == ["other_supplier", "cancel"]
     run(fg.offer(_h(w), item))  # twice: nothing new
     assert _kinds(w, "buyer") == ["qc_failed", "failed_goods_choice"]
     with pytest.raises(svc.InvalidDealState):

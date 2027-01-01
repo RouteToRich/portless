@@ -2486,14 +2486,7 @@ async def _supplier_payout_gate(deal, stage: str, first: bool = False) -> bool:
     # The holdback, not the escrow's released funds, is what limits this payout.
     held_back = partial and retained > 0 and available >= owed - retained - paid - pending - 0.01
     reason = f"${retained:,.2f} held back until the buyer accepts the goods" if held_back else "capped at funds released from escrow"
-    bank_flags: list[str] = []
-    if kind == "supplier_payout":
-        try:  # first payout: the supplier's bank account checked against a cheque / bank letter?
-            from services.trade_min import supplier_onboarding  # type: ignore[import]
-            if supplier_onboarding.verification_required() and await supplier_onboarding.bank_verified_for_deal(deal) is not True:
-                bank_flags = ["bank_not_verified"]
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Continuation[%s]: bank check unavailable for %s: %s", stage, deal_id, exc)
+    bank_flags = await _bank_flags(deal) if kind == "supplier_payout" else []
     await _create_gate(
         deal_id, "RELEASE_SUPPLIER_PAYOUT",
         summary=(
@@ -2523,6 +2516,20 @@ async def _supplier_payout_gate(deal, stage: str, first: bool = False) -> bool:
     return True
 
 
+async def _bank_flags(deal, leg=None) -> list[str]:
+    """First payout: was the supplier's bank account checked against a cheque / bank letter? A check that
+    cannot be read counts as not made: a person looks before the money goes to an account nobody checked."""
+    from services.trade_min import supplier_onboarding  # type: ignore[import]
+    if not supplier_onboarding.verification_required():
+        return []
+    try:
+        verified = await (supplier_onboarding.bank_verified_for_deal(deal) if leg is None else supplier_onboarding.bank_verified_for(leg))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Continuation: bank check unavailable for %s: %s", deal.deal_id, exc)
+        verified = None
+    return [] if verified is True else ["bank_not_verified"]
+
+
 async def _leg_payout_gates(deal, stage: str, first: bool = False) -> bool:
     """Multi-supplier deal (todo 13.4): one RELEASE_SUPPLIER_PAYOUT gate per leg, the released
     funds split pro rata by leg value, never above a leg's own due (four-eyes and the compliance
@@ -2549,6 +2556,7 @@ async def _leg_payout_gates(deal, stage: str, first: bool = False) -> bool:
         done, pend = paid.get(leg.leg_id, (0.0, 0.0))
         due = round(owed[leg.leg_id] - done - pend, 2)
         kind = "supplier_payout" if (done == 0 and pend == 0) else "supplier_balance"
+        bank_flags = await _bank_flags(deal, leg) if kind == "supplier_payout" else []
         await _create_gate(
             deal_id, "RELEASE_SUPPLIER_PAYOUT",
             summary=(f"{'Cargo cleared' if first else 'Escrow released funds'} — pay leg {leg.leg_id} "
@@ -2563,8 +2571,9 @@ async def _leg_payout_gates(deal, stage: str, first: bool = False) -> bool:
                 "idempotency_key": f"auto-payout-{deal_id}-{leg.leg_id}-{int(round(done + pend))}-{int(round(released))}",
             },
             idempotency_key=f"auto-payout-gate-{deal_id}-{leg.leg_id}-{int(round(released))}-{int(round(done + pend))}",
-            deal=deal, conditions_ok=reconciled,
-            risk_flags=["money_movement", "supplier_leg"] + (["partial_payout_capped_by_escrow"] if amount < due - 0.01 else []),
+            deal=deal, conditions_ok=reconciled and not bank_flags,
+            risk_flags=["money_movement", "supplier_leg"] + bank_flags + (["partial_payout_capped_by_escrow"] if amount < due - 0.01 else []),
+            **({"autonomy_level": "L0"} if bank_flags else {}),
         )
         created = True
     return created
