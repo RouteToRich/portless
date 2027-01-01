@@ -192,7 +192,8 @@ Last checked: 2027-01-01
   - Done when: System Health shows "The insurer is told about every shipment" in green.
 - [ ] **Y73 · Ask Redkik about insurance without e-mails** `grow` `account`
   - Why: Redkik sells cover per shipment through its system, so the certificate arrives without anybody writing. PortLess is connected to it, tried on our simulator only.
-  - Do: ask them for written answers to two questions. Does an insurer licensed in India stand behind the policy for an Indian exporter? Is the cover Institute Cargo Clauses (A)? With two yes, ask for test keys. Show the answers to your broker or lawyer.
+  - Do: ask them for written answers to two questions. Does an insurer licensed in India stand behind the policy for an Indian exporter? Is the cover Institute Cargo Clauses (A)? Show the answers to your broker or lawyer. With two yes, ask for test keys and put them in Vercel yourself, never in the chat: `REDKIK_CLIENT_ID` and `REDKIK_CLIENT_SECRET`. Then tell Claude to start the trial (C40). After the trial, ask for live keys and replace the test keys in Vercel. Remove `REDKIK_BASE_URL` if it was set for the trial. Set `REDKIK_POLICY_CHECKED` to `true` and `INSURANCE_PROVIDER` to `redkik`, then redeploy. Until then the e-mail way (Y34) stays on.
+  - Done when: System Health shows Redkik connected and the first shipment has a certificate from Redkik.
 - [ ] **Y35 · Lawyer reads the contracts and rules** `first trade` `check`
   - Why: these texts bind you.
   - Do: sales contract, supplier terms, yearly agreement, privacy policy, customer checks (KYC and anti-money-laundering), blocked-country lists, how long records are kept, and which countries allow a first e-mail to a company you do not know. Ask that the inspection result is final for the payment stages. Ask the bank whether our sanctions check is enough for it.
@@ -396,7 +397,7 @@ Do these one by one, each after a few trades without a surprise.
   - Why: an uninsured shipment was noticed only when somebody read the daily list.
   - Result: as soon as a ship is booked for an order we insure, the insurer gets the declaration by e-mail and its certificate number is recorded from the answer. The original bill of lading waits for the certificate. Invoices and contracts now promise all-risks cover (Clauses A) for CIF too. Redkik is connected as the way without e-mails; PortLess buys there by itself only up to what the order was priced with, and asks you above that. All of it is tried on simulators only.
 - [ ] **C40 · Trial with Redkik's test system** `grow` `test`
-  - Do: sign-in, price, purchase, certificate, cancelling, and the points the public description leaves open (`docs/integrations/CARGO_INSURANCE.md`).
+  - Do: sign-in, price, purchase, certificate, cancelling, and the points the public description leaves open (`docs/integrations/CARGO_INSURANCE.md`). Use the test address in `REDKIK_BASE_URL` (in the same guide) and correct whatever differs from our simulator. No live order is insured during the trial. Starts as soon as the test keys of Y73 are in Vercel.
   - After: Y73
 - [x] **C16 · India's official warning lists** `first trade` `build`
   - Why: PortLess answers for whom it buys from and sells to; the lists were loaded by hand.
