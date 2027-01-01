@@ -16,11 +16,19 @@ SMALL = """# T
 
 **Goal: trades.**
 
-## Stages
+## Phases
 
-| Stage | What | Your tasks | Claude's tasks |
-|---|---|---|---|
-| 1. Start | begin | Y01 to Y02 | C01 |
+| Phase | What | Ready | Focus | Your tasks | Claude's tasks |
+|---|---|---|---|---|---|
+| 1. Start | begin | built | Y01 | Y01 to Y02 | C01 |
+
+<!-- ready:start -->
+<!-- ready:end -->
+
+| Step | Ready | Missing |
+|---|---|---|
+| Find | Works today | Y01 |
+| Pay | Needs a real trial | C01 |
 
 <!-- counts:start -->
 <!-- counts:end -->
@@ -63,8 +71,23 @@ def test_the_real_list_is_complete_and_its_links_work():
     for t in tasks:
         assert t.get("Why") or t.get("Do") or t.get("After"), f"{t['id']} explains nothing"
         assert t["id"] not in tr.after(t)
-    stages = {i for ln in text().splitlines() if re.match(r"\| \d\. ", ln) for i in tr._ids(ln)}
-    assert stages <= ids
+
+
+def test_every_task_is_in_one_phase_and_only_later_work_waits_for_phase_5():
+    tasks = {t["id"]: t for t in tr.parse(text())}
+    rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in text().splitlines() if re.match(r"\| \d\. ", ln)]
+    phases = [tr._ids(r[4]) + tr._ids(r[5]) for r in rows]
+    assert sorted(i for p in phases for i in p) == sorted(tasks)
+    for n, (row, ids) in enumerate(zip(rows, phases), 1):
+        assert tr._ids(row[3]) and set(tr._ids(row[3])) <= set(ids)
+        assert {tasks[i]["when"] for i in ids} <= ({"now", "first trade"} if n < 5 else {"grow", "later"})
+
+
+def test_every_step_says_how_ready_it_is():
+    steps = text().split("## How ready is each step", 1)[1].split("\n## ", 1)[0]
+    rows = [ln.split("|")[2].strip() for ln in steps.splitlines() if ln.startswith("|")][2:]
+    assert len(rows) == 12 and set(rows) <= set(tr.READY)
+    assert "**Of 12 steps**" in steps
 
 
 def test_no_circle_of_waiting_tasks():
@@ -93,7 +116,8 @@ def test_text_is_escaped_and_ticks_come_from_the_file():
     page = tr.page(SMALL)
     assert "Open &lt;b&gt;an&lt;/b&gt; account" in page and "<code>A_KEY=&lt;value&gt;</code>" in page
     assert re.search(r'id="c-C01" checked', page) and not re.search(r'id="c-Y01" checked', page)
-    assert 'data-after="Y01 C01"' in page and 'data-ids="Y01 Y02 C01"' in page
+    assert 'data-after="Y01 C01"' in page and 'data-ids="Y01 Y02 C01" data-focus="Y01"' in page
+    assert '<span class="ready trial">Needs a real trial</span>' in page
 
 
 def test_done_and_open_change_only_the_mark(tmp_path, monkeypatch, capsys):
@@ -103,6 +127,7 @@ def test_done_and_open_change_only_the_mark(tmp_path, monkeypatch, capsys):
     assert tr.main(["build"]) == 0
     before = text()
     assert "**1 of 3 tasks done.**" in before and "| Now | 1 | 0 |" in before
+    assert "**Of 2 steps** · works today: 1, needs a real trial: 1." in before
     assert tr.main(["done", "y01,"]) == 0
     assert "- [x] **Y01" in text() and "**2 of 3 tasks done.**" in text() and tr.main(["--check"]) == 0
     assert tr.main(["open", "Y01"]) == 0 and text() == before

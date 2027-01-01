@@ -4,14 +4,48 @@
 
 This is the only task list. `TRACKER.html` shows the same tasks as a page with filters and tick boxes. How to keep both up to date is at the end.
 
+## Phases: what to focus on
+
+Work on one phase at a time. The only exception: start phase 2 now, next to phase 1, because offices and banks take their time. You can trade for real when phases 1 to 4 are finished. Phases 5 and 6 can wait.
+
+| Phase | What you have when it is finished | How ready PortLess is | Focus on first | Your tasks | Claude's tasks |
+|---|---|---|---|---|---|
+| 1. PortLess can talk | It writes to buyers and suppliers, reads the replies and warns you on your phone | Built and live. Gmail refuses the sign-in, so no reply is read | Y01, Y03, Y06 | Y01 to Y08, Y45 | C01 to C04, C11, C37 |
+| 2. A company that may export | A registered company with a bank account, licences and checked contracts | Nothing to build. Invoices stay marked DRAFT until the company details are entered | Y20, Y09, Y12 | Y09 to Y16, Y20 to Y37 | C14 |
+| 3. Real partners | Escrow, inspection, shipping and supplier payment work with your own accounts | Built, but tried only on our own simulators. Supplier payment in rupees is not built: it waits for your decision | Y38, Y39, Y44 | Y38 to Y44, Y46, Y47 | C05 to C10, C12 |
+| 4. First real trade | One small order, paid, with the profit in your bank | The safety checks are done. Your real products and the order itself are missing | Y52, Y53, Y60 | Y52 to Y56, Y58, Y60 to Y64 | C15 to C21, C38 |
+| 5. Hands off | PortLess does more steps alone and repeats good orders | Mostly built and switched off on purpose until the first trade has worked | Y65, Y66, Y69 | Y17 to Y19, Y48, Y49, Y51, Y57, Y59, Y65 to Y70 | C13, C22 to C29, C33, C35 |
+| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71, Y72 | C30 to C32, C34, C36 |
+
+## How ready is each step for a real trade
+
+<!-- ready:start -->
+**Of 12 steps** · works today: 1, works in part: 1, needs your setup: 4, needs a real trial: 3, needs your decision: 2, after the first trade: 1.
+<!-- ready:end -->
+
+| Step of a trade | Ready for a real trade | What is missing | What stays with a person |
+|---|---|---|---|
+| Find products and markets that pay | Works today | Your real products instead of samples (Y52) | Nothing |
+| Check buyers and suppliers | Works in part | Sanctions and e-mail checks run. The GST number of a supplier is not checked yet (Y43, C09) | A possible sanctions match |
+| Write to buyers, ask suppliers for prices | Needs your setup | Mailbox (Y01), own domain (Y29) | Nothing |
+| Negotiate and agree a price | Needs your setup | Mailbox (Y01) | The final yes, until you allow more |
+| Invoice and contract | Needs your setup | Company details (Y32), a lawyer reads the texts (Y35) | A compliance question |
+| Buyer pays into escrow | Needs a real trial | Tazapay account (Y38), then the trial (C06) | Nothing |
+| Order from the supplier | Needs your decision | Rupees or dollars (Y12), then the order in rupees (C05) | The first orders, until you set limits (Y65) |
+| Inspect the goods | Needs a real trial | QIMA account (Y39), then the trial (C07) | A failed inspection |
+| Ship | Needs a real trial | Maersk account or forwarder (Y40, Y41), then the trial (C08) | The booking, until you set limits (Y65) |
+| Customs | Needs your setup | A customs agent who files (Y33, Y42). PortLess compares the papers | Approving the agent's checklist |
+| Pay the supplier | Needs your decision | Payment route (Y12, Y44), then the connection (C10). Until then pay from the bank and record it in the console | Every payment, until you set a payment limit (Y65) |
+| Repeat orders | After the first trade | A first finished trade (Y63) | Nothing, inside your limits |
+
 ## Where we stand
 
-Last checked: 2026-12-31
+Last checked: 2027-01-01
 
 - **The software is built and live.** Every step from the market scan to the last payment works on test systems. 7,000 automatic tests pass.
 - **No real trade has run yet.** It waits for things only you can do: the mailbox, the company, and accounts with the escrow, inspection and shipping firms.
-- **E-mail is the first blocker.** Gmail refuses PortLess's sign-in, so no reply can be read. On 2026-11-17 every first e-mail to a buyer failed too.
-- **The GitHub checks now tell the truth.** The uptime and after-deploy checks work without a key. The nightly test run stays red until you add its keys (Y05).
+- **E-mail is the first blocker.** Gmail refused PortLess's sign-in again on 2027-01-01, so no reply can be read.
+- **The live app's own readiness check shows 3 failures and 10 warnings.** System Health in the console names each one.
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
@@ -24,34 +58,6 @@ Last checked: 2026-12-31
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
 <!-- counts:end -->
-
-## The road to a trade that runs itself
-
-| Stage | What it means | Your tasks | Claude's tasks |
-|---|---|---|---|
-| 1. Working mail and alerts | PortLess can write, read replies and warn you | Y01 to Y08 | C01 to C04, C37 |
-| 2. A company that may export | Registered, with a bank, licences and an adviser | Y09 to Y37 | C05 |
-| 3. Connected partners | Escrow, inspection, shipping and customs answer for real | Y38 to Y51 | C06 to C13 |
-| 4. Real products and rules | Your products, prices and limits instead of samples | Y52 to Y59 | C14 to C16 |
-| 5. First real trade | One small order, a person watching each step | Y60 to Y64 | C17 to C21, C38 |
-| 6. Hands off, step by step | Switch on one automatic step after another | Y65 to Y72 | C22 to C36 |
-
-## How automatic is each step
-
-| Step of a trade | Built | What still stops it | What stays with a person |
-|---|---|---|---|
-| Find products and markets that pay | Yes, runs on the live app | Your real products (Y52); a reliable timer (Y03) | Nothing |
-| Check buyers and suppliers | Yes | Company registry access (Y43) | A possible sanctions match |
-| Write to buyers, ask suppliers for prices | Yes | Mailbox (Y01), own domain (Y29) | Nothing |
-| Negotiate and agree a price | Yes | Mailbox (Y01) | The final yes, until you allow more |
-| Invoice and contract | Yes | Company details (Y32), contract texts (Y35) | A compliance question |
-| Buyer pays into escrow | Built, tried on a simulator | Tazapay account (Y38) | Nothing |
-| Order from the supplier | Yes | Decision on rupee payment (Y12) | The first orders, until you set limits (Y65) |
-| Inspect the goods | Built, tried on a simulator | QIMA account (Y39) | A failed inspection |
-| Ship | Built, tried on a simulator | Maersk account or forwarder (Y40, Y41) | The booking, until you set limits (Y65) |
-| Customs | Partly: your agent files, PortLess compares | Customs agent (Y42) | Approving the agent's checklist |
-| Pay the supplier | Built, tried on a simulator | Payment route (Y12, Y44) | Every payment, until you set a payment limit (Y65) |
-| Repeat orders | Yes | A first finished trade (Y63) | Nothing, inside your limits |
 
 # Your tasks
 
@@ -87,7 +93,7 @@ Last checked: 2026-12-31
   - Do: in Vercel check `AUTH_GATEWAY_URL`, `AUTH_PORTLESS_EMAILS` (staff list), `FRONTEND_URL` and `PORTLESS_ACCOUNT_ID` (ask the RouteToRich sign-in administrator for the id).
   - Done when: a staff member can sign in and any other account is refused.
 - [ ] **Y08 · Check whether the RoDTEP export refund goes on** `now` `check`
-  - Why: the notified rates run out on 2026-12-31. If they were extended, the refund adds to your margin; if not, it must not be counted.
+  - Why: the notified rates ran out on 2026-12-31. If they were extended, the refund adds to your margin; if not, it must not be counted.
   - Do: ask your accountant or read the DGFT notice. Then press "Refresh prices" on the radar and confirm the rates you may claim.
   - Done when: the radar shows confirmed rates, or none.
 

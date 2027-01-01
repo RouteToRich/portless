@@ -22,6 +22,10 @@ KINDS = ("account", "setting", "decision", "paper", "data", "check", "build", "t
 TASK = re.compile(r"^- \[([ x])\] \*\*([YC]\d{2,3}) · (.+?)\*\* `([^`]+)` `([^`]+)`$")
 FACT = re.compile(r"^  - (Why|Do|Done when|Result|After): (.+)$")
 START, END = "<!-- counts:start -->", "<!-- counts:end -->"
+READY_START, READY_END = "<!-- ready:start -->", "<!-- ready:end -->"
+# How ready a step is for a real trade: the words of the table, and the colour on the page.
+READY = {"Works today": "ok", "Works in part": "part", "Needs your setup": "setup", "Needs a real trial": "trial",
+         "Needs your decision": "choice", "After the first trade": "wait"}
 
 
 def parse(text: str) -> list[dict]:
@@ -63,7 +67,15 @@ def counts(tasks: list[dict]) -> str:
                       "| When | You | Claude |", "|---|---:|---:|", *rows, END])
 
 
+def ready(text: str) -> str:
+    """One sentence from the second column of the step table."""
+    found = re.findall(rf"^\| [^|]+ \| ({'|'.join(READY)}) \|", text, re.M)
+    parts = ", ".join(f"{name.lower()}: {found.count(name)}" for name in READY if name in found)
+    return "\n".join([READY_START, f"**Of {len(found)} steps** · {parts}.", READY_END])
+
+
 def with_counts(text: str) -> str:
+    text = re.sub(re.escape(READY_START) + ".*?" + re.escape(READY_END), lambda _: ready(text), text, count=1, flags=re.S)
     return re.sub(re.escape(START) + ".*?" + re.escape(END), lambda _: counts(parse(text)), text, count=1, flags=re.S)
 
 
@@ -86,14 +98,20 @@ def _ids(cell: str) -> list[str]:
     return out
 
 
+def _cell(text: str) -> str:
+    return f'<span class="ready {READY[text]}">{text}</span>' if text in READY else inline(text)
+
+
 def _table(lines: list[str]) -> str:
     rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in lines if not re.match(r"^\|[\s:|-]+\|$", ln)]
-    if rows[0][0] == "Stage":  # shown with a bar that follows the ticks
-        return '<div class="stages">' + "".join(
-            f'<div class="stage" data-ids="{" ".join(_ids(r[2]) + _ids(r[3]))}"><span><b>{inline(r[0])}</b><small>{inline(r[1])}</small>'
-            f'<small>You: {inline(r[2])} · Claude: {inline(r[3])}</small></span><div class="bar"><i></i></div><span></span></div>'
-            for r in rows[1:]) + "</div>"
-    cells = [f"<tr>{''.join(f'<{tag}>{inline(c)}</{tag}>' for c in r)}</tr>" for r, tag in zip(rows, ["th"] + ["td"] * len(rows))]
+    if rows[0][0] == "Phase":  # a card each; the bar, the open tasks and "Focus now" follow the ticks
+        return '<div class="phases">' + "".join(
+            f'<article class="phase" data-ids="{" ".join(_ids(r[4]) + _ids(r[5]))}" data-focus="{" ".join(_ids(r[3]))}">'
+            f'<h3>{inline(r[0])} <span class="tag"></span></h3><p>{inline(r[1])}.</p><p class="soft"><b>PortLess:</b> {inline(r[2])}.</p>'
+            f'<div class="bar"><i></i></div><p class="left soft"></p><div class="first"></div>'
+            f'<button type="button" data-phase="{n}">Show its tasks</button></article>'
+            for n, r in enumerate(rows[1:], 1)) + "</div>"
+    cells = [f"<tr>{''.join(f'<{tag}>{_cell(c)}</{tag}>' for c in r)}</tr>" for r, tag in zip(rows, ["th"] + ["td"] * len(rows))]
     return f'<div class="wrap"><table>{"".join(cells)}</table></div>'
 
 
