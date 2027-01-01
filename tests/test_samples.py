@@ -39,6 +39,7 @@ def _company(monkeypatch):
 def _same(name: str, text: str) -> None:
     text = "\n".join(line.rstrip() for line in text.splitlines()).strip() + "\n"
     text = re.sub(r"\n{3,}", "\n\n", text)
+    text = re.sub(r"Generated \d{2} [A-Z][a-z]{2} \d{4}", "Generated DD Mon YYYY", text)  # the day of the test run
     path = HERE / name
     if os.getenv("UPDATE_SAMPLES"):
         path.parent.mkdir(parents=True, exist_ok=True)
