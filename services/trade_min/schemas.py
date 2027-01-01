@@ -147,6 +147,10 @@ class CounterpartyValidation(BaseModel):
     """Commercial register court + number from the site's legal notice (A.19)."""
     existence: list[str] = Field(default_factory=list)
     """Evidence the company exists beyond its website, for the badge: LEI, VIES, CIN, Udyam."""
+    import_refusals: list[str] = Field(default_factory=list)
+    """Shipments of this supplier a foreign border refused in the last two years, in words, newest first."""
+    export_board: str | None = None
+    """APEDA's public exporter list, for farm and food products: ``listed`` / ``not_listed`` / ``unchecked``."""
     checked_at: datetime | None = None
 
 

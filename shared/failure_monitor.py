@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 _events: dict[tuple[str, str], deque[tuple[float, bool]]] = {}
 _last_alert: dict[str, float] = {}
+_WORDS = {"llm": "no usable answer", "webhook": "signature refused"}
 
 
 def _num(name: str, default: float) -> float:
@@ -37,6 +38,8 @@ def record(kind: str, key: str, ok: bool, *, now: float | None = None) -> None:
     try:
         q = _events.setdefault((kind, key or "?"), deque(maxlen=2000))
         q.append((now if now is not None else time.monotonic(), bool(ok)))
+        from shared import partner_errors
+        partner_errors.record(kind, key, "ok" if ok else "failed", "" if ok else _WORDS.get(kind, "failed"))
     except Exception:  # noqa: BLE001
         pass
 
@@ -115,19 +118,35 @@ async def business_alerts(now: Any = None) -> list[str]:
     return out
 
 
+async def _shared_alerts() -> list[str]:
+    """What all running copies of the app counted together (partner_errors.py)."""
+    from shared import leader_lock, partner_errors
+    try:
+        if await leader_lock.once("partner_errors_tidy", 86400):
+            await partner_errors.tidy()
+        return await partner_errors.alerts()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("FailureMonitor: partner calls not read: %s", type(exc).__name__)
+        return []
+
+
 async def check_and_alert(*, now: float | None = None, send=None, business: list[str] | None = None) -> list[str]:
     now = now if now is not None else time.monotonic()
+    from shared import leader_lock
     repeat = _num("FAILURE_ALERT_REPEAT_MINUTES", 60) * 60
     fresh = []
     extra = business if business is not None else await business_alerts()
-    for a in status(now)["alerts"] + extra:
+    for a in status(now)["alerts"] + await _shared_alerts() + extra:
         key = a.split(" — ")[0]  # e.g. "LLM CALLS FAILING: buyer_agent"
         if a.startswith(("MONEY GATES WAITING", "EXCEPTIONS PILING UP", "EXPORT PROCEEDS OVERDUE", "DGFT DENIED LIST")):
             key = a.split(":")[0]  # the count changes; one alert per kind per period
-        if now - _last_alert.get(key, -1e12) < repeat:
+        wait = 86400.0 if key.startswith("PARTNER FAILING") else repeat  # a partner's fault is told once a day
+        if now - _last_alert.get(key, -1e12) < wait:
             continue
         _last_alert[key] = now
-        fresh.append(a)
+        # On Vercel the next check runs in another copy of the app, whose memory is empty.
+        if await leader_lock.once(f"alert:{key}", wait):
+            fresh.append(a)
     if fresh:
         sender = send
         if sender is None:
@@ -146,3 +165,5 @@ async def check_and_alert(*, now: float | None = None, send=None, business: list
 def reset_for_tests() -> None:
     _events.clear()
     _last_alert.clear()
+    from shared import partner_errors
+    partner_errors.reset_for_tests()

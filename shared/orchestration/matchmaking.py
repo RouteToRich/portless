@@ -822,6 +822,12 @@ async def send_indicative_offer(deal_id: str, payload: dict[str, Any]) -> dict[s
 # Confirm match (prospect → deal)
 # ---------------------------------------------------------------------------
 
+async def _refusal_flag(supplier: str | None) -> list[str]:
+    from shared.orchestration import refusals
+    await refusals.fresh()
+    return ["supplier_import_refusal"] if refusals.supplier_refusals(supplier) else []
+
+
 async def propose_match(deal: Any, pair: PairScore) -> str | None:
     gid = await _create_gate(
         deal, CONFIRM_ACTION,
@@ -834,7 +840,7 @@ async def propose_match(deal: Any, pair: PairScore) -> str | None:
         key=f"match-{deal.deal_id}-{pair.candidate_id}-{pair.offer_id}",
         amount=round((pair.buyer_price.value or 0) * pair.quantity_mt, 2),
         risk_flags=[f"probability_{int(pair.probability * 100)}pct"] + (["cross_prospect_offer"] if pair.origin_deal_id else [])
-        + (["calibrated"] if pair.calibrated else []),
+        + (["calibrated"] if pair.calibrated else []) + await _refusal_flag(pair.supplier_name),
     )
     from shared.orchestration import outcomes
     await outcomes.record_proposal(deal, pair, gid)

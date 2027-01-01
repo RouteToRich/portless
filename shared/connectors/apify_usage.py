@@ -334,18 +334,19 @@ async def cache_put(actor_key: str, key: str, rows: list[dict[str, Any]], run: d
 # Carrier tracking pause after source_refused
 # ---------------------------------------------------------------------------
 
-def tracking_paused() -> bool:
+def tracking_paused(line: str = "") -> bool:
+    """One shipping line that refuses says nothing about the others: each is paused alone."""
     if _env_flag("APIFY_CARRIER_TRACKING_RETRY_REFUSED", False):
         return False
-    return _tracking_refused_day.get("day") == day_key()
+    return (_tracking_refused_day.get(line) or {}).get("day") == day_key()
 
 
-def note_tracking_refused(detail: str) -> None:
-    _tracking_refused_day.update({"day": day_key(), "detail": detail})
+def note_tracking_refused(detail: str, line: str = "") -> None:
+    _tracking_refused_day[line] = {"day": day_key(), "detail": detail}
 
 
-def tracking_refused_detail() -> str:
-    return _tracking_refused_day.get("detail", "")
+def tracking_refused_detail(line: str = "") -> str:
+    return (_tracking_refused_day.get(line) or {}).get("detail", "")
 
 
 def reset_for_tests() -> None:

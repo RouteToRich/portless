@@ -268,6 +268,10 @@ def score_of(r: CounterpartyRecord, rel: dict[str, Any], track: dict[str, Any] |
     if evidence or r.cin or r.lei:
         pts += 5
         basis.append("company register evidence (+5)")
+    refused = len(r.validation.import_refusals) if r.validation else 0
+    if refused:
+        pts -= 10 * min(2, refused)
+        basis.append(f"{refused} shipment(s) refused abroad (−{10 * min(2, refused)})")
     # Certificates the supplier shows (its site, its papers): supplier trust (todo 13.6).
     if r.role == "supplier":
         certs = {c for pf in (r.product_facts or {}).values()

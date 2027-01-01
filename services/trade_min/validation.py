@@ -63,6 +63,7 @@ class _Subject:
     cin: str | None = None
     udyam: str | None = None
     legal_notice: dict | None = None
+    hs_codes: tuple[str, ...] = ()
     target: Any = None
     """The BuyerSignal / SellerCandidate / CounterpartyRecord the result is written to."""
     v: CounterpartyValidation = field(default_factory=CounterpartyValidation)
@@ -134,6 +135,10 @@ def decide(v: CounterpartyValidation, *, role: str, country: str | None,
         reasons.append(f"VAT number {v.vat_number} is not valid in EU VIES")
     if v.adverse_media in ("possible", "likely"):
         reasons.append(f"{v.adverse_media} adverse media (fraud / scam / default stories) — a person reads the hits")
+    if v.import_refusals:
+        reasons.append(f"{len(v.import_refusals)} shipment(s) refused at a foreign border: {v.import_refusals[0]}")
+    if v.export_board == "not_listed":
+        reasons.append("not found by its name on APEDA's exporter list: ask for its APEDA certificate (RCMC)")
     if v.domain_age_years is not None and v.domain_age_years < 1 and v.company_age_years is None:
         reasons.append(f"web domain only {v.domain_age_years:g} year(s) old")
     if v.site_stale:
@@ -264,6 +269,8 @@ def existence(v: CounterpartyValidation, s: _Subject | None = None, now: datetim
         out.append(f"Udyam {s.udyam}")
     if v.gst == "active":
         out.append("GST active")
+    if v.export_board == "listed":
+        out.append("on APEDA's exporter list")
     ln = (s.legal_notice if s is not None else None) or {}
     if ln.get("register_number"):
         out.append(f"commercial register {(ln.get('register_court') or '').strip()} {ln['register_number']}".replace("  ", " ")
@@ -286,6 +293,54 @@ async def _india(subjects: list[_Subject]) -> None:
         if hit and s.v.sanctions != "block":
             s.v.sanctions = "review"
             s.v.sanctions_reason = f"looks like '{hit['entry']}' on India's list of {hit['label']}"[:300]
+
+
+def _past_refusals(name: str | None) -> list[str]:
+    from shared.orchestration import refusals
+    rows = sorted(refusals.supplier_refusals(name), key=lambda r: str(r.get("date") or ""), reverse=True)
+    return [refusals.in_words(r) for r in rows[:5]]
+
+
+async def _refused(subjects: list[_Subject]) -> None:
+    """Shipments refused abroad that name this supplier (stored by the daily job: free)."""
+    from shared.orchestration import refusals
+    await refusals.fresh()
+    for s in subjects:
+        if s.indian_supplier:
+            s.v.import_refusals = _past_refusals(s.name) or _past_refusals(s.legal_name)
+
+
+# Products whose exporters register with APEDA: meat, dairy, flowers, vegetables, fruit, cereals, flour, guar gum, pickles,
+# sugar, cocoa, biscuits, preserved fruit, drinks (chapters; fish is MPEDA, tea, coffee and spices have boards of their own).
+_APEDA_CHAPTERS = {"02", "04", "06", "07", "08", "10", "11", "16", "17", "18", "19", "20", "21", "22"}
+
+
+async def _export_board(subjects: list[_Subject]) -> None:
+    """Is the supplier on APEDA's public exporter list? One run for all of them; a stored answer is kept."""
+    todo = [s for s in subjects if s.indian_supplier and any(str(h)[:2] in _APEDA_CHAPTERS for h in s.hs_codes)]
+    for s in list(todo):
+        old = getattr(getattr(s.target, "validation", None), "export_board", None)
+        if old == "listed":
+            s.v.export_board = old
+            todo.remove(s)
+    from shared.orchestration import registration_checks
+    conn = _connector("apify_registry_lookup") if todo and registration_checks.enabled() else None
+    if conn is None:
+        return
+    for s in todo:
+        s.v.export_board = "unchecked"
+    try:
+        result = await conn.quote({"lookups": [{"kind": "apeda_rcmc", "name": s.legal_name or s.name} for s in todo]})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Validation: export-board lookup failed: %s", exc)
+        return
+    if result.get("stub"):
+        return
+    _count_run()
+    answers = {_norm(r.get("asked")): r["status"] for r in result.get("lookups", []) if r.get("asked")}
+    for s in todo:
+        s.v.export_board = {"active": "listed", "not_found": "not_listed"}.get(
+            answers.get(_norm(s.legal_name or s.name), ""), "unchecked")
 
 
 async def _qualify(subjects: list[_Subject]) -> None:
@@ -360,7 +415,8 @@ def _registry_word(result: dict | None) -> str:
 
 
 async def _run(subjects: list[_Subject], now: datetime) -> None:
-    await asyncio.gather(_screen(subjects), _qualify(subjects), *(_registries(s) for s in subjects))
+    await asyncio.gather(_screen(subjects), _qualify(subjects), _export_board(subjects), _refused(subjects),
+                         *(_registries(s) for s in subjects))
     await _india(subjects)
     from shared import phone_check
     for s in subjects:
@@ -394,12 +450,24 @@ def _seller_subject(s: SellerCandidate) -> _Subject:
     return _Subject(role="supplier", name=s.company_name, country=s.country, email=s.email,
                     email_status=s.email_status, phone=s.phone, website=s.website,
                     gstin=s.gstin, iec=s.iec, target=s, vat_number=s.vat_number, cin=s.cin, udyam=s.udyam,
-                    legal_notice=getattr(s, "legal_notice", None))
+                    legal_notice=getattr(s, "legal_notice", None), hs_codes=(s.hs_code or "",))
 
 
 def _rank(item: Any) -> tuple:
     has_contact = bool(getattr(item, "email", None) or getattr(item, "phone", None))
     return (not has_contact, -(getattr(item, "fit_score", None) or 0))
+
+
+async def _with_new_refusals(v: CounterpartyValidation, role: str, item: Any) -> CounterpartyValidation:
+    """A stored check is reused for a month; a shipment refused since then is added to it."""
+    if role != "supplier":
+        return v
+    subject = _seller_subject(item)
+    subject.v = v.model_copy(deep=True)
+    await _refused([subject])
+    if subject.v.import_refusals == v.import_refusals:
+        return v
+    return decide(subject.v, role=role, country=item.country, has_phone=bool(item.phone))
 
 
 async def validate_scan(buyers: list[BuyerSignal], sellers: list[SellerCandidate],
@@ -430,7 +498,7 @@ async def validate_scan(buyers: list[BuyerSignal], sellers: list[SellerCandidate
             for item in ranked:
                 old = await store.get(directory.record_key(role, name_of(item), item.website))
                 if not force and old is not None and is_fresh(old.validation, now):
-                    item.validation = old.validation
+                    item.validation = await _with_new_refusals(old.validation, role, item)
                     counts["reused"] += 1
                 else:
                     picked.append(build(item))
@@ -450,7 +518,7 @@ async def validate_record(rec: CounterpartyRecord) -> CounterpartyRecord:
                        email_status=(rec.validation.email if rec.validation else None),
                        phone=rec.phone, website=rec.website, gstin=rec.gstin, iec=rec.iec, target=rec,
                        vat_number=rec.vat_number, lei=rec.lei, legal_name=rec.legal_name, cin=rec.cin,
-                       udyam=rec.udyam, legal_notice=rec.legal_notice)
+                       udyam=rec.udyam, legal_notice=rec.legal_notice, hs_codes=tuple(rec.hs_codes or ()))
     await _run([subject], datetime.now(timezone.utc))
     return rec
 

@@ -265,6 +265,12 @@ def supplier_trust(s: SellerCandidate, cfg: PairMatchConfig = DEFAULT_PAIR_CONFI
         if v.iec == "active":
             pts += 5
             parts = [p if p != "IEC" else "IEC active" for p in parts]
+        if v.export_board == "listed":
+            pts += 10
+            parts.append("APEDA listed")
+        if v.import_refusals:
+            pts -= 20
+            checked += f"; {len(v.import_refusals)} shipment(s) refused abroad"
     credentials = pts
     if s.fit_score is not None:
         credentials = 0.75 * pts + 0.25 * s.fit_score

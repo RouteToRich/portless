@@ -311,7 +311,7 @@ Feature: shared/connectors/apify — unit tests
       And from shared.connectors.registry import get_connector
       And rows = [{'containerNumber': 'MSKU1234567', 'carrier': 'Maersk', 'status': 'Delivered', 'location': 'Hamburg', 'eventAt': '2026-10-20T10:00:00Z', 'events': [{'s…
       And monkeypatch.setattr(ApifyCarrierTrackingConnector, 'configured', property(lambda self: True))
-      And … 1 more setup step(s)
+      And … 2 more setup step(s)
       When conn = get_connector('apify_carrier_tracking')
       And stub = await conn.quote({'container_number': 'MSKU1234567'})
       And await conn.quote({})

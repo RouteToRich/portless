@@ -16,7 +16,7 @@ once the runbook says the incident is over.
 ## 1. A provider is down (Tazapay, Escrow.com, QIMA, Maersk, Payoneer, Apify)
 
 **You notice:** Telegram failure alerts, `deal.exception` with `CONNECTOR_ERROR`, gates whose
-callback failed (`action_required: manual_retry_or_intervention`), `GET /health/failures`.
+callback failed (`action_required: manual_retry_or_intervention`), `GET /health/failures`, `GET /health/errors` (System Health, "Calls that failed": which partner, how often, since when).
 
 1. Confirm it is the provider: its status page; `GET /health/readiness` (is our key still valid?).
 2. Do **not** retry money steps by hand while the provider is unclear — a release may have

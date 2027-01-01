@@ -15,7 +15,7 @@ Work on one phase at a time. The only exception: start phase 2 now, next to phas
 | 3. Real partners | Escrow, inspection, shipping and supplier payment work with your own accounts | Built, but tried only on our own simulators. Supplier payment in rupees is not built: it waits for your decision | Y38, Y39, Y44 | Y38 to Y44, Y46, Y47 | C05 to C10, C12, C39 |
 | 4. First real trade | One small order, paid, with the profit in your bank | The safety checks are done. Your real products and the order itself are missing | Y52, Y53, Y60 | Y52 to Y56, Y58, Y60 to Y64 | C15 to C21, C38 |
 | 5. Hands off | PortLess does more steps alone and repeats good orders | Mostly built and switched off on purpose until the first trade has worked | Y65, Y66, Y69 | Y17 to Y19, Y48, Y49, Y51, Y57, Y59, Y65 to Y70 | C13, C22 to C29, C33, C35 |
-| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71 to Y73 | C30 to C32, C34, C36, C40 |
+| 6. Grow | More partners, more income ideas, more currencies | Ideas for later | Y71, Y72 | Y50, Y71 to Y74 | C30 to C32, C34, C36, C40, C41 |
 
 ## How ready is each step for a real trade
 
@@ -49,13 +49,13 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**18 of 113 tasks done.** Still open:
+**21 of 115 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
-| After the first trades | 15 | 12 |
+| After the first trades | 16 | 10 |
 | Later | 3 | 5 |
 <!-- counts:end -->
 
@@ -194,6 +194,10 @@ Last checked: 2027-01-01
   - Why: Redkik sells cover per shipment through its system, so the certificate arrives without anybody writing. PortLess is connected to it, tried on our simulator only.
   - Do: ask them for written answers to two questions. Does an insurer licensed in India stand behind the policy for an Indian exporter? Is the cover Institute Cargo Clauses (A)? Show the answers to your broker or lawyer. With two yes, ask for test keys and put them in Vercel yourself, never in the chat: `REDKIK_CLIENT_ID` and `REDKIK_CLIENT_SECRET`. Then tell Claude to start the trial (C40). After the trial, ask for live keys and replace the test keys in Vercel. Remove `REDKIK_BASE_URL` if it was set for the trial. Set `REDKIK_POLICY_CHECKED` to `true` and `INSURANCE_PROVIDER` to `redkik`, then redeploy. Until then the e-mail way (Y34) stays on.
   - Done when: System Health shows Redkik connected and the first shipment has a certificate from Redkik.
+- [ ] **Y74 · Free tracking keys of Hapag-Lloyd and CMA CGM** `grow` `account`
+  - Why: with them PortLess follows these containers by itself and the buyer hears about every step.
+  - Do: register for free at `api-portal.hlag.com` and `api-portal.cma-cgm.com` and ask for the container tracking product. Put the keys in Vercel yourself, never in the chat: `HAPAG_LLOYD_CLIENT_ID`, `HAPAG_LLOYD_CLIENT_SECRET` and `CMA_CGM_API_KEY`. Then redeploy. Only needed when a forwarder ships with one of these lines.
+  - Done when: System Health names both lines as tracked automatically.
 - [ ] **Y35 · Lawyer reads the contracts and rules** `first trade` `check`
   - Why: these texts bind you.
   - Do: sales contract, supplier terms, yearly agreement, privacy policy, customer checks (KYC and anti-money-laundering), blocked-country lists, how long records are kept, and which countries allow a first e-mail to a company you do not know. Ask that the inspection result is final for the payment stages. Ask the bank whether our sanctions check is enough for it.
@@ -432,16 +436,22 @@ Do these one by one, each after a few trades without a surprise.
   - Why: buyers often order a list, such as two rice grades and three pack sizes. Price, papers, inspection and containers per line.
 - [ ] **C24 · Better view of orders with several suppliers** `grow` `build`
   - Do: status per supplier on the deal board and in the evidence file; cheapest container choice per supplier; sell one supplier's extra stock to a second buyer.
-- [ ] **C25 · Container tracking for every shipping line** `grow` `build`
+- [x] **C25 · Container tracking for more shipping lines** `grow` `build`
   - Why: only Maersk is tracked automatically. Our Apify tracker can now use free carrier keys, but the app still treats it as refused.
   - Do: pass the free keys for Hapag-Lloyd and CMA CGM, try real containers, switch it on and note which lines still need another way.
+  - Result: switched on. MSC answered in a live try without a key. Hapag-Lloyd and CMA CGM start by themselves as soon as their free keys are in Vercel (Y74); they are not tried with a key yet. Maersk bookings are tracked by Maersk itself. For COSCO, ONE and the other lines staff still enter the milestones, and the order now says so instead of staying silent.
+- [ ] **C41 · Follow a real moving container** `grow` `test`
+  - Why: only an old MSC container could be tried. It shows that the line answers, not that every step on the way is read correctly.
+  - Do: follow one moving container each of MSC, Hapag-Lloyd and CMA CGM until delivery, correct what is read wrongly, and teach our reader the COSCO answer.
+  - After: Y74
 - [ ] **C26 · Phone and keyboard check of the whole console** `grow` `build`
   - Why: the new pages work on the phone; the older ones were made for a desktop.
 - [ ] **C27 · Check the improved buyer search on live results** `grow` `test`
   - Why: contact persons, product range, legal-notice page, local-language search and the country filter are built in our reader and in the app. Nobody has checked yet how good the results are.
   - Do: one scan for two products in three countries, then read 20 companies by hand and repair what is wrong or missing.
-- [ ] **C28 · Use the last risk facts per company** `grow` `build`
+- [x] **C28 · Use the last risk facts per company** `grow` `build`
   - Why: company age, bad press and foreign registers are already used in the check. Refused shipments and export-board registration are read by our reader, but the app does not use them.
+  - Result: each supplier check now looks for shipments refused abroad in the last two years and, for farm products, whether the supplier is on APEDA's exporter list. Refusals lower the supplier's score and show as a warning before you confirm a match. Today the refusals come from Japan only (31 lots from India in 12 months); the American list needs its address in `FDA_REFUSALS_URL`. The Spices Board and other boards are not read.
 - [ ] **C29 · Fresher market numbers** `grow` `build`
   - Do: use the lower duty India pays under trade agreements for every market, add Dubai customs data, and ITC Trade Map if its terms allow it.
 - [ ] **C30 · Repair or retire weak data readers** `later` `build`
@@ -454,8 +464,9 @@ Do these one by one, each after a few trades without a surprise.
   - Why: five worked trades, used for training, tests and the pilot.
 - [ ] **C34 · Keep the code healthy** `later` `test`
   - Do: test coverage back to 95 %, type checks on the money parts, tests that the tests catch mistakes, a test system next to the live one, a short report per release, a test for every bug fixed.
-- [ ] **C35 · One view of errors** `grow` `build`
+- [x] **C35 · One view of errors** `grow` `build`
   - Why: warnings reach Telegram, but there is no picture of error rates per partner.
+  - Result: System Health has a card "Calls that failed". It shows each partner, how many calls failed in 24 hours, the last 7 days and the last error. Telegram tells you once a day when a partner you need fails most of the time. Counting started with this version, so the card fills up over the first days.
 - [ ] **C36 · Better knowledge search** `later` `build`
   - Do: let the shared knowledge service find relations between companies and products with the model instead of fixed patterns.
 
@@ -511,7 +522,7 @@ Every Apify actor the app knows, what it is for, and whether it runs. All belong
 
 | Actor | What it brings | What is missing | Code name |
 |---|---|---|---|
-| `multi-carrier-tracking-ai` | Where a container or a sample parcel is | It uses public Store actors, which our Apify plan refuses. Maersk bookings are tracked by Maersk itself; for others staff enter the milestones | `CARRIER_TRACKING`, `COURIER_TRACKING` |
+| `multi-carrier-tracking-ai` | Where a container or a sample parcel is | MSC works without a key; Hapag-Lloyd and CMA CGM need their free keys (Y74). Maersk bookings are tracked by Maersk itself; for other lines staff enter the milestones | `CARRIER_TRACKING`, `COURIER_TRACKING` |
 
 ## Connected, switched off
 

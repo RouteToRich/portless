@@ -106,6 +106,11 @@ def _check(id_: str, category: str, label: str, ok: bool, *, warn_only: bool = F
             "detail": ok_detail if ok else fail_detail}
 
 
+def _tracking_lines() -> dict[str, list[str]]:
+    from shared.connectors import tracking_lines
+    return tracking_lines.overview()
+
+
 def evaluate() -> dict[str, Any]:
     """Compute the readiness report (pure: environment + settings only)."""
     from shared.config import settings
@@ -249,7 +254,8 @@ def evaluate() -> dict[str, Any]:
     checks.append(_check(
         "carrier_tracking", "operations", "Carrier tracking (delivery → acceptance window)",
         bool(apify.get("token_present")) and bool(tracking) and not refused, warn_only=True,
-        ok_detail=f"{tracking.get('actor', 'multi-carrier-tracking-ai')} polled every TRACKING_POLL_HOURS; DELIVERED opens the buyer's window",
+        ok_detail=("; ".join(f"{words}: {', '.join(names)}" for words, names in zip(
+            ("tracked automatically", "needs its free key", "milestones by hand"), _tracking_lines().values()) if names)),
         fail_detail=(f"last tracking poll refused: {last_tracking.get('detail')} — {fallback}" if refused
                      else f"no carrier-tracking actor — {fallback}"),
     ))

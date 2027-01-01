@@ -89,6 +89,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from shared.log_format import install as _json_logs
     _json_logs()  # LOG_FORMAT=json: one JSON object per line for the hosting log search
     _redact_logs()
+    from shared import partner_errors as _partner_errors
+    _partner_errors.install()  # every call to a partner is counted (System Health: what fails)
 
     # ── Production readiness gate (P1-1) ──────────────────────────────────
     # Names every silent fallback (stub escrow, unsigned money webhooks,
@@ -513,6 +515,12 @@ def create_app() -> FastAPI:
         """Last beat of every background watcher; ``stale`` when none came for 3 × its interval."""
         from shared import heartbeat
         return await heartbeat.status()
+
+    @app.get("/health/errors", tags=["meta"])
+    async def partner_errors(days: int = 7, _user: AuthUser = Depends(require_portless)) -> dict:
+        """Calls per partner that failed: last 24 hours, per day, and the last error."""
+        from shared import partner_errors as errors
+        return await errors.report(days)
 
     @app.get("/health/connections", tags=["meta"])
     async def connections(_user: AuthUser = Depends(require_portless)) -> dict:

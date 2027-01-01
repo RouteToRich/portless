@@ -1442,12 +1442,11 @@ class ApifyCarrierTrackingConnector(ApifyActorConnector):
     "events"}], "not_tracked": [...]}`` with ``milestone`` in the shield-link
     vocabulary (DEPARTED / IN_TRANSIT / ARRIVED / DELIVERED).
 
-    The actor looks numbers up through the public carrier Actors (MSC, Maersk,
-    CMA CGM ...) in ``live`` mode. An Apify plan that cannot run public Store
-    Actors ends the run SUCCEEDED with 0 rows and ``OUTPUT.ok: false`` --
-    returned here as ``source_refused`` (never raised), so the watcher's poll
-    reports it and the acceptance window falls back to
-    ``INSPECTION_WINDOW_FALLBACK_DAYS`` after customs clearance.
+    The actor reads the lines itself: MSC without a key, Maersk / Hapag-Lloyd / CMA CGM with their
+    free keys (``tracking_lines.py``); a line it cannot read answers a free ``not_tracked`` row that
+    says why. A run that ends with 0 rows and ``OUTPUT.ok: false`` is returned as ``source_refused``
+    (never raised) and pauses that one line for the day. Without tracking the acceptance window
+    opens by hand or ``INSPECTION_WINDOW_FALLBACK_DAYS`` after customs clearance.
     """
 
     name = "apify_carrier_tracking"
@@ -1495,9 +1494,21 @@ class ApifyCarrierTrackingConnector(ApifyActorConnector):
             "failOnSourceError": False,
             "enableAi": False,        # tracking is deterministic -- no scoring tier
         }
-        if self.configured and _usage.tracking_paused():
+        from . import tracking_lines
+        line = tracking_lines.line_of(refs, carrier)
+        line_key = line.slug if line else ""
+        if line is not None and self.configured and tracking_lines.how(line) != "automatic":
+            # Nobody could answer: no run is started, staff read what to do on the order.
+            detail = tracking_lines.what_to_do(line)
+            _note_tracking("not_tracked", f"{refs[0]}: {detail}")
+            return {"shipments": [], "total": 0, "actor": self.actor_ref,
+                    "not_tracked": [{"ref": refs[0], "problem": tracking_lines.how(line), "detail": detail}]}
+        keys = tracking_lines.key_lines()
+        if keys:
+            actor_input["carrierApiKeys"] = keys
+        if self.configured and _usage.tracking_paused(line_key):
             detail = ("carrier tracking paused for today after source_refused: "
-                      + (_usage.tracking_refused_detail() or "the carrier source refused the run")
+                      + (_usage.tracking_refused_detail(line_key) or "the carrier source refused the run")
                       + " — tracking: staff milestones only")
             return {"shipments": [], "total": 0, "actor": self.actor_ref, "source_refused": True,
                     "paused": True, "detail": detail}
@@ -1515,7 +1526,7 @@ class ApifyCarrierTrackingConnector(ApifyActorConnector):
                 logger.warning("Apify carrier tracking: %s — no more tracking runs today "
                                "(APIFY_CARRIER_TRACKING_RETRY_REFUSED=true once the actor can run)", detail)
                 _note_tracking("source_refused", detail)
-                _usage.note_tracking_refused(detail)
+                _usage.note_tracking_refused(detail, line_key)
                 return {"shipments": [], "total": 0, "actor": self.actor_ref,
                         "source_refused": True, "detail": detail}
         shipments: list[dict[str, Any]] = []

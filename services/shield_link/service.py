@@ -1103,12 +1103,12 @@ async def record_loading(deal_id: str, req: LoadingRecordRequest) -> dict[str, A
 TRACKING_STAFF_ONLY = "tracking: staff milestones only"
 
 
-async def _note_staff_milestones_only(deal_id: str) -> None:
-    """Say on the deal that the tracking actor cannot run, so milestones come from staff
+async def _note_staff_milestones_only(deal_id: str, why: str = "") -> None:
+    """Say on the deal that (and why) its box is not tracked, so milestones come from staff
     (``POST /shield-link/freight/{ref}/milestone``) or the forwarder webhook. Never raises."""
     try:
         from services.deals.repository import get_repository as deals_repo  # type: ignore[import]
-        await deals_repo().set_fields(deal_id, {"freight_status_detail": TRACKING_STAFF_ONLY})
+        await deals_repo().set_fields(deal_id, {"freight_status_detail": TRACKING_STAFF_ONLY + (f" ({why})" if why else "")})
     except Exception as exc:  # noqa: BLE001
         logger.debug("ShieldLink: tracking note not written for %s: %s", deal_id, exc)
 
@@ -1117,7 +1117,8 @@ async def poll_tracking(deal_id: str) -> dict[str, Any]:
     """Ask the carrier-tracking actor where the deal's container is and record
     the latest milestone. Returns ``{"status": ...}`` — ``no_booking`` /
     ``no_reference`` / ``stub`` (actor not configured) / ``source_refused`` (the
-    Apify plan cannot run the carrier Actors) / ``no_event`` / ``unchanged`` / ``ok``.
+    tracker refused the run) / ``not_tracked`` (this shipping line needs its free key, or is not read
+    yet) / ``no_event`` / ``unchanged`` / ``ok``.
     Never raises: a tracking failure must not break the watcher sweep."""
     repo = get_repository()
     orders = await repo.list_by_deal(deal_id)
@@ -1150,7 +1151,12 @@ async def poll_tracking(deal_id: str) -> dict[str, Any]:
                 "detail": result.get("detail"), "paused": bool(result.get("paused"))}
     shipment = next((s for s in result.get("shipments") or [] if s.get("milestone")), None)
     if shipment is None:
-        return {"status": "no_event", "deal_id": deal_id, "tpo_id": tpo.tpo_id}
+        unread = next((n for n in result.get("not_tracked") or [] if n.get("problem") in ("needs_key", "by_hand")), None)
+        if unread:  # this line gives no automatic answer: staff read on the order what to do
+            await _note_staff_milestones_only(deal_id, unread["detail"])
+            return {"status": "not_tracked", "deal_id": deal_id, "tpo_id": tpo.tpo_id, "detail": unread["detail"]}
+        return {"status": "no_event", "deal_id": deal_id, "tpo_id": tpo.tpo_id,
+                **({"detail": result["not_tracked"][0].get("detail")} if result.get("not_tracked") else {})}
     await provider_connections.note_use("carrier_tracking")
     milestone = shipment["milestone"]
     if tpo.last_milestone == milestone:

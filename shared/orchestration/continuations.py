@@ -980,6 +980,7 @@ async def on_quote_received(event: DomainEvent) -> None:
         except Exception:  # noqa: BLE001
             pass
         from shared.orchestration import refusals as _refusals
+        await _refusals.fresh()
         if _refusals.supplier_refusals(company):
             flags.append("supplier_import_refusal")
         hard = "gst_not_verified" in flags or "iec_inactive" in flags or "supplier_import_refusal" in flags

@@ -216,8 +216,7 @@ class ApifyImportRefusalsConnector(_PendingActor):
     run_timeout = 600.0
 
     async def quote(self, request: dict[str, Any]) -> dict[str, Any]:
-        if self.configured and not (request.get("hs_codes") or request.get("products")):
-            return self._nothing_asked()
+        # The country of origin alone is a filter here: every refused Indian exporter, whatever the product.
         rows = await self._rows({"sourceMode": "live", "originCountries": ["IN"], "hsCodes": request.get("hs_codes") or [],
                                  "products": request.get("products") or [],
                                  **({"since": request["since"]} if request.get("since") else {})},
@@ -234,7 +233,7 @@ class ApifyImportRefusalsConnector(_PendingActor):
         return {"country": iso2(where) or where, "authority": r.get("authority"),
                 "date": _first(r.get("publishedOn"), r.get("date")),
                 "product": r.get("product"), "hs_code": _hs(r.get("hsCode")), "exporter": r.get("exporterName"),
-                "exporter_city": r.get("exporterCity"), "hazard": (r.get("hazard") or "").lower() or None,
+                "exporter_city": r.get("exporterCity"), "hazard": (r.get("hazard") or "").lower().replace("_", " ") or None,
                 "hazard_detail": r.get("hazardDetail"), "action": r.get("action"), "reference": r.get("reference"),
                 "url": _first(r.get("link"), r.get("url"), r.get("sourceUrl"))}
 
@@ -271,7 +270,7 @@ class ApifyRegistryLookupConnector(_PendingActor):
             # APEDA's list is searched by name and shows no number: only the very same name counts.
             same = _name_key(r.get("companyName")) == _name_key(r.get("lookupQuery"))
             status = "active" if same and _name_key(r.get("companyName")) else "unknown"
-        return {"kind": "apeda_rcmc" if kind == "apeda" else kind,
+        return {"kind": "apeda_rcmc" if kind == "apeda" else kind, "asked": r.get("lookupQuery"),
                 "number": str(_first(r.get("number"), r.get("registrationNumber"), r.get("lookupQuery")) or "").strip(),
                 "status": status if status in ("active", "expired", "suspended", "not_found") else "unknown",
                 "valid_until": r.get("validUntil"), "company": r.get("companyName"), "address": r.get("address"),

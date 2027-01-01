@@ -369,6 +369,7 @@ class TestApifyBudgetAndTracking:
                  "eventAt": "2026-10-20T10:00:00Z", "events": [{"status": "Discharged"}]}]
         monkeypatch.setattr(ApifyCarrierTrackingConnector, "configured", property(lambda self: True))
         monkeypatch.setattr(ApifyCarrierTrackingConnector, "run", AsyncMock(return_value=rows))
+        monkeypatch.setenv("MAERSK_CONSUMER_KEY", "k-1")  # Maersk answers only with its key
         out = await conn.quote({"container_number": "MSKU1234567", "carrier": "MAEU"})
         assert out["total"] == 1 and out["shipments"][0]["milestone"] == "DELIVERED"
         assert out["shipments"][0]["delivered"] is True and out["shipments"][0]["location"] == "Hamburg"

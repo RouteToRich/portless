@@ -226,6 +226,16 @@ class ImapPoller:
 
     async def poll_once(self) -> int:
         """Read the folder once and hand over what is new. Raises when the mailbox cannot be read."""
+        from shared import partner_errors
+        try:
+            n = await self._read_all()
+        except Exception as exc:
+            partner_errors.record("mail", "Reading the mailbox", "failed", type(exc).__name__)
+            raise
+        partner_errors.record("mail", "Reading the mailbox", "ok")
+        return n
+
+    async def _read_all(self) -> int:
         n = 0
         async for raw_email in self._fetch_new():
             n += 1

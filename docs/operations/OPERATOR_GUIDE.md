@@ -104,6 +104,12 @@ Switch first (see `RUNBOOKS.md`).
   not proven, or only tried on a test system. Red: refused or down. Trials on our simulators never count.
 - **Approve from Telegram** (System Health). Connect the bot once, then each person clicks "Link my Telegram" and presses Start.
   Each press is confirmed with a second one. A lost phone: "Unlink" next to the name.
+- **Calls that failed** (System Health). Each partner PortLess talks to, how many calls failed in the last 24 hours and the last
+  7 days, and the last error. A partner marked "failing now" needs a look; Telegram tells you once a day.
+- **Containers of other shipping lines.** MSC is followed automatically, Hapag-Lloyd and CMA CGM once their free keys are set.
+  For any other line the order says that you must enter the milestones yourself.
+- **Refused abroad** (Buyers & Suppliers, red mark). A shipment of this supplier was refused at a foreign border in the last two
+  years. Ask the supplier what happened before you confirm a match.
 - **Connections** (System Health). What is missing for each provider, a check that only signs in, and the webhook address to
   give them.
 - **Private pages** (deal page). Every order e-mail carries a link to that company's own page. The buyer reads and accepts the

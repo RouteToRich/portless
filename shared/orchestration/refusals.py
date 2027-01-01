@@ -22,6 +22,7 @@ import io
 import logging
 import os
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -31,6 +32,8 @@ EU = {"AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "H
       "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"}
 _rows: dict[str, dict[str, Any]] = {}
 _last: dict[str, str] = {}
+_loaded_at = 0.0
+_STALE_SECONDS = 600.0
 _LEGAL = re.compile(r"\b(pvt|private|ltd|limited|llp|inc|co|company|exports?|industries|traders?|enterprises?)\b\.?")
 
 
@@ -77,7 +80,15 @@ async def store(rows: list[dict[str, Any]]) -> int:
     return new
 
 
+async def fresh() -> None:
+    """Rows another running copy of the app stored since this one started are read again every ten minutes."""
+    if time.monotonic() - _loaded_at > _STALE_SECONDS:
+        await load()
+
+
 async def load() -> None:
+    global _loaded_at
+    _loaded_at = time.monotonic()
     col = _collection()
     if col is None:
         return
@@ -109,6 +120,13 @@ def tests_for(hs: str | None, market: str | None, today: date | None = None) -> 
         if r.get("hazard") and str(r.get("hs_code") or "")[:4] == h4 and _market_match(r.get("country"), market) and _recent(r, today):
             counts[r["hazard"]] = counts.get(r["hazard"], 0) + 1
     return [k for k, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def in_words(r: dict[str, Any]) -> str:
+    """``US FDA 2026-05-01: rice, salmonella``."""
+    place = " ".join(str(x) for x in (r.get("country"), r.get("authority")) if x)
+    what = ", ".join(str(x)[:60] for x in (r.get("product"), r.get("hazard") or r.get("hazard_detail")) if x)
+    return f"{place} {str(r.get('date') or '')[:10]}: {what or 'shipment refused'}".strip()
 
 
 def supplier_refusals(name: str | None, today: date | None = None) -> list[dict[str, Any]]:
@@ -180,14 +198,12 @@ async def daily(now: datetime | None = None) -> dict[str, Any] | None:
         return None
     since = _last.get("day")
     _last["day"] = day
-    from shared import catalogue
     from shared.connectors.registry import get_connector
-    lines = catalogue.active_lines()
     out: dict[str, Any] = {}
     try:
-        res = await get_connector("apify_import_refusals").quote({
-            "hs_codes": sorted({str(getattr(line, "hs_code", ""))[:6] for line in lines}),
-            "products": sorted({getattr(line, "name", "") for line in lines if getattr(line, "name", "")}), "since": since})
+        # Every refused Indian exporter, not only our own products: a supplier's record is its record.
+        res = await get_connector("apify_import_refusals").quote(
+            {"since": since or (now.date() - timedelta(days=lookback_days())).isoformat()})
         out["actor_new"] = 0 if res.get("stub") else await store(res.get("refusals", []))
     except Exception as exc:  # noqa: BLE001
         out["actor_error"] = str(exc)[:200]
@@ -196,5 +212,7 @@ async def daily(now: datetime | None = None) -> dict[str, Any] | None:
 
 
 def reset_for_tests() -> None:
+    global _loaded_at
     _rows.clear()
     _last.clear()
+    _loaded_at = 0.0
