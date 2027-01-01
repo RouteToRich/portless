@@ -1455,9 +1455,12 @@ async def deal_realisation(deal_id: str, user: AuthUser = Depends(get_current_us
 @router.get("/{deal_id}/containers")
 async def deal_containers(deal_id: str, user: AuthUser = Depends(get_current_user)) -> dict:
     """The cheapest container mix for the deal's lot and lane (per-size lane quotes, the
-    product's stowage factor) and how full it travels."""
+    product's stowage factor) and how full it travels. Several suppliers: each fills its own boxes,
+    so there is one choice per supplier (``suppliers``) and the total."""
     deal = await _org_deal(deal_id, user)
-    from shared.orchestration import container_choice
+    from shared.orchestration import container_choice, supplier_legs
+    if supplier_legs.is_multi(deal):
+        return await container_choice.for_suppliers(deal)
     return await container_choice.choose(deal.market, deal.hs_code, float(deal.quantity_mt or 20.0))
 
 
@@ -1495,26 +1498,26 @@ _PROFIT_LABELS = {
 @router.get("/{deal_id}/profit")
 async def deal_profit(deal_id: str, user: AuthUser = Depends(get_current_user)) -> dict:
     """From sale value to PortLess's profit, line by line: sale (PI) − supplier
-    (PO) = gross spread, minus every PortLess cost (actual where a provider
-    order reported one or the escrow charged it, otherwise the cost sheet's
+    (PO, or all POs of an order with several suppliers) = gross spread, minus every PortLess cost (actual where a
+    provider order reported one or the escrow charged it, otherwise the cost sheet's
     estimate), = net profit and its % of the sale."""
-    await _org_deal(deal_id, user)
+    deal = await _org_deal(deal_id, user)
     from agents.negotiation_agent.repository import get_repository as neg_repo  # type: ignore[import]
     from services.dealmaker.repository import get_repository as dm_repo  # type: ignore[import]
-    from shared.orchestration import trade_costs
+    from shared.orchestration import supplier_legs, trade_costs
 
     session = await neg_repo().get_session_by_deal(deal_id)
     pi = await dm_repo().get_pi_by_deal(deal_id)
-    po = await dm_repo().get_po_by_deal(deal_id)
+    _pos, po_value, po_price, ordered = await supplier_legs.orders_of(deal)
     qty = float((pi.quantity_mt if pi else None) or (session.quantity_mt if session else None) or 0.0)
     buyer_price = (pi.agreed_price if pi else None) or (session.agreed_price if session else None)
-    supplier_price = (po.agreed_price if po else None) or (
+    supplier_price = (round(po_price, 2) if po_price else None) or (
         (session.supplier_last_quote or session.supplier_quote_price) if session else None)
     if not qty or not buyer_price or not supplier_price:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="no agreed buyer and supplier price yet — nothing to break down")
     sale = round(pi.total_value if pi else buyer_price * qty, 2)
-    supplier = round(po.total_value if po else supplier_price * qty, 2)
+    supplier = round(po_value if po_value else supplier_price * qty, 2)
     gross = round(sale - supplier, 2)
 
     sheet = session.cost_sheet if session else None
@@ -1545,7 +1548,7 @@ async def deal_profit(deal_id: str, user: AuthUser = Depends(get_current_user)) 
     return {
         "deal_id": deal_id, "quantity_mt": qty, "currency": "USD",
         "sale_value": sale, "buyer_price_per_mt": buyer_price, "sale_basis": "PI" if pi else "agreed price",
-        "supplier_cost": supplier, "supplier_price_per_mt": supplier_price, "supplier_basis": "PO" if po else "supplier quote",
+        "supplier_cost": supplier, "supplier_price_per_mt": supplier_price, "supplier_basis": "PO" if ordered else "supplier quote",
         "gross_spread": gross, "gross_spread_pct": round(gross / sale * 100, 2),
         "costs": lines, "costs_total": total, "costs_pct": round(total / sale * 100, 2),
         "net_profit": net, "net_profit_pct": round(net / sale * 100, 2),
@@ -1892,6 +1895,10 @@ class LegAnswerBody(BaseModel):
     reason: str = Field(min_length=3)
 
 
+class SellRestBody(BaseModel):
+    market: str | None = None
+
+
 class LegCancelBody(BaseModel):
     reason: str
     buyer_consent: bool = False
@@ -2058,6 +2065,21 @@ async def leg_cancel(deal_id: str, leg_id: str, body: LegCancelBody, user: AuthU
                                               buyer_consent=body.buyer_consent)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/{deal_id}/legs/{leg_id}/sell-rest")
+async def leg_sell_rest(deal_id: str, leg_id: str, body: SellRestBody, user: AuthUser = Depends(require_portless)) -> dict:
+    """Look for a second buyer for what this supplier offered and the order does not take: a new
+    prospect with this supplier and the directory's buyers of the product, introductions started."""
+    deal, leg = await _leg_in(deal_id, leg_id, user, "requested", "confirmed")
+    from services.trade_min import supply_first
+    try:
+        out = await supply_first.sell_rest(deal, leg, body.market or deal.market, by=_who(user))
+    except supply_first.CannotStart as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    from shared.audit_log import staff_relay
+    await staff_relay(user, "supplier_leg.rest_offered", deal_id, leg_id=leg_id, new_deal_id=out["deal_id"])
+    return out
 
 
 @router.put("/{deal_id}/buyer-candidates/{candidate_id}/requirement", response_model=DealRecord)

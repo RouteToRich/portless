@@ -211,7 +211,7 @@ def _early(deal: Any, limits: DealLimits, action: str, p: dict[str, Any]) -> str
     if not (sell and buy and qty):
         return "the price or the quantity is not known"
     need = lc.landed(float(buy), deal.market, float(qty), incoterm=incoterm, margin_floor_pct=limits.min_margin_pct,
-                     freight_usd_per_mt=freight)
+                     freight_usd_per_mt=freight, hs_code=getattr(deal, "hs_code", None))
     if float(sell) < need.min_offer_usd_per_mt:
         return (f"USD {float(sell):,.0f}/MT leaves less than {limits.min_margin_pct:g} % margin "
                 f"(needs {need.min_offer_usd_per_mt:,.0f})")

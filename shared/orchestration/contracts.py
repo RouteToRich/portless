@@ -237,7 +237,8 @@ async def _lowest(deal: Any, quantity_mt: float) -> float | None:
     supplier = (await reorder_agent._prices(deal))["supplier_now"]
     if not supplier:
         return None
-    return landed_cost.landed(float(supplier), deal.market, quantity_mt, margin_floor_pct=deal.margin_floor_pct).min_offer_usd_per_mt
+    return landed_cost.landed(float(supplier), deal.market, quantity_mt, margin_floor_pct=deal.margin_floor_pct,
+                              hs_code=getattr(deal, "hs_code", None)).min_offer_usd_per_mt
 
 
 async def _free(buyer_email: str, hs_code: str, but: str | None = None) -> None:

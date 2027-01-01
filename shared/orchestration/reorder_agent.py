@@ -47,9 +47,10 @@ async def _prices(old: Any) -> dict[str, float | None]:
     try:
         from services.dealmaker.repository import get_repository as dm_repo  # type: ignore[import]
         pi = await dm_repo().get_pi_by_deal(old.deal_id)
-        po = await dm_repo().get_po_by_deal(old.deal_id)
+        from shared.orchestration import supplier_legs
+        _pos, _value, then, _all = await supplier_legs.orders_of(old)
         out["buyer"] = float(pi.agreed_price) if pi is not None else None
-        out["supplier_then"] = float(po.agreed_price) if po is not None else None
+        out["supplier_then"] = float(then) if then else None
     except Exception as exc:  # noqa: BLE001
         logger.debug("ReorderAgent: PI / PO of %s unavailable: %s", old.deal_id, exc)
     out["buyer"] = out["buyer"] or getattr(old, "buyer_target_price_usd", None)
@@ -85,7 +86,8 @@ async def offer_repeat(deal_id: str, *, by: str = "reorder_agent", quantity_mt: 
     min_offer = None
     if prices["supplier_now"]:
         min_offer = lc.landed(float(prices["supplier_now"]), old.market, qty,
-                              margin_floor_pct=getattr(old, "margin_floor_pct", None)).min_offer_usd_per_mt
+                              margin_floor_pct=getattr(old, "margin_floor_pct", None),
+                              hs_code=getattr(old, "hs_code", None)).min_offer_usd_per_mt
     if buyer_price_usd and min_offer and buyer_price_usd < min_offer:
         return {"deal_id": deal_id, "offered": False,
                 "reason": f"the agreed price of USD {buyer_price_usd:,.0f} no longer covers the costs and the lowest "

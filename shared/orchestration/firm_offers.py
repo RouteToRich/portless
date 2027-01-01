@@ -592,7 +592,7 @@ async def thread_bounds(deal: Any, side: str, counterparty_id: str | None = None
         if fob is None:
             return {"side": side, "min_offer_usd_per_mt": None, "basis": "no supply mix covers the quantity"}
         inc = (me.incoterm if me else None) or "CIF"
-        landed = lc.landed(fob, market, qty, incoterm=inc, margin_floor_pct=floor)
+        landed = lc.landed(fob, market, qty, incoterm=inc, margin_floor_pct=floor, hs_code=getattr(deal, "hs_code", None))
         return {"side": side, "quantity_mt": qty, "supply_mix_fob_usd_per_mt": fob, "incoterm": inc,
                 "min_offer_usd_per_mt": landed.min_offer_usd_per_mt,
                 "basis": f"best supply mix of {len(sellers)} live supplier offer(s)"}
@@ -606,8 +606,8 @@ async def thread_bounds(deal: Any, side: str, counterparty_id: str | None = None
     cif, b = best_buyer
     qty = b.quantity_mt or 25.0
     # invert the bridge: the FOB whose minimum CIF offer equals the buyer's CIF price
-    zero = lc.landed(0.0, market, qty, incoterm="CIF", margin_floor_pct=floor)
-    one = lc.landed(1000.0, market, qty, incoterm="CIF", margin_floor_pct=floor)
+    zero = lc.landed(0.0, market, qty, incoterm="CIF", margin_floor_pct=floor, hs_code=getattr(deal, "hs_code", None))
+    one = lc.landed(1000.0, market, qty, incoterm="CIF", margin_floor_pct=floor, hs_code=getattr(deal, "hs_code", None))
     slope = (one.min_offer_usd_per_mt - zero.min_offer_usd_per_mt) / 1000.0
     max_fob = round((cif - zero.min_offer_usd_per_mt) / slope, 2) if slope > 0 else None
     return {"side": side, "best_buyer_cif_usd_per_mt": round(cif, 2), "quantity_mt": qty,

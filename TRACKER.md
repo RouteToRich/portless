@@ -49,13 +49,13 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**21 of 115 tasks done.** Still open:
+**24 of 115 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
-| After the first trades | 16 | 10 |
+| After the first trades | 16 | 7 |
 | Later | 3 | 5 |
 <!-- counts:end -->
 
@@ -434,8 +434,9 @@ Do these one by one, each after a few trades without a surprise.
   - After: Y64
 - [ ] **C23 · Several products in one order** `grow` `build`
   - Why: buyers often order a list, such as two rice grades and three pack sizes. Price, papers, inspection and containers per line.
-- [ ] **C24 · Better view of orders with several suppliers** `grow` `build`
+- [x] **C24 · Better view of orders with several suppliers** `grow` `build`
   - Do: status per supplier on the deal board and in the evidence file; cheapest container choice per supplier; sell one supplier's extra stock to a second buyer.
+  - Result: built. The deal board and the evidence file show each supplier and where it stands. Each supplier gets its own cheapest containers. One button offers a supplier's remaining tonnes to a second buyer. Four faults are repaired: the deal board, the profit table, the evidence file and the repeat order counted only one supplier's purchase, so the profit looked too high. Not tried with real suppliers yet.
 - [x] **C25 · Container tracking for more shipping lines** `grow` `build`
   - Why: only Maersk is tracked automatically. Our Apify tracker can now use free carrier keys, but the app still treats it as refused.
   - Do: pass the free keys for Hapag-Lloyd and CMA CGM, try real containers, switch it on and note which lines still need another way.
@@ -444,8 +445,9 @@ Do these one by one, each after a few trades without a surprise.
   - Why: only an old MSC container could be tried. It shows that the line answers, not that every step on the way is read correctly.
   - Do: follow one moving container each of MSC, Hapag-Lloyd and CMA CGM until delivery, correct what is read wrongly, and teach our reader the COSCO answer.
   - After: Y74
-- [ ] **C26 · Phone and keyboard check of the whole console** `grow` `build`
+- [x] **C26 · Phone and keyboard check of the whole console** `grow` `build`
   - Why: the new pages work on the phone; the older ones were made for a desktop.
+  - Result: 14 pages are checked in a real browser at phone size and with the keyboard only, at every change from now on. 10 of them had parts outside the phone screen; all are repaired. Deals and opportunities can now be opened with the keyboard. The search at the top and the button "New Deal" did nothing; the search now works and the button is replaced by one that does. A test on a real phone in your hand is still useful.
 - [ ] **C27 · Check the improved buyer search on live results** `grow` `test`
   - Why: contact persons, product range, legal-notice page, local-language search and the country filter are built in our reader and in the app. Nobody has checked yet how good the results are.
   - Do: one scan for two products in three countries, then read 20 companies by hand and repair what is wrong or missing.
@@ -460,8 +462,9 @@ Do these one by one, each after a few trades without a surprise.
   - Do: orders with the same route and week in one booking; shared containers only after legal advice.
 - [ ] **C32 · Prices in the buyer's currency** `later` `build`
   - After: Y17
-- [ ] **C33 · Example trades with real numbers** `grow` `test`
+- [x] **C33 · Example trades with real numbers** `grow` `test`
   - Why: five worked trades, used for training, tests and the pilot.
+  - Result: docs/operations/EXAMPLE_TRADES.md. Rice, turmeric, shrimp, groundnuts from two suppliers and psyllium husk, each with all costs, the lowest price and what is left for you. Purchase prices follow published price levels of December 2026. Buyer prices are assumptions and freight is an estimate. A test sends the money of each trade through the escrow to the end. Writing them showed a costly fault, now repaired: freight for light goods was estimated too low (about 80 USD per tonne for psyllium to the US), so our lowest price was too low. Enter in the Catalogue how many tonnes of a light product fit in a 20-foot box.
 - [ ] **C34 · Keep the code healthy** `later` `test`
   - Do: test coverage back to 95 %, type checks on the money parts, tests that the tests catch mistakes, a test system next to the live one, a short report per release, a test for every bug fixed.
 - [x] **C35 · One view of errors** `grow` `build`

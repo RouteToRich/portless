@@ -1,7 +1,8 @@
 """Money at a glance for the Deal Board: buy price, sell price and profit per deal.
 
 - **sell** (USD/MT): the PI's agreed price; before a PI, the buyer target (``estimate``).
-- **buy**  (USD/MT): the PO's agreed price; before a PO, the winning supplier's FOB from the
+- **buy**  (USD/MT): the PO's agreed price (several suppliers: the average over all of them, firm once
+  each has its PO); before a PO, the winning supplier's FOB from the
   match results or the cheapest valid supplier offer (``estimate``).
 - **profit** (USD): the realised margin once the escrow settled, else the estimated margin.
 
@@ -26,24 +27,29 @@ def _buy_estimate(deal: Any) -> float | None:
 
 
 async def row(deal: Any) -> dict[str, Any]:
-    pi = po = None
+    from shared.orchestration import supplier_legs
+    pi, pos, po_price, firm = None, [], None, False
     try:
         from services.dealmaker.repository import get_repository  # type: ignore[import]
         repo = get_repository()
         pi = await repo.get_pi_by_deal(deal.deal_id)
-        po = await repo.get_po_by_deal(deal.deal_id)
+        pos, _value, po_price, firm = await supplier_legs.orders_of(deal)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Money glance: documents of %s unavailable: %s", deal.deal_id, exc)
     sell = float(pi.agreed_price) if pi is not None else getattr(deal, "buyer_target_price_usd", None)
-    buy = float(po.agreed_price) if po is not None else _buy_estimate(deal)
+    buy = float(po_price) if po_price else _buy_estimate(deal)
     qty = (float(pi.quantity_mt) if pi is not None else getattr(deal, "quantity_mt", None))
     realized = getattr(deal, "realized_margin_usd", None)
     profit = realized if realized is not None else getattr(deal, "est_margin_usd", None)
     return {
         "deal_id": deal.deal_id,
         "sell_usd_per_mt": round(sell, 2) if sell else None, "sell_basis": "firm" if pi is not None else "estimate",
-        "buy_usd_per_mt": round(buy, 2) if buy else None, "buy_basis": "firm" if po is not None else "estimate",
+        "buy_usd_per_mt": round(buy, 2) if buy else None, "buy_basis": "firm" if pos and firm else "estimate",
         "quantity_mt": qty,
+        "suppliers": [{"name": x.company_name or x.supplier_id, "quantity_mt": x.quantity_mt,
+                       "state": supplier_legs.state_in_words(x),
+                       "problem": x.qc_result == "FAIL" or (x.status == "requested" and x.request_delivered is False)}
+                      for x in supplier_legs.active_legs(deal)] if supplier_legs.is_multi(deal) else [],
         "profit_usd": round(float(profit), 2) if profit is not None else None,
         "profit_basis": "realised" if realized is not None else "estimate",
     }

@@ -227,9 +227,13 @@ def default_quantity_for(hs_code: str) -> float | None:
 
 
 def container_for(hs_code: str) -> tuple[float | None, str | None]:
-    """(MT per 20' container, ``dry`` / ``reefer``) for the product, when the catalogue says."""
+    """(MT per 20' container, ``dry`` / ``reefer``) for the product, when the catalogue says: as entered,
+    or for bulky goods from the m3 a tonne takes (33 m3 in a 20' box)."""
     line = line_for(hs_code)
-    return (line.container_mt, line.container_type) if line else (None, None)
+    if line is None:
+        return None, None
+    bulky = round(33.0 / line.m3_per_mt, 2) if line.m3_per_mt and line.m3_per_mt > 1.65 else None
+    return line.container_mt or bulky, line.container_type
 
 
 def import_requirements_for(hs_code: str, market: str) -> list[str]:

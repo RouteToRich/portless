@@ -4,6 +4,11 @@ For the trade desk using the PortLess console. One section per screen: what each
 where it comes from, and what to do next. Every number is either **firm** (a written quote, a
 PI / PO, a settlement) or an **estimate** — the screen says which.
 
+**New here?** Read `EXAMPLE_TRADES.md`: five trades with every cost, the lowest price and what is left.
+
+**Search** at the top of every page: type a product, a company or a deal number and press Enter. On a phone use the
+search of the Deal Board. Every page also works on a phone and with the keyboard alone (Tab to move, Enter to open).
+
 ## Opportunity Radar
 
 **What it is:** product × market corridors worth trading, ranked by expected profit.
@@ -88,6 +93,11 @@ verified before its first payout.
 - **Ship space**: once the inspection date is fixed you are asked to reserve space. The goods are loaded only after they pass. A
   failed inspection gives the space back; enter the carrier's fee on the card "Ship space before loading".
 - **Escrow.com cannot return a part**: pay the buyer from the bank, then record the bank reference on the same card.
+
+- **Several suppliers in one order**: the deal board card lists each supplier with its tonnes and where it stands. Buy price and
+  profit count all of them. The card "Several suppliers" on the deal page shows the containers of each supplier. When a
+  supplier offered more than this order takes, "Sell the other N MT" opens a prospect for a second buyer. The supplier is asked
+  for its price again before anything is promised.
 
 **Never** release money outside its approval; if something looks wrong, pause with the Kill
 Switch first (see `RUNBOOKS.md`).

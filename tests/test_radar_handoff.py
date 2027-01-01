@@ -229,7 +229,8 @@ class TestTruerProfit:
         opp = _opp(seller_candidates=[_seller(estimated_fob_price_usd=2000.0)])
         p, _ = await pf.compute(opp)
         assert (p.container_mt, p.container_type, p.lot_mt) == (16.0, "reefer", 16.0)
-        assert p.freight_usd_per_mt == round(lc.freight_per_mt("DE") * fl.reefer_factor(), 2)
+        # 16 MT fit in the box, not the usual 20: each tonne carries more of its price
+        assert p.freight_usd_per_mt == round(lc.freight_per_mt("DE") * fl.reefer_factor() * 20 / 16, 2)
         assert p.margin_per_container_usd == round(p.margin_usd_per_mt * 16.0, 2)
 
     async def test_lane_refresh_only_with_a_real_key(self, monkeypatch):

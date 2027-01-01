@@ -230,6 +230,8 @@ class SupplierLeg(BaseModel):
     paid_usd: float = 0.0
     replaced_leg_id: str | None = None
     note: str | None = None
+    rest_deal_id: str | None = None
+    """The prospect that looks for a buyer for what this supplier has left."""
 
 
 class BuyerCandidate(BaseModel):

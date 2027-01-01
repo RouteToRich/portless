@@ -41,7 +41,7 @@ from .schemas import BuyerSignal, EnrichedOpportunity, OpportunityProfit, Seller
 logger = logging.getLogger(__name__)
 
 # Bump when the computation changes: listed opportunities are recomputed once.
-PROFIT_VERSION = 5
+PROFIT_VERSION = 6
 
 PRICE_CHECK_NEEDED = "price_check_needed"
 TARIFF_UNVERIFIED = "tariff_unverified"
@@ -208,6 +208,12 @@ async def _price_book_estimate(hs_code: str, side: str, market: str) -> dict[str
     except Exception as exc:  # noqa: BLE001
         logger.debug("Profit: price book unavailable for %s: %s", hs_code, exc)
     return None
+
+
+def known_mt(hs_code: str) -> float | None:
+    """What a 20' box holds of the product, only when the catalogue says so."""
+    from shared import catalogue
+    return catalogue.container_for(hs_code)[0]
 
 
 def container_for(hs_code: str, config: TradeMinConfig) -> tuple[float, str]:
@@ -403,7 +409,7 @@ async def compute(opp: EnrichedOpportunity, config: TradeMinConfig = DEFAULT_CON
         basis.append("market news says caution (×0.85)")
 
     if bp and sp:
-        freight, out.freight_basis = await freight_lanes.freight_per_mt(opp.market, container_type)
+        freight, out.freight_basis = await freight_lanes.freight_per_mt(opp.market, container_type, known_mt(opp.hs_code))
         entry = await incentives.entry_for(opp.hs_code)
         incentive, out.incentive_basis = incentives.income_per_mt(entry, sp)
         out.incentive_potential_usd_per_mt, out.incentive_potential_basis = incentives.potential_per_mt(entry, sp)

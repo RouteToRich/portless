@@ -493,8 +493,8 @@ async def _costs(deal: Any) -> tuple[float | None, str | None, float]:
     try:
         from shared import catalogue
         from services.trade_min import freight_lanes, incentives  # type: ignore[import]
-        _mt, kind = catalogue.container_for(deal.hs_code)
-        freight, basis = await freight_lanes.freight_per_mt(getattr(deal, "market", None) or "", (kind or "dry").lower())
+        mt, kind = catalogue.container_for(deal.hs_code)
+        freight, basis = await freight_lanes.freight_per_mt(getattr(deal, "market", None) or "", (kind or "dry").lower(), mt)
         entry = await incentives.entry_for(deal.hs_code)
         if entry is not None and entry.eligible_confirmed:
             incentive_pct = float(entry.rodtep_pct or 0.0) + float(getattr(entry, "rosctl_pct", 0.0) or 0.0) + float(entry.drawback_pct or 0.0)

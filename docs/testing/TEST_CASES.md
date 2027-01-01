@@ -6674,6 +6674,73 @@ Feature: Today, requests, agreements and the private pages
     Then I see "India's warning lists (Home Ministry)"
 ```
 
+```gherkin
+@phase:ui-pages @ui
+Feature: The console on a phone and with the keyboard
+
+  Background:
+    Given an opportunity exists
+    And a deal "D" at status "ESCROW_FUNDED" from fixture "FX-STD"
+    And the stage gate "ISSUE_PO" is open
+    And a local supplier "Local Mill" with phone "+91 98400 00000" entered by staff
+    And the browser is signed in as "staff"
+
+  @TC-UI-214 @P1 @positive
+  Scenario Outline: Every page can be used on a phone
+    Given the screen is a phone
+    When I open "<page>"
+    Then everything on the page fits the screen
+    And no field makes the phone zoom in
+
+    Examples:
+      | page                   |
+      | /today                 |
+      | /radar                 |
+      | /prospects             |
+      | /counterparties        |
+      | /partners              |
+      | /deals                 |
+      | /approvals             |
+      | /money                 |
+      | /exceptions            |
+      | /catalogue             |
+      | /autonomy              |
+      | /health                |
+      | /admin/organizations   |
+      | /deals/{D}             |
+
+  @TC-UI-215 @P1 @positive
+  Scenario Outline: Every page can be used without a mouse
+    When I open "<page>"
+    Then everything that can be clicked can be reached with the keyboard
+    And every button and field has a name
+
+    Examples:
+      | page                   |
+      | /today                 |
+      | /radar                 |
+      | /prospects             |
+      | /counterparties        |
+      | /partners              |
+      | /deals                 |
+      | /approvals             |
+      | /money                 |
+      | /exceptions            |
+      | /catalogue             |
+      | /autonomy              |
+      | /health                |
+      | /admin/organizations   |
+      | /deals/{D}             |
+
+  @TC-UI-216 @P2 @positive
+  Scenario: A deal is opened from the board with the keyboard alone
+    When I open "/deals"
+    Then the keyboard reaches "{D}"
+    And the keyboard focus can be seen
+    When I press "Enter" on the keyboard
+    Then I am on "/deals/{D}"
+```
+
 ## 8. End-to-end journeys
 
 Each journey starts from a fresh deal; every operator decision is made through the same address the console calls. The console's own screens are tested in chapter 7.

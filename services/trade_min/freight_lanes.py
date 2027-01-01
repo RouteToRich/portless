@@ -255,14 +255,16 @@ async def refresh_all(market: str, hs_code: str, kind: str = "dry", lot_mt: floa
     return saved
 
 
-async def freight_per_mt(market: str, container_type: str = "dry") -> tuple[float, str]:
-    """(USD per MT, basis) for the profit: lane quote, else regional estimate."""
+async def freight_per_mt(market: str, container_type: str = "dry", mt_per_20: float | None = None) -> tuple[float, str]:
+    """(USD per MT, basis) for the profit: lane quote, else regional estimate. ``mt_per_20``: what one 20' box
+    holds of this product (catalogue); the price of a box is shared by what fits in it."""
     r = await lane(market, container_type)
     if r is not None:
         when = _aware(r.quoted_at).date().isoformat() if r.quoted_at else "unknown date"
-        return r.usd_per_mt, f"lane_quote ({r.provider}, {when})"
+        per_mt = round(r.usd_per_container / mt_per_20, 2) if mt_per_20 and mt_per_20 > 0 else r.usd_per_mt
+        return per_mt, f"lane_quote ({r.provider}, {when})"
     from shared.orchestration import landed_cost as lc
-    base = lc.freight_per_mt(market)
+    base = lc.freight_per_mt(market) * lc.light_cargo_factor(mt_per_20)
     if container_type == "reefer":
         return round(base * reefer_factor(), 2), "region_estimate (reefer)"
-    return base, "region_estimate"
+    return round(base, 2), "region_estimate"

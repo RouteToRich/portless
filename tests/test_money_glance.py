@@ -28,7 +28,7 @@ async def test_estimates_before_any_document(monkeypatch):
 
 
 async def test_firm_figures_from_pi_po_and_settlement(monkeypatch):
-    _repo(monkeypatch, pi=SimpleNamespace(agreed_price=1005.0, quantity_mt=24.0), po=SimpleNamespace(agreed_price=770.0))
+    _repo(monkeypatch, pi=SimpleNamespace(agreed_price=1005.0, quantity_mt=24.0), po=SimpleNamespace(agreed_price=770.0, total_value=18480.0))
     r = await mg.row(_deal(realized_margin_usd=4100.0))
     assert (r["sell_usd_per_mt"], r["sell_basis"], r["buy_usd_per_mt"], r["buy_basis"]) == (1005.0, "firm", 770.0, "firm")
     assert r["quantity_mt"] == 24.0 and r["profit_usd"] == 4100.0 and r["profit_basis"] == "realised"

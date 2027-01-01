@@ -84,6 +84,14 @@ async def _collect(deal_id: str) -> tuple[dict[str, Any], list[str]]:
         from services.dealmaker.repository import get_repository  # type: ignore[import]
         return await get_repository().get_po_by_deal(deal_id)
 
+    async def _pos():
+        from services.dealmaker.repository import get_repository  # type: ignore[import]
+        return await get_repository().list_pos_by_deal(deal_id)
+
+    async def _suppliers():
+        from shared.orchestration import supplier_legs
+        return await supplier_legs.summary_with_payments(data["deal"]) if supplier_legs.is_multi(data["deal"]) else []
+
     async def _docs():
         from services.docugen.repository import get_repository  # type: ignore[import]
         return await get_repository().list_by_deal(deal_id)
@@ -130,7 +138,7 @@ async def _collect(deal_id: str) -> tuple[dict[str, Any], list[str]]:
     await _get("deal", _deal)
     if data.get("deal") is None:
         return data, warnings
-    for name, fn in (("approvals", _approvals), ("pi", _pi), ("po", _po), ("documents", _docs), ("orders", _orders),
+    for name, fn in (("approvals", _approvals), ("pi", _pi), ("po", _po), ("pos", _pos), ("suppliers", _suppliers), ("documents", _docs), ("orders", _orders),
                      ("hold", _hold), ("exceptions", _exceptions), ("emails", _emails),
                      ("negotiation", _negotiation), ("rfqs", _rfqs), ("quotes", _quotes)):
         await _get(name, fn)
@@ -393,6 +401,8 @@ async def build_evidence_pack(deal_id: str) -> dict[str, Any]:
         },
         "proforma_invoice": _dump(data.get("pi")),
         "purchase_order": _dump(data.get("po")),
+        "purchase_orders": _dump(data.get("pos") or []),
+        "suppliers": _dump(data.get("suppliers") or []),
         "documents": [
             {k: v for k, v in _dump(d).items() if k != "context_snapshot"} for d in (data.get("documents") or [])
         ],
@@ -434,6 +444,17 @@ def _kv(d: dict[str, Any] | None, keys: list[str]) -> str:
     return "<dl>" + "".join(f"<dt>{_h(k)}</dt><dd>{_h(d.get(k))}</dd>" for k in keys if k in d) + "</dl>"
 
 
+def _suppliers_html(pack: dict[str, Any]) -> list[str]:
+    """An order with several suppliers: each share with its purchase order, goods and payment."""
+    if not pack.get("suppliers"):
+        return []
+    return ["<h3>Suppliers of this order</h3>",
+            _table(pack["suppliers"], ["leg_id", "company_name", "quantity_mt", "price_usd_per_mt", "state", "po_id", "qc_result",
+                                       "loaded_mt", "containers", "seals", "paid_usd"]),
+            _table(pack.get("purchase_orders") or [], ["po_id", "leg_id", "status", "agreed_price", "quantity_mt", "total_value",
+                                                       "port_of_loading", "delivery_deadline", "issued_at", "content_hash"])]
+
+
 def render_evidence_html(pack: dict[str, Any]) -> str:
     deal = pack.get("deal") or {}
     ledger = pack.get("ledger") or {}
@@ -461,8 +482,9 @@ def render_evidence_html(pack: dict[str, Any]) -> str:
         _kv(pack.get("proforma_invoice"), ["pi_id", "status", "agreed_price", "currency", "quantity_mt", "total_value",
                                            "incoterm", "port_of_destination", "payment_terms", "issued_at", "expires_at",
                                            "content_hash", "storage_uri"]),
+        *_suppliers_html(pack),
         "<h3>Purchase Order</h3>",
-        _kv(pack.get("purchase_order"), ["po_id", "status", "agreed_price", "currency", "quantity_mt", "total_value",
+        "" if pack.get("suppliers") else _kv(pack.get("purchase_order"), ["po_id", "status", "agreed_price", "currency", "quantity_mt", "total_value",
                                          "incoterm", "port_of_loading", "delivery_deadline", "payment_terms",
                                          "net_margin_pct", "issued_at", "content_hash", "storage_uri"]),
         "<h3>Shipping documents</h3>",

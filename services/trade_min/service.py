@@ -1809,7 +1809,7 @@ async def _profit_gate(hs_code: str, market: str, phase1: _Phase1Result, buyers:
     from . import freight_lanes
     container_mt, kind = profit.container_for(hs_code, config)
     lot, _ = profit.lot_for(hs_code, buyers, config, bp, container_mt)
-    freight, _ = await freight_lanes.freight_per_mt(market, kind)
+    freight, _ = await freight_lanes.freight_per_mt(market, kind, profit.known_mt(hs_code))
     estimate = lc.cif_estimate(bp, sp, market, lot, floor, freight)
     landed = estimate.cost
     margin = round((bp - landed) / bp * 100.0, 2)

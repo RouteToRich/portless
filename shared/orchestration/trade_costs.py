@@ -305,7 +305,7 @@ def build(
     if freight_usd_per_mt:
         freight, f_src = float(freight_usd_per_mt), ("quote" if freight_is_quote else "estimate")
     else:
-        freight, f_src = landed_cost.freight_per_mt(market), "estimate"
+        freight, f_src = landed_cost.freight_per_mt(market, hs_code), "estimate"
     if f_src != "quote":
         warnings.append("ocean freight is an estimate until a forwarder quote exists")
     lines.append(CostLine(key="ocean_freight", label=f"Ocean freight to {market or 'the destination'}",

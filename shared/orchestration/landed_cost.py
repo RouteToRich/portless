@@ -92,7 +92,29 @@ def _f(name: str, default: float) -> float:
         return default
 
 
-def freight_per_mt(market: str | None) -> float:
+def light_cargo_factor(mt_per_20: float | None) -> float:
+    """A box costs the same whether it is full by weight or by volume. The regional estimates are per
+    tonne of heavy cargo (``CONTAINER_20_MT``, 20 in a 20' box), so a product of which only 12 MT fit
+    pays 20 / 12 of them per tonne."""
+    heavy = _f("CONTAINER_20_MT", 20.0)
+    return heavy / mt_per_20 if mt_per_20 and 0 < mt_per_20 < heavy else 1.0
+
+
+def freight_per_mt(market: str | None, hs_code: str | None = None) -> float:
+    """The estimate for the lane; with ``hs_code`` for that product (light or refrigerated cargo costs more)."""
+    base = _lane_estimate(market)
+    if not hs_code:
+        return base
+    try:
+        from shared import catalogue
+        mt, kind = catalogue.container_for(hs_code)
+    except Exception:  # noqa: BLE001 - an unreadable catalogue leaves the estimate for heavy goods
+        return base
+    reefer = _f("REEFER_FREIGHT_FACTOR", 1.6) if (kind or "").lower() == "reefer" else 1.0
+    return round(base * reefer * light_cargo_factor(mt), 2)
+
+
+def _lane_estimate(market: str | None) -> float:
     cc = (market or "").upper()
     specific = os.getenv(f"LANDED_FREIGHT_USD_PER_MT_{cc}") if cc else None
     if specific:
@@ -183,11 +205,11 @@ def _norm_incoterm(incoterm: str | None) -> str:
 
 def landed(fob: float, market: str | None, quantity_mt: float | None = None, *,
            incoterm: str | None = "CIF", margin_floor_pct: float | None = None,
-           freight_usd_per_mt: float | None = None) -> LandedCost:
-    """``freight_usd_per_mt`` overrides the regional estimate (a lane quote)."""
+           freight_usd_per_mt: float | None = None, hs_code: str | None = None) -> LandedCost:
+    """``freight_usd_per_mt`` overrides the regional estimate (a lane quote); ``hs_code`` makes the estimate the product's."""
     inc = _norm_incoterm(incoterm)
     qty = quantity_mt if quantity_mt and quantity_mt > 0 else 25.0
-    freight = 0.0 if inc == "FOB" else (freight_usd_per_mt if freight_usd_per_mt is not None else freight_per_mt(market))
+    freight = 0.0 if inc == "FOB" else (freight_usd_per_mt if freight_usd_per_mt is not None else freight_per_mt(market, hs_code))
     inspection = inspection_usd_per_shipment() / qty
     ins = insurance_pct() if inc == "CIF" else 0.0
     fee = escrow_fee_pct()

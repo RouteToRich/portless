@@ -102,6 +102,40 @@ def leg_of_supplier(deal: Any, supplier_id: str) -> Any | None:
     return next((x for x in active_legs(deal) if x.supplier_id == supplier_id), None)
 
 
+def average_price(legs: list[Any]) -> float | None:
+    """What a tonne costs over all suppliers."""
+    total = sum(x.quantity_mt for x in legs)
+    return sum(x.quantity_mt * x.price_usd_per_mt for x in legs) / total if total else None
+
+
+async def orders_of(deal: Any) -> tuple[list[Any], float | None, float | None, bool]:
+    """(purchase orders, their value, price per tonne, every supplier has one). With several suppliers the
+    value and the price cover all of them: a supplier without an order yet counts at its agreed price."""
+    from services.dealmaker.repository import get_repository  # type: ignore[import]
+    repo = get_repository()
+    legs = active_legs(deal)
+    if len(legs) < 2:
+        po = await repo.get_po_by_deal(deal.deal_id)
+        return ([po], po.total_value, po.agreed_price, True) if po is not None else ([], None, None, False)
+    by_id = {p.po_id: p for p in await repo.list_pos_by_deal(deal.deal_id)}
+    pos = [by_id[x.po_id] for x in legs if x.po_id in by_id]
+    value = sum(by_id[x.po_id].total_value if x.po_id in by_id else x.quantity_mt * x.price_usd_per_mt for x in legs)
+    tonnes = sum(by_id[x.po_id].quantity_mt if x.po_id in by_id else x.quantity_mt for x in legs)
+    return pos, round(value, 2), (value / tonnes if tonnes else None), len(pos) == len(legs)
+
+
+def rest_of(deal: Any, x: Any) -> tuple[float, float | None, datetime | None]:
+    """(tonnes the supplier offered and this order does not take, its smallest order, offer valid until)."""
+    offers = [o for o in getattr(deal, "firm_offers", None) or [] if o.side == "supplier"
+              and o.counterparty_id == x.supplier_id and o.quantity_mt and o.status != "withdrawn"]
+    newest = max(offers, key=lambda o: str(o.received_at or ""), default=None)
+    board = next((o for o in getattr(deal, "supplier_offers", None) or [] if o.supplier_id == x.supplier_id), None)
+    offered = newest.quantity_mt if newest else getattr(board, "capacity_mt_per_month", None)
+    least = newest.min_quantity_mt if newest else getattr(board, "moq_mt", None)
+    rest = round(float(offered or 0.0) - x.quantity_mt, 2)
+    return (rest if rest >= max(float(least or 0.0), 1.0) else 0.0), least, (newest.valid_until if newest else None)
+
+
 # ---------------------------------------------------------------------------
 # Writing legs
 # ---------------------------------------------------------------------------
@@ -650,6 +684,23 @@ async def summary_with_payments(deal: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def state_in_words(x: Any) -> str:
+    """Where this supplier's share stands: the newest fact."""
+    if x.status not in LIVE:
+        return {"no_reply": "no reply"}.get(x.status, x.status)
+    if x.loaded_mt is not None:
+        return f"{x.loaded_mt:g} MT loaded"
+    if x.qc_result:
+        return "inspection passed" if x.qc_result == "PASS" else "inspection failed"
+    if x.qc_order_ids:
+        return "inspection booked"
+    if x.po_id:
+        return "order accepted" if x.po_ack == "acknowledged" else "order sent"
+    if x.status == "requested":
+        return "request not sent" if x.request_delivered is False else "asked to confirm"
+    return x.status
+
+
 def summary(deal: Any) -> list[dict[str, Any]]:
     """Per-leg status for the deal board / timeline / evidence pack."""
     return [{"leg_id": x.leg_id, "supplier_id": x.supplier_id, "company_name": x.company_name,
@@ -659,5 +710,6 @@ def summary(deal: Any) -> list[dict[str, Any]]:
              "email": x.email, "incoterm": x.incoterm, "port_of_loading": x.port_of_loading,
              "ready_date": x.ready_date, "facility_address": x.facility_address,
              "requested_at": x.requested_at.isoformat() if x.requested_at else None,
-             "request_delivered": x.request_delivered, "replaced_leg_id": x.replaced_leg_id, "note": x.note}
+             "request_delivered": x.request_delivered, "replaced_leg_id": x.replaced_leg_id, "note": x.note,
+             "state": state_in_words(x), "rest_mt": rest_of(deal, x)[0] if x.status in LIVE else 0.0, "rest_deal_id": x.rest_deal_id}
             for x in getattr(deal, "supplier_legs", None) or []]

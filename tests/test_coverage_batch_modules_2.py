@@ -442,7 +442,7 @@ async def test_freight_compare_helpers_and_flow(monkeypatch):
 async def test_reorder_prices_from_pi_po_and_price_book():
     from shared.orchestration import reorder_agent as ra
     dm = SimpleNamespace(get_pi_by_deal=AsyncMock(return_value=SimpleNamespace(agreed_price=500.0)),
-                         get_po_by_deal=AsyncMock(return_value=SimpleNamespace(agreed_price=300.0)))
+                         get_po_by_deal=AsyncMock(return_value=SimpleNamespace(agreed_price=300.0, total_value=6000.0)))
     old = SimpleNamespace(deal_id="D", hs_code="070310", market="AE", buyer_target_price_usd=None)
     est = SimpleNamespace(n_observations=3, median=320.0)
     with patch("services.dealmaker.repository.get_repository", return_value=dm), \

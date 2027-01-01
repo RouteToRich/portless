@@ -160,3 +160,20 @@ async def choose(market: str | None, hs_code: str | None, quantity_mt: float, *,
     plan.update({"kind": kind, "m3_per_mt": m3_per_mt, "cbm_source": "packages" if cbm else "estimate", "market": market,
                  "quoted": sorted(c for c in rates), "estimated": sorted(o["code"] for o in options if o["source"] == "estimate")})
     return plan
+
+
+async def for_suppliers(deal: Any) -> dict[str, Any]:
+    """Each supplier stuffs its own containers, so each share gets its own cheapest mix."""
+    from shared.orchestration import supplier_legs
+    rows = []
+    for x in supplier_legs.active_legs(deal):
+        plan = await choose(deal.market, deal.hs_code, x.quantity_mt)
+        rows.append({**plan, "leg_id": x.leg_id, "company_name": x.company_name, "quantity_mt": x.quantity_mt})
+    boxes: dict[str, int] = {}
+    for r in rows:
+        for code, n in (r.get("boxes") or {}).items():
+            boxes[code] = boxes.get(code, 0) + n
+    usd, qty = sum(r.get("usd") or 0.0 for r in rows), sum(r["quantity_mt"] for r in rows)
+    room = sum(r.get("capacity_mt") or 0.0 for r in rows)
+    return {"suppliers": rows, "boxes": boxes, "usd": round(usd, 2), "usd_per_mt": round(usd / qty, 2) if usd and qty else None,
+            "capacity_mt": round(room, 2), "fill_pct": round(qty / room * 100, 1) if room else 0.0}

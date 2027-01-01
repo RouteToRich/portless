@@ -887,7 +887,7 @@ async def journal_balanced(ctx: Ctx) -> None:
     assert journal.get("balanced", True), f"journal not balanced: {journal.get('issues')}"
 
 
-from . import steps2, steps3, steps4, steps5, steps6, steps7, steps_forms, steps_pages, steps_flow, steps_risk, steps_risk2, steps_risk3, steps_ui  # noqa: E402,F401 — registers the remaining steps
+from . import steps2, steps3, steps4, steps5, steps6, steps7, steps_devices, steps_forms, steps_pages, steps_flow, steps_risk, steps_risk2, steps_risk3, steps_ui  # noqa: E402,F401 — registers the remaining steps
 
 
 def _assign_test_organisations() -> None:

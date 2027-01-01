@@ -422,7 +422,8 @@ async def refresh_cost_sheet(session: NegotiationSession) -> NegotiationSession:
             from shared.orchestration import container_choice
             try:  # real per-size quotes when a forwarder API is configured (skipped otherwise)
                 from services.trade_min import freight_lanes  # type: ignore[import]
-                kind = "reefer" if "reefer" in str((session.cost_sheet or {}).get("container_type") or "") else "dry"
+                from shared import catalogue
+                kind = (catalogue.container_for(session.product_code or "")[1] or "dry").lower()
                 await freight_lanes.refresh_all(market or "", session.product_code or "", kind,
                                                 float(session.quantity_mt or 20.0))
             except Exception as exc:  # noqa: BLE001
