@@ -5,7 +5,9 @@ the webhook address to give it, and when it last called us. ``POST /health/conne
 signs in with the configured keys and reads something harmless: nothing is booked, sent or paid.
 
 The check says only that the keys work. The first real booking can still be refused for a reason of
-the provider's own (contract, product category, limits).
+the provider's own (contract, product category, limits). So a partner counts as working only once a
+real order went through (``note_use``); our simulators and the providers' test systems never count.
+``with_proof`` applies the same rule to the readiness report: a key alone is not green.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from shared import public_url
@@ -44,6 +46,10 @@ class Provider:
     """The address itself carries the secret (the provider does not sign)."""
     webhook_note: str | None = None
     calls: tuple[str, ...] = field(default_factory=tuple)
+    sign_in_is_enough: bool = False
+    """A mailbox that opens works; an order can still be refused after a good sign-in."""
+    optional: bool = False
+    """A trade can run without it."""
 
 
 # -- checks: sign in, read, nothing else --------------------------------------
@@ -133,10 +139,12 @@ _APP_PASSWORD = "Google account > Security > App passwords"
 PROVIDERS: tuple[Provider, ...] = (
     Provider(
         "mail_in", "Mailbox (incoming)", "Buyers' and suppliers' replies are read and answered.",
-        (("IMAP_USER", "the mailbox address"), ("IMAP_PASSWORD", _APP_PASSWORD)), _mail_in),
+        (("IMAP_USER", "the mailbox address"), ("IMAP_PASSWORD", _APP_PASSWORD)), _mail_in,
+        sign_in_is_enough=True),
     Provider(
         "mail_out", "Mailbox (sending)", "Introductions, offers and order e-mails go out.",
-        (("GMAIL_SENDER_ADDRESS", "the mailbox address"), ("GMAIL_APP_PASSWORD", _APP_PASSWORD)), _mail_out),
+        (("GMAIL_SENDER_ADDRESS", "the mailbox address"), ("GMAIL_APP_PASSWORD", _APP_PASSWORD)), _mail_out,
+        sign_in_is_enough=True),
     Provider(
         "tazapay", "Tazapay (escrow)", "The buyer's payment and each release are seen without a click.",
         (("TAZAPAY_API_KEY", "Tazapay dashboard, API keys"), ("TAZAPAY_API_SECRET", "Tazapay dashboard, API keys")),
@@ -148,7 +156,8 @@ PROVIDERS: tuple[Provider, ...] = (
         "escrow_com", "Escrow.com (escrow)", "The buyer's payment and each milestone are seen without a click.",
         (("ESCROW_COM_EMAIL", "the account's e-mail"), ("ESCROW_COM_API_KEY", "Escrow.com, Integrations > API keys")),
         _escrow_com, webhook="/escrow-guard/webhooks/escrow-com", webhook_secret="ESCROW_COM_WEBHOOK_SECRET",
-        webhook_token=True, webhook_note="Choose any long random text as the secret.", calls=("escrow_com",)),
+        webhook_token=True, webhook_note="Choose any long random text as the secret.", calls=("escrow_com",),
+        optional=True),
     Provider(
         "qima", "QIMA (inspection)", "Inspections are booked, and results and reports arrive by themselves.",
         (("QIMA_API_ACCESS_TOKEN", "given by QIMA when API access is agreed"), ("QIMA_ACCOUNT", "your QIMA sign-in"),
@@ -178,10 +187,11 @@ PROVIDERS: tuple[Provider, ...] = (
         webhook_note="Your app > WhatsApp > Configuration: enter this address and, as verify token, any long random text "
                      "you also put in WHATSAPP_VERIFY_TOKEN; then subscribe to \"messages\". Meta must approve the "
                      "message template order_update first (text in docs/operations/OPERATOR_GUIDE.md).",
-        calls=("whatsapp",)),
+        calls=("whatsapp",), optional=True),
 )
 _BY_ID = {p.id: p for p in PROVIDERS}
 _CALLERS = {name for p in PROVIDERS for name in p.calls}
+_TEST_HOSTS = ("sandbox", "ppapi", "test", "uat", "stage", "staging")
 
 
 # -- store: the last check and the last call from the provider -----------------
@@ -212,13 +222,66 @@ async def note_call(name: str, accepted: bool) -> None:
         await _note(name, {"called_at" if accepted else "refused_at": datetime.now(timezone.utc).isoformat()})
 
 
+def on_test_system(pid: str) -> bool:
+    """The keys point at the provider's own test system: nothing there is a real order."""
+    name = pid.upper()
+    base = os.getenv(f"{name}_BASE_URL", "").strip().lower()
+    if os.getenv(f"{name}_ENV", "").strip().lower() == "sandbox" or (pid == "qima" and not base):
+        return True  # QIMA documents only its pre-production address; the real one comes with the contract
+    host = base.split("://")[-1].split("/")[0]
+    return any(part in _TEST_HOSTS for part in host.replace("-", ".").split("."))
+
+
+async def note_use(name: str) -> None:
+    """A real order, payment or message went through at this provider. Never raises."""
+    if not sandbox():
+        await _note(name, {"tried_at" if on_test_system(name) else "used_at": datetime.now(timezone.utc).isoformat()})
+
+
+async def note_refusal(name: str, detail: str) -> None:
+    """The provider refused our sign-in while working."""
+    if not sandbox():
+        await _note(name, {"refusal": {"detail": _without_secrets(detail)[:300], "at": datetime.now(timezone.utc).isoformat()}})
+
+
 async def _notes() -> dict[str, dict[str, Any]]:
     try:
         col = _collection()
-        return dict(_memory) if col is None else {d["_id"]: d async for d in col.find({})}
+        notes = {k: dict(v) for k, v in _memory.items()} if col is None else {d["_id"]: d async for d in col.find({})}
     except Exception as exc:  # noqa: BLE001
         logger.warning("Connections: notes not read (%s)", type(exc).__name__)
-        return {}
+        notes = {}
+    return await _with_mail_watcher(notes)
+
+
+async def _with_mail_watcher(notes: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The mailbox is read every few minutes: that tells more than a check pressed once."""
+    from shared import heartbeat
+    row = next((w for w in (await heartbeat.status())["watchers"] if w["name"] == "inbound_mail"), None)
+    if row is None or sandbox():
+        return notes
+    mail = notes.setdefault("mail_in", {})
+    checked = str((mail.get("test") or {}).get("at") or "")
+    now = datetime.now(timezone.utc)
+    if row["problem"] and checked < (now - timedelta(minutes=15)).isoformat():  # a check just pressed is newer
+        mail["refusal"] = {"detail": row["problem"], "at": now.isoformat()}
+    elif row["last_beat_at"] and not row["problem"]:
+        mail["used_at"] = row["last_beat_at"]
+    return notes
+
+
+def _state(p: Provider, note: dict[str, Any], can_test: bool) -> str:
+    """missing → untested → connected (the sign-in works) → proven (a real order went through); or refused."""
+    test, refusal = note.get("test") or {}, note.get("refusal") or {}
+    bad = max(str(test.get("at") or "") if test.get("ok") is False else "", str(refusal.get("at") or ""))
+    good = max(str(test.get("at") or "") if test.get("ok") else "", str(note.get("used_at") or ""), str(note.get("tried_at") or ""))
+    if not can_test:
+        return "missing"
+    if bad and bad >= good:
+        return "refused"
+    if note.get("used_at") and not on_test_system(p.id):
+        return "proven"
+    return "connected" if good else "untested"
 
 
 # -- what the console shows ----------------------------------------------------
@@ -240,16 +303,61 @@ def _row(p: Provider, note: dict[str, Any]) -> dict[str, Any]:
         hook = {"address": address, "secret_name": p.webhook_secret, "secret_set": _is_set(p.webhook_secret or ""),
                 "called_at": note.get("called_at"), "refused_at": note.get("refused_at")}
     can_test = all(_is_set(n) for n, _ in p.needs)
+    state = _state(p, note, can_test)
     return {"id": p.id, "name": p.name, "gives": p.gives, "settings": needs, "webhook": hook, "note": p.webhook_note,
             "can_test": can_test, "last_test": note.get("test"),
-            "state": ("missing" if not can_test else "refused" if (note.get("test") or {}).get("ok") is False
-                      else "connected" if (note.get("test") or {}).get("ok") else "untested")}
+            "state": state, "working": state == "proven" or (state == "connected" and p.sign_in_is_enough),
+            "optional": p.optional, "test_system": can_test and on_test_system(p.id), "used_at": note.get("used_at"),
+            "problem": (note.get("refusal") or {}).get("detail") if state == "refused" else None}
 
 
 async def overview() -> dict[str, Any]:
     notes = await _notes()
     return {"public_address": public_url.base() or None, "sandbox": sandbox(),
             "providers": [_row(p, notes.get(p.id, {})) for p in PROVIDERS]}
+
+
+_WHY = {"untested": "the keys are set, but nobody has checked the sign-in yet",
+        "connected": "the sign-in works, but no real order has gone through yet",
+        "missing": "no real order has gone through yet"}
+
+
+async def with_proof(report: dict[str, Any]) -> dict[str, Any]:
+    """The readiness report for the console: a check that is green only because keys are filled in turns
+    to a warning until the partner has done real work, and to a failure when it refuses our sign-in.
+    The start-up check (shared/readiness.py) stays as it is: the first real order must be possible."""
+    from shared.connectors.escrow import enabled_providers
+    from shared.connectors.qc_providers import enabled_qc_providers
+    notes = await _notes()
+    freight = (os.getenv("FREIGHT_PROVIDER", "") or "maersk").strip().lower()
+    partners = {"escrow_provider": tuple(enabled_providers()), "payout_rail": ("payoneer",), "freight_provider": (freight,),
+                "qc_provider": tuple(enabled_qc_providers()), "customs": ("icegate",),
+                "carrier_tracking": ("carrier_tracking",), "smtp": ("mail_out",), "imap": ("mail_in",)}
+    only_simulator_off = {"qc_sandbox", "escrow_sandbox", "carrier_sandbox"}
+    checks = []
+    for c in report.get("checks") or []:
+        if c["status"] == "ok" and c["id"] in only_simulator_off:
+            continue  # "the simulator is off" says nothing about a partner; the line below says it once
+        if c["status"] == "ok" and c["id"] in partners and not sandbox():
+            states = {}
+            for name in partners[c["id"]]:
+                p, note = _BY_ID.get(name), notes.get(name, {})
+                row = _row(p, note) if p else None
+                if not (row["working"] if row else note.get("used_at")):
+                    states[row["name"] if row else c["label"]] = row or {"state": "missing"}
+            # one working partner is enough to trade, unless another one the buyer may choose refuses us
+            refused = {n: r for n, r in states.items() if r["state"] == "refused"}
+            if refused:
+                c = {**c, "status": "fail", "detail": "; ".join(f"{n}: {r.get('problem') or (r.get('last_test') or {}).get('detail') or 'refused'}"
+                                                                for n, r in refused.items())}
+            elif len(states) == len(partners[c["id"]]):
+                c = {**c, "status": "warn", "detail": "; ".join(
+                    f"{n}: {_WHY[r['state']]}" + (" (the keys are for the partner's test system)" if r.get("test_system") else "")
+                    for n, r in states.items())}
+        checks.append(c)
+    fails, warns = (sum(c["status"] == s for c in checks) for s in ("fail", "warn"))
+    return {**report, "checks": checks, "fail_count": fails, "warn_count": warns,
+            "ready": bool(report.get("ready")) and not fails}
 
 
 def _without_secrets(text: str) -> str:

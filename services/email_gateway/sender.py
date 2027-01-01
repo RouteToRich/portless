@@ -14,6 +14,8 @@ import logging
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
+from shared import provider_connections
+
 from .config import settings
 from .schemas import SendEmailRequest, SendEmailResult, SendOutcome
 
@@ -93,8 +95,11 @@ async def send_email(req: SendEmailRequest) -> SendEmailResult:
             "SMTP send failed for negotiation_id=%s round=%d to=%s: %s",
             req.negotiation_id, req.round_no, req.to_address, exc,
         )
+        if type(exc).__name__ == "SMTPAuthenticationError":
+            await provider_connections.note_refusal("mail_out", f"{settings.smtp_host} refused the sign-in (Gmail needs an app password)")
         raise EmailSendError(str(exc)) from exc
 
+    await provider_connections.note_use("mail_out")
     logger.info(
         "Email sent via Gmail: negotiation_id=%s round=%d to=%s",
         req.negotiation_id, req.round_no, req.to_address,

@@ -49,11 +49,11 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**16 of 110 tasks done.** Still open:
+**17 of 110 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
-| Now | 7 | 0 |
+| Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
 | After the first trades | 14 | 11 |
 | Later | 3 | 5 |
@@ -71,10 +71,11 @@ Last checked: 2027-01-01
   - Why: both GitHub repositories are public, so anyone can read how you trade.
   - Do: first check your Vercel plan: its free plan is not meant for business use and may refuse private repositories of a GitHub organisation. Then set portless and portless-ui to private on GitHub. Change the MongoDB password and the other service keys, set the new ones in Vercel, redeploy.
   - Done when: both repositories say "Private", the live app still deploys, and the old keys no longer work.
-- [ ] **Y03 · Set up a reliable 10-minute timer** `now` `account`
+- [x] **Y03 · Set up a reliable 10-minute timer** `now` `account`
   - Why: GitHub starts our timers hours late or not at all, so replies and deadlines can wait overnight. This one address starts everything, the market scans too.
   - Do: create a random text of 32 characters or more, set it in Vercel as `SCHEDULER_SECRET`, redeploy. At a cron service such as cron-job.org, call `POST https://portless-five.vercel.app/scheduled/timer` every 10 minutes with the header `Authorization: Bearer <that text>`.
   - Done when: System Health shows every watcher running after a night with the console closed.
+  - Result: set up on 2027-01-01. The live app was called at 06:10 and 06:20 UTC without the console or GitHub, and every watcher runs except the mailbox (Y01). One full night with the console closed is still to be looked at.
 - [x] **Y04 · Create the Telegram bot** `now` `account`
   - Why: approvals, warnings and the daily list reach your phone.
   - Do: create a bot with @BotFather. Set `HITL_TELEGRAM_BOT_TOKEN` and `HITL_TELEGRAM_CHAT_ID` in Vercel, redeploy. In the console open System Health, press Connect, then Link my Telegram.

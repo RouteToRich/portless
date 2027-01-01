@@ -47,6 +47,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
+from shared import provider_connections
 from shared.bus import get_publisher
 from shared.connectors.escrow import (
     EscrowComConnector,
@@ -908,6 +909,7 @@ async def request_payout(req: PayoutRequest) -> PayoutResponse:
         "updated_at": datetime.now(timezone.utc),
     })
     await repo.save_payout(updated)
+    await provider_connections.note_use("payoneer")
 
     # Legacy Stripe hold (no tranche ledger): the payout IS the release.
     # A staged escrow keeps its own tranche ledger — the hold status is driven
@@ -1313,6 +1315,7 @@ async def _create_escrow(req: CreateEscrowRequest) -> EscrowResponse:
         "updated_at": datetime.now(timezone.utc),
     })
     await repo.save_hold(updated)
+    await provider_connections.note_use(provider)
 
     if deal_status == "PI_ACCEPTED":
         try:

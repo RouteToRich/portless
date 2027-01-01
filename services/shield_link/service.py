@@ -45,6 +45,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
+from shared import provider_connections
 from shared.bus import get_publisher
 from shared.connectors.qc_providers import (
     QC_PROVIDER_CATALOG,
@@ -558,6 +559,7 @@ async def _book_qc(req: QcBookingRequest, *, reinspection: bool = False,
         "updated_at": datetime.now(timezone.utc),
     })
     await repo.save(updated)
+    await provider_connections.note_use(provider)
     if req.leg_id:
         from shared.orchestration import supplier_legs
         await supplier_legs.add_qc_order(req.deal_id, req.leg_id, tpo_id)
@@ -815,6 +817,7 @@ async def order_ship(req: FreightBookingRequest, deal: Any, order_type: str) -> 
         "updated_at": datetime.now(timezone.utc),
     })
     await repo.save(updated)
+    await provider_connections.note_use(provider)
     return updated
 
 
@@ -1148,6 +1151,7 @@ async def poll_tracking(deal_id: str) -> dict[str, Any]:
     shipment = next((s for s in result.get("shipments") or [] if s.get("milestone")), None)
     if shipment is None:
         return {"status": "no_event", "deal_id": deal_id, "tpo_id": tpo.tpo_id}
+    await provider_connections.note_use("carrier_tracking")
     milestone = shipment["milestone"]
     if tpo.last_milestone == milestone:
         return {"status": "unchanged", "deal_id": deal_id, "milestone": milestone}
@@ -1225,6 +1229,7 @@ async def _file_cha(req: ChaFilingRequest) -> ThirdPartyOrderResponse:
         "updated_at": datetime.now(timezone.utc),
     })
     await repo.save(updated)
+    await provider_connections.note_use("icegate")
 
     await _emit(EventTopic.CUSTOMS_FILED, req.deal_id, {
         "tpo_id": tpo_id,

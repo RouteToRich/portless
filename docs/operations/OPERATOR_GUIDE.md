@@ -100,6 +100,8 @@ Switch first (see `RUNBOOKS.md`).
   limits are set still need a decision.
 - **Standing order** (completed deal, Logistics tab). Pick the rhythm and the next date; the list is on Prospects. Without
   limits each new order still asks at every step. A problem is shown there and sent to Telegram.
+- **Colours on System Health.** Green: it has really worked (a real order went through, or the mailbox opens). Amber: set up but
+  not proven, or only tried on a test system. Red: refused or down. Trials on our simulators never count.
 - **Approve from Telegram** (System Health). Connect the bot once, then each person clicks "Link my Telegram" and presses Start.
   Each press is confirmed with a second one. A lost phone: "Unlink" next to the name.
 - **Connections** (System Health). What is missing for each provider, a check that only signs in, and the webhook address to

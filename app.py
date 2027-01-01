@@ -492,8 +492,9 @@ def create_app() -> FastAPI:
     async def readiness() -> dict:
         """Production readiness report: every stub / fallback the pipeline is
         currently running on, with ok / warn / fail per check (System Health page)."""
+        from shared.provider_connections import with_proof
         from shared.readiness import evaluate
-        return evaluate()
+        return await with_proof(evaluate())
 
     @app.get("/health/failures", tags=["meta"])
     async def failures() -> dict:

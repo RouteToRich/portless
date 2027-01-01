@@ -2105,6 +2105,7 @@ def describe_sources() -> dict[str, Any]:
     """
     import os
     from shared.connectors.apify import describe_actors
+    from shared.integration_mode import configured  # a sample key from .env.example is not a key
 
     apify = describe_actors()
     # Keyed by connector name: two connectors (contact finder + company search)
@@ -2139,7 +2140,7 @@ def describe_sources() -> dict[str, Any]:
 
     sources: list[dict[str, Any]] = [
         {"name": "comtrade", "label": "UN Comtrade", "role": "demand", "provider": "un_comtrade",
-         "mode": _mode(bool(os.getenv("COMTRADE_SUBSCRIPTION_KEY"))),
+         "mode": _mode(configured("COMTRADE_SUBSCRIPTION_KEY")),
          "detail": "Historical import volumes + CIF/FOB value ratio (Phase 1)."},
         {"name": "uk_hmrc", "label": "UK HMRC trade statistics", "role": "demand", "provider": "uk_hmrc",
          "mode": "open" if os.getenv("NATIONAL_TRADE_SOURCES_ENABLED", "true").lower() not in ("0", "false", "no", "off")
@@ -2150,7 +2151,7 @@ def describe_sources() -> dict[str, Any]:
          else "stub",
          "detail": "EU monthly imports by product and partner with value and 100 kg (Phase 1, EU markets)."},
         {"name": "census", "label": "US Census trade", "role": "demand", "provider": "us_census",
-         "mode": _mode(bool(os.getenv("CENSUS_API_KEY"))),
+         "mode": _mode(configured("CENSUS_API_KEY")),
          "detail": "US import statistics (Phase 1, US market only)."},
         _actor("apify_export_markets", "demand", "Export markets (Comtrade actor)",
                "Market demand + what each market pays per MT - the buyer price benchmark (Phase 1)."),
@@ -2158,7 +2159,7 @@ def describe_sources() -> dict[str, Any]:
                "Named importers and distributors per market from a web search, each with a checked "
                "e-mail / phone from its own site (Phase 2; also finds Indian suppliers in Phase 4)."),
         {"name": "alibaba_rfq", "label": "Alibaba Open Platform RFQ", "role": "buyers", "provider": "alibaba_api",
-         "mode": _mode(bool(os.getenv("ALIBABA_APP_KEY") and os.getenv("ALIBABA_APP_SECRET"))),
+         "mode": _mode(configured("ALIBABA_APP_KEY", "ALIBABA_APP_SECRET")),
          "detail": "Official RFQ feed (Phase 2) - needs an Alibaba developer app."},
         {"name": "eu_ted", "label": "EU TED tenders", "role": "buyers", "provider": "eu_ted",
          "mode": "open", "detail": "EU institutional tenders (Phase 2, EU markets)."},
@@ -2167,15 +2168,14 @@ def describe_sources() -> dict[str, Any]:
         {"name": "wits_tariff", "label": "World Bank WITS tariffs", "role": "tariff", "provider": "wits",
          "mode": "open", "detail": "Applied import duty at HS-6 (Phase 3 tariff gate)."},
         {"name": "mandi_prices", "label": "Mandi prices (Agmarknet)", "role": "sellers", "provider": "data_gov_in",
-         "mode": _mode(bool(os.getenv("DATA_GOV_IN_API_KEY", "").strip()
-                            and not os.getenv("DATA_GOV_IN_API_KEY", "").startswith("your_"))),
+         "mode": _mode(configured("DATA_GOV_IN_API_KEY")),
          "detail": "Indian wholesale prices: the supplier-side price estimate before any quote "
                    "(needs DATA_GOV_IN_API_KEY from data.gov.in)."},
         {"name": "indiamart", "label": "IndiaMART", "role": "sellers", "provider": "indiamart_api",
-         "mode": _mode(bool(os.getenv("INDIAMART_API_KEY") and os.getenv("INDIAMART_MOBILE"))),
+         "mode": _mode(configured("INDIAMART_API_KEY", "INDIAMART_MOBILE")),
          "detail": "Seller catalogue search + RFQ dispatch (Phase 4)."},
         {"name": "tradeindia", "label": "TradeIndia", "role": "sellers", "provider": "tradeindia_api",
-         "mode": _mode(bool(os.getenv("TRADEINDIA_API_KEY"))),
+         "mode": _mode(configured("TRADEINDIA_API_KEY")),
          "detail": "Fallback seller directory (Phase 4)."},
         _actor("apify_contact_finder", "enrichment", "Company contact finder",
                "Buyer/supplier website, checked e-mail, phone, VAT id before the first outbound mail."),

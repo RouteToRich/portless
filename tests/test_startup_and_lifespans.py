@@ -143,7 +143,7 @@ class TestMonolithRoutes:
 
     def test_readiness(self, api):
         with patch("shared.readiness.evaluate", return_value={"ready": False}):
-            assert api.get("/health/readiness").json() == {"ready": False}
+            assert api.get("/health/readiness").json()["ready"] is False
 
     def test_health(self, api):
         assert api.get("/health").json()["status"] == "ok"

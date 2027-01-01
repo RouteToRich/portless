@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -188,3 +189,143 @@ def test_over_http(monkeypatch):
     assert client.get("/health/connections").json()["sandbox"] is True
     assert client.post("/health/connections/nobody/test").status_code == 404
     assert client.post("/health/connections/qima/test").status_code == 409
+
+
+# ── green needs proof: a key that is filled in says nothing about the partner ───────────────
+
+@pytest.fixture
+def real(monkeypatch):
+    """Live mode, every key filled in, nothing ever checked or used."""
+    from shared import heartbeat
+    monkeypatch.setattr(heartbeat, "_memory", {})
+    monkeypatch.setenv("INTEGRATION_MODE", "live")
+    _set(monkeypatch, *[n for p in pc.PROVIDERS for n, _ in p.needs])
+    monkeypatch.setenv("QC_PROVIDERS_ENABLED", "qima")
+    for n in ("TAZAPAY_ENV", "ESCROW_COM_ENV", "FREIGHT_PROVIDER", "PAYONEER_BASE_URL"):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("QIMA_BASE_URL", "https://api.qima.example")
+
+
+IDS = ("escrow_provider", "payout_rail", "qc_provider", "freight_provider", "customs", "carrier_tracking", "smtp", "imap")
+
+
+def _green(**more):
+    checks = [{"id": i, "category": "x", "label": i, "status": "ok", "detail": "keys set"} for i in
+              (*IDS, "mongo", "integration_mode", "qc_sandbox", "escrow_sandbox", "carrier_sandbox")]
+    return {"ready": True, "fail_count": 0, "warn_count": 0, "checks": checks, **more}
+
+
+async def _checks():
+    report = await pc.with_proof(_green())
+    return report, {c["id"]: c for c in report["checks"]}
+
+
+async def test_keys_alone_are_never_green(real):
+    report, by = await _checks()
+    assert {i: by[i]["status"] for i in IDS} == dict.fromkeys(IDS, "warn")
+    assert by["mongo"]["status"] == by["integration_mode"]["status"] == "ok"
+    assert not {"qc_sandbox", "escrow_sandbox", "carrier_sandbox"} & set(by)  # "simulator off" is not a partner
+    assert report["warn_count"] == len(IDS) and report["fail_count"] == 0 and report["ready"]
+    assert "nobody has checked the sign-in" in by["escrow_provider"]["detail"] and "Tazapay" in by["escrow_provider"]["detail"]
+    assert not any(p["working"] for p in (await pc.overview())["providers"])
+
+
+async def test_a_sign_in_is_enough_for_mail_but_not_for_a_partner(real):
+    now = datetime.now(timezone.utc).isoformat()
+    for p in pc.PROVIDERS:
+        pc._memory[p.id] = {"test": {"ok": True, "detail": "fine", "at": now}}
+    _, by = await _checks()
+    assert by["smtp"]["status"] == by["imap"]["status"] == "ok"
+    assert by["payout_rail"]["status"] == "warn" and "no real order has gone through" in by["payout_rail"]["detail"]
+    row = await _row("payoneer")
+    assert row["state"] == "connected" and not row["working"]
+    assert (await _row("mail_out"))["working"]
+
+
+async def test_a_real_order_makes_it_green(real):
+    for name in ("tazapay", "payoneer", "qima", "maersk", "icegate", "carrier_tracking", "mail_out", "mail_in"):
+        await pc.note_use(name)
+    report, by = await _checks()
+    assert {i: by[i]["status"] for i in IDS} == dict.fromkeys(IDS, "ok")  # one escrow firm that works is enough
+    row = await _row("tazapay")
+    assert row["state"] == "proven" and row["working"] and row["used_at"] and not row["test_system"]
+
+
+async def test_the_providers_test_system_and_our_simulator_never_count(real, monkeypatch):
+    monkeypatch.setenv("TAZAPAY_ENV", "sandbox")
+    monkeypatch.setenv("ESCROW_COM_BASE_URL", "https://api.escrow-sandbox.com/2017-09-01")
+    monkeypatch.delenv("QIMA_BASE_URL")
+    for name in ("tazapay", "escrow_com", "qima"):
+        await pc.note_use(name)
+        row = await _row(name)
+        assert row["state"] == "connected" and row["test_system"] and not row["working"], name
+    _, by = await _checks()
+    assert by["escrow_provider"]["status"] == "warn" and "test system" in by["escrow_provider"]["detail"]
+    monkeypatch.setenv("INTEGRATION_MODE", "sandbox")
+    await pc.note_use("maersk")
+    await pc.note_refusal("maersk", "x")
+    assert "maersk" not in pc._memory
+    assert not pc.on_test_system("maersk") and not pc.on_test_system("payoneer")
+
+
+async def test_a_refused_mailbox_is_red(real):
+    from shared import heartbeat
+    await heartbeat.fail("inbound_mail", 600, "the mailbox refused the sign-in")
+    await pc.note_refusal("mail_out", "refused real-gmail_app_password")
+    report, by = await _checks()
+    assert by["imap"]["status"] == by["smtp"]["status"] == "fail" and not report["ready"] and report["fail_count"] == 2
+    assert "refused the sign-in" in by["imap"]["detail"] and "***" in by["smtp"]["detail"]
+    assert (await _row("mail_in"))["problem"]
+    # a check pressed after the new password is newer than the watcher's last try
+    pc._memory["mail_in"] = {"test": {"ok": True, "detail": "fine", "at": datetime.now(timezone.utc).isoformat()}}
+    assert (await _row("mail_in"))["working"]
+    pc._memory["mail_in"]["test"]["at"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    assert (await _row("mail_in"))["state"] == "refused"
+    await heartbeat.beat("inbound_mail", 600)
+    assert (await _row("mail_in"))["state"] == "proven"
+    await pc.note_use("mail_out")
+    assert (await _row("mail_out"))["state"] == "proven"
+
+
+async def test_another_freight_firm_and_a_report_without_checks(real, monkeypatch):
+    monkeypatch.setenv("FREIGHT_PROVIDER", "cogoport")
+    _, by = await _checks()
+    assert by["freight_provider"]["status"] == "warn" and "no real order" in by["freight_provider"]["detail"]
+    await pc.note_use("cogoport")
+    assert (await _checks())[1]["freight_provider"]["status"] == "ok"
+    assert await pc.with_proof({"ready": False}) == {"ready": False, "checks": [], "fail_count": 0, "warn_count": 0}
+
+
+async def test_mail_sent_or_refused_is_noted(real, monkeypatch):
+    import aiosmtplib
+
+    from services.email_gateway import sender
+    from services.email_gateway.schemas import SendEmailRequest
+    monkeypatch.setattr(sender.settings, "gmail_sender_address", "desk@portless.invalid")
+    monkeypatch.setattr(sender.settings, "gmail_app_password", "pw")
+    outcome = {}
+
+    async def send(*a, **k):
+        if outcome:
+            raise outcome["error"]
+    monkeypatch.setattr(aiosmtplib, "send", send)
+    from tests.factories import make
+    mail = make(SendEmailRequest, to_address="buyer@x.invalid", subject="s", body="b")
+    await sender.send_email(mail)
+    assert (await _row("mail_out"))["state"] == "proven"
+    outcome["error"] = aiosmtplib.SMTPRecipientsRefused([])
+    with pytest.raises(sender.EmailSendError):
+        await sender.send_email(mail)
+    assert (await _row("mail_out"))["state"] == "proven"  # a bad address is not a refused sign-in
+    outcome["error"] = aiosmtplib.SMTPAuthenticationError(535, "no")
+    with pytest.raises(sender.EmailSendError):
+        await sender.send_email(mail)
+    assert (await _row("mail_out"))["state"] == "refused"
+
+
+def test_a_sample_key_is_not_a_live_data_source(monkeypatch):
+    from services.trade_min.service import describe_sources
+    monkeypatch.setenv("CENSUS_API_KEY", "your_census_api_key_here")
+    assert {s["name"]: s["mode"] for s in describe_sources()["sources"]}["census"] == "stub"
+    monkeypatch.setenv("CENSUS_API_KEY", "abc123")
+    assert {s["name"]: s["mode"] for s in describe_sources()["sources"]}["census"] == "live"

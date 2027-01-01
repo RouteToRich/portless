@@ -361,9 +361,9 @@ def evaluate() -> dict[str, Any]:
     ))
     from shared import integration_mode
     checks.append(_check(
-        "integration_mode", "operations", "QC, freight and escrow call the real providers", integration_mode.live(),
+        "integration_mode", "operations", "Simulators are switched off", integration_mode.live(),
         warn_only=not prod,
-        ok_detail="INTEGRATION_MODE=live — every QC / freight / customs / escrow / payout call goes to the provider",
+        ok_detail="INTEGRATION_MODE=live — bookings and payments go to the real firm or fail; this does not say that a firm is connected",
         fail_detail="INTEGRATION_MODE=sandbox — QC, freight, customs, escrow and payouts answer from stubs (automation only)",
     ))
     sandbox = os.getenv("QC_SANDBOX_PROVIDERS", "").strip() if integration_mode.sandbox() else ""
