@@ -6126,17 +6126,18 @@ Feature: Deal detail page
     Given a deal "D" with an escrow in state "<state>"
     When I open "/deals/{D}"
     And I open the tab "Payments"
-    Then the button "<button>" is <visibility>
+    Then the button "Raise dispute" is shown
+    And the button "<button>" is <visibility>
 
     Examples:
       | state                     | button                   | visibility |
       | funded, window not open   | Confirm delivery         | shown      |
       | funded, window open       | Confirm delivery         | disabled   |
       | funded                    | Record buyer acceptance  | shown      |
-      | disputed                  | Record buyer acceptance  | not shown  |
+      | disputed                  | Record buyer acceptance  | disabled   |
       | disputed                  | Clear dispute            | shown      |
       | not disputed              | Clear dispute            | not shown  |
-      | fully released            | Refund                   | not shown  |
+      | fully released            | Refund undisbursed       | disabled   |
 
   @TC-UI-081 @P0 @money @negative
   Scenario Outline: Actions that need a reason insist on one
