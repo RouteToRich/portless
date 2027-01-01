@@ -49,13 +49,13 @@ Last checked: 2027-01-01
 - **Claude cannot see your accounts or your Vercel settings.** If you have already done one of your tasks, tick it.
 
 <!-- counts:start -->
-**27 of 115 tasks done.** Still open:
+**28 of 115 tasks done.** Still open:
 
 | When | You | Claude |
 |---|---:|---:|
 | Now | 6 | 0 |
 | Before the first real trade | 46 | 8 |
-| After the first trades | 16 | 5 |
+| After the first trades | 16 | 4 |
 | Later | 3 | 4 |
 <!-- counts:end -->
 
@@ -449,9 +449,10 @@ Do these one by one, each after a few trades without a surprise.
 - [x] **C26 · Phone and keyboard check of the whole console** `grow` `build`
   - Why: the new pages work on the phone; the older ones were made for a desktop.
   - Result: 14 pages are checked in a real browser at phone size and with the keyboard only, at every change from now on. 10 of them had parts outside the phone screen; all are repaired. Deals and opportunities can now be opened with the keyboard. The search at the top and the button "New Deal" did nothing; the search now works and the button is replaced by one that does. A test on a real phone in your hand is still useful.
-- [ ] **C27 · Check the improved buyer search on live results** `grow` `test`
+- [x] **C27 · Check the improved buyer search on live results** `grow` `test`
   - Why: contact persons, product range, legal-notice page, local-language search and the country filter are built in our reader and in the app. Nobody has checked yet how good the results are.
   - Do: one scan for two products in three countries, then read 20 companies by hand and repair what is wrong or missing.
+  - Result: the buyers and suppliers our last live scans had found were read by hand and the faults repaired. The worst one: the radar compared the price of mannitol with glycerine companies, because the scan list held the wrong code; garlic was searched as onions and coriander as cumin. Now every code has its own search word. Trade fairs, portals and magazines are no longer taken for buyers, page titles no longer for company names, page words no longer for contact persons, and made-up phone numbers and mailboxes of other departments are dropped. Indian exporters found abroad are marked. The product range of a company, which stayed empty before, is now read. Companies already stored are cleaned when they are shown.
 - [x] **C28 · Use the last risk facts per company** `grow` `build`
   - Why: company age, bad press and foreign registers are already used in the check. Refused shipments and export-board registration are read by our reader, but the app does not use them.
   - Result: each supplier check now looks for shipments refused abroad in the last two years and, for farm products, whether the supplier is on APEDA's exporter list. Refusals lower the supplier's score and show as a warning before you confirm a match. Today the refusals come from Japan only (31 lots from India in 12 months); the American list needs its address in `FDA_REFUSALS_URL`. The Spices Board and other boards are not read.

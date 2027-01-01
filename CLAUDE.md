@@ -66,6 +66,8 @@ pytest tests/test_apify_connector.py      # PortLess Apify actors: normalisers, 
 pytest tests/test_enrichment.py           # counterparty contact + sanctions enrichment, party PATCH
 pytest tests/test_counterparty_validation.py # scan-time buyer / supplier check: verdict, top N, reuse, registries, radar verified view, failed never seeds a deal
 pytest tests/test_opportunity_profit.py  # radar ranked by expected profit: buyer / supplier price basis, landed cost, lot cap, chance of closing + outcome learning, suspect gap, duty + freight (no VAT), quality flags, scan report, mandi prices, India-cheaper outreach line
+pytest tests/test_found_company.py       # what a found company is: people, phones, mailboxes, page titles, fairs and portals; the right search word per HS code
+pytest tests/test_data_readers.py        # customs-broker notices (suspended agent gets no order), sample couriers with our own key, a cut-off Apify run picked up again
 pytest tests/test_buyer_seller_search.py # search name never the official HS text (hs_names.search_name / search_keyword), junk pages dropped, exporter / other-country buyers flagged, IndiaMART / TradeIndia skipped without keys, name clean-up
 pytest tests/test_source_hygiene.py      # no control characters in source files (a heredoc \b once became a backspace and silently disabled an assertion)
 pytest tests/test_closed_margin_alert.py  # closed deal (all released, supplier paid) below its margin floor → PAID:margin_below_floor once

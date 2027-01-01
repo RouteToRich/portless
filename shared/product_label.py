@@ -42,6 +42,23 @@ _DISPLAY: dict[str, str] = {
     "071290": "dried vegetables",
     "070310": "onions",
     "070320": "garlic",
+    "070390": "leeks",
+    "080111": "desiccated coconut",
+    "080112": "coconuts",
+    "080119": "coconuts",
+    "080121": "brazil nuts",
+    "080122": "brazil nuts",
+    "090811": "nutmeg",
+    "090812": "ground nutmeg",
+    "090821": "mace",
+    "090822": "ground mace",
+    "090832": "ground cardamom",
+    "090962": "ground fennel",
+    "120740": "sesame seeds",
+    "120760": "safflower seeds",
+    "030611": "frozen rock lobster",
+    "030612": "frozen lobster",
+    "030614": "frozen crab",
     "080131": "cashew nuts in shell",
     "080132": "cashew kernels",
     "030617": "frozen shrimp",
@@ -56,6 +73,7 @@ _DISPLAY: dict[str, str] = {
     "1513": "coconut oil",
     "1515": "vegetable oil",
     "1520": "crude glycerine",
+    "290511": "methanol",
     "290543": "mannitol",
     "290544": "sorbitol",
     "290545": "refined glycerine",
@@ -65,6 +83,18 @@ _DISPLAY: dict[str, str] = {
     "6109": "cotton T-shirts",
     "3004": "pharmaceutical formulations",
 }
+
+
+# Headings that hold several products: their name never stands for a 6-digit code below them.
+MIXED_HEADINGS = frozenset({"0306", "0703", "0801", "0908", "0909", "0910", "1207", "2905"})
+
+
+def curated(hs: str) -> str | None:
+    """The curated name of a code: its own line, else its heading's when the heading is one product."""
+    own = _DISPLAY.get(hs[:8]) or _DISPLAY.get(hs[:6])
+    if own or (len(hs) >= 6 and hs[:4] in MIXED_HEADINGS):
+        return own
+    return _DISPLAY.get(hs[:4])
 
 
 def product_label(hs_code: str | None) -> str | None:
@@ -78,7 +108,7 @@ def product_label(hs_code: str | None) -> str | None:
             return name.strip()
     except Exception:  # noqa: BLE001 — catalogue not loaded / unavailable
         pass
-    return _DISPLAY.get(hs[:8]) or _DISPLAY.get(hs[:6]) or _DISPLAY.get(hs[:4])
+    return curated(hs)
 
 
 def product_phrase(hs_code: str | None) -> str:

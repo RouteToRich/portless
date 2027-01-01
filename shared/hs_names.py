@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -69,7 +70,7 @@ def display_name(code: str | None) -> str | None:
             return name.strip()
     except Exception:  # noqa: BLE001
         pass
-    curated = pl._DISPLAY.get(hs[:8]) or pl._DISPLAY.get(hs[:6]) or pl._DISPLAY.get(hs[:4])
+    curated = pl.curated(hs)
     if curated:
         return curated
     text = official(hs)
@@ -94,7 +95,7 @@ def _from_official(text: str) -> str:
     if rest and adjective:
         # "Automatic data processing machines; portable, …" → the category is the product
         noun = " ".join(category.split(",", 1)[0].strip().lower().split()[:3])
-    lowered = text.lower()
+    lowered = re.sub(r"\bneither\b.*?\bnor\s+\w+", " ", text.lower())  # "neither crushed nor ground" is whole
     quals = [q for q in _QUALIFIERS if f" {q}" in f" {lowered}" and q not in noun]
     return " ".join([*quals[:1], noun]).strip()
 

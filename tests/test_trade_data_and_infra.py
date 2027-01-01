@@ -275,7 +275,7 @@ class TestSmallConnectors:
         assert ti._safe_float(value) == expected
 
     @pytest.mark.parametrize(("code", "default", "expected"), [
-        ("290543", None, "glycerine"), ("290511", None, "glycerol alcohol"), ("999999", None, "999999"), ("999999", "", ""), (None, "d", "d"),
+        ("290545", None, "glycerine"), ("290543", None, "mannitol"), ("290511", None, "methanol"), ("070320", None, "garlic"), ("999999", None, "999999"), ("999999", "", ""), (None, "d", "d"),
     ])
     def test_hs_keyword(self, code, default, expected):
         assert ti.hs_keyword(code, default) == expected

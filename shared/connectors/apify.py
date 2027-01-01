@@ -56,6 +56,7 @@ from typing import Any
 
 import httpx
 
+from . import found_company
 from .base import Connector
 
 logger = logging.getLogger(__name__)
@@ -809,7 +810,8 @@ _LEGAL_SUFFIX = re.compile(
 # "Since 1985, Acme Rice Mills", "Established in 2001, X Exports".
 _LEAD_CLAUSE = re.compile(
     r"^(?:for\s+(?:over|more\s+than)|since|with\s+(?:over|more\s+than)|established|founded|serving|trusted|"
-    r"leading|over\s+\d+|more\s+than\s+\d+|we\s+are|we're|today|now|currently|here|hello|hi)\b[^,]{0,60},\s*(?P<name>.+)$",
+    r"leading|over\s+\d+|more\s+than\s+\d+|we\s+are|we're|today|now|currently|here|hello|hi|while|"
+    r"from\s+(?:its|our|the)\s+\w+)\b[^,]{0,60},\s*(?P<name>.+)$",
     re.IGNORECASE)
 _NOT_A_NAME_START = re.compile(r"^(?:we|our|us|they|it|this)\b", re.IGNORECASE)
 
@@ -829,7 +831,8 @@ def _clean_name(text: str) -> str:
 
 
 def _usable(name: str) -> bool:
-    return bool(name) and len(name) <= 60 and not _SEO_TITLE.search(name) and not _PRODUCT_TITLE.search(name)
+    return (bool(name) and len(name) <= 60 and not _SEO_TITLE.search(name) and not _PRODUCT_TITLE.search(name)
+            and not found_company.is_page_title(name))
 
 
 def _domain_label(row: dict[str, Any]) -> str:
@@ -893,6 +896,8 @@ def _entity_in_sentence(text: str) -> str:
 
 
 _DOMAIN_LEGAL = frozenset({"llp", "pvt", "ltd", "llc", "gmbh", "inc", "fze"})
+_DOMAIN_COUNTRY = frozenset({"uk", "usa", "uae"})
+"""Only after a known word at the end: "wiserfoodsuk" is Wiser Foods UK."""
 
 
 def _segment(chunk: str) -> list[str]:
@@ -910,7 +915,9 @@ def _segment(chunk: str) -> list[str]:
             piece = chunk[j:i]
             if piece == "and" and (j == 0 or i == n):
                 continue  # "andhra…" is not "and hra"; "and" joins two words
-            unknown = 0 if piece in vocab or (piece == "co" and i == n and prev[2][-1:] == ["and"]) else len(piece)
+            ends = i == n and prev[2] and prev[2][-1] in vocab
+            unknown = 0 if (piece in vocab or (piece == "co" and ends and prev[2][-1] == "and")
+                            or (piece in _DOMAIN_COUNTRY and ends)) else len(piece)
             if unknown and prev[2] and prev[2][-1] not in vocab:
                 continue  # leftovers are one piece, never two side by side
             if unknown and len(piece) < 3 and not (j == 0 and i == n):
@@ -933,7 +940,7 @@ def split_domain_label(label: str) -> str:
             out.append("Co")  # "fishandco" -> "Fish & Co"
         elif w == "and" and 0 < i < len(words) - 1:
             out.append("&")
-        elif w in _DOMAIN_LEGAL:
+        elif w in _DOMAIN_LEGAL or (w in _DOMAIN_COUNTRY and i == len(words) - 1 > 0):
             out.append(w.upper() if w != "gmbh" else "GmbH")
         else:
             out.append(w.title())
@@ -951,6 +958,9 @@ def _company_name(row: dict[str, Any]) -> str:
     """The company's name: its stated legal name, else a page title that names the
     site, else the website's domain ("biova.de" → "Biova")."""
     label = _domain_label(row)
+    inside = found_company.name_in_title(row.get("legal_name") or row.get("name"))
+    if inside:
+        return inside
     cleaned = _clean_name(row.get("legal_name") or "")
     legal = _entity_in_sentence(cleaned) or cleaned
     legal = re.sub(r"^(?:ltd|limited|llc|inc)\.?,\s*", "", legal, flags=re.IGNORECASE)
@@ -958,7 +968,8 @@ def _company_name(row: dict[str, Any]) -> str:
     sentences = re.split(r"(?<=\w)\.\s+(?=[A-Z])", legal)
     if len(sentences) > 1 and len(sentences[0].split()) >= 5:  # not "Pvt. Ltd"
         legal = sentences[-1].strip()
-    if legal and not _PRODUCT_TITLE.search(legal) and len(legal) <= 80 and _names_the_site(legal, label):
+    if (legal and not _PRODUCT_TITLE.search(legal) and len(legal) <= 80 and _names_the_site(legal, label)
+            and not (label and found_company.is_page_title(legal))):
         return legal
     title = (row.get("name") or "").strip()
     entity = _entity_in_sentence(_clean_name(title))
@@ -977,7 +988,8 @@ def _not_a_company(row: dict[str, Any]) -> bool:
     """A directory, marketplace, association, publisher or article — not a buyer/seller."""
     domain = (row.get("domain") or "").lower()
     title = row.get("page_title") if "page_title" in row else row.get("name")
-    return any(bad in domain for bad in _NOT_A_COMPANY_DOMAINS) or bool(_NOT_A_COMPANY_NAME.search(title or ""))
+    return (any(bad in domain for bad in _NOT_A_COMPANY_DOMAINS) or bool(_NOT_A_COMPANY_NAME.search(title or ""))
+            or found_company.is_not_a_trader(domain, title, row.get("summary")))
 
 
 _EMAIL = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
@@ -1048,7 +1060,11 @@ def refine_companies(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
         row = dict(c)
         had_contact = bool(row.get("email") or row.get("emails") or row.get("phone"))
         emails = [m for m in (clean_email(x) for x in (row.get("emails") or [])) if m]
-        row["email"] = clean_email(row.get("email")) or (emails[0] if emails else None)
+        row["email"] = found_company.trade_mailbox(clean_email(row.get("email")), emails)
+        if found_company.is_placeholder_phone(row.get("phone")):
+            row["phone"] = None
+        if row.get("people"):
+            row["people"] = found_company.clean_people(row["people"], site=_domain_label(row))
         row["emails"] = list(dict.fromkeys(([row["email"]] if row["email"] else []) + emails))
         if had_contact and not (row["email"] or row.get("phone")):
             continue  # every address it had was unusable — nothing left to reach them by
@@ -1138,6 +1154,12 @@ class ApifyCompanySearchConnector(ApifyActorConnector):
             # One paid e-mail check (todo 23.1): the search checks the mailboxes, so the scan-time
             # validation skips email-list-qualifier-ai for every address that already has a status.
             actor_input["verifyMailbox"] = True
+        # The reader says which of these words the company's own site lists (``productRange``): free of charge.
+        words = [str(w).strip() for w in (request.get("products") or [request.get("keyword")]) if w and str(w).strip()]
+        if words:
+            actor_input["products"] = list(dict.fromkeys(words))[:12]
+        if request.get("hs_code"):
+            actor_input["hsCodes"] = [str(request["hs_code"])]
         if request.get("allowed_countries"):
             actor_input["allowedCountries"] = [c for c in (iso2(x) for x in request["allowed_countries"]) if c]
         rows = await self.run(actor_input, max_items=len(queries) * per_query)

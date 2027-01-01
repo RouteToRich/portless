@@ -413,7 +413,7 @@ async def start_outreach(deal: Any, *, limit: int | None = None) -> int:
         keep = []
         for c in pending:
             reason = ("skipped: on the do-not-contact list (declined before or set by staff)" if _is_blocked(c, blocked)
-                      else "skipped: looks like an Indian exporter, not an importer (role_suspect)"
+                      else "skipped: looks like an Indian exporter or a portal, not an importer (role_suspect)"
                       if _is_blocked(c, suspect) else None)
             if reason is None:
                 verdict, why = country_refusal(deal, c)

@@ -60,29 +60,59 @@ def clean_record(rec: CounterpartyRecord) -> CounterpartyRecord:
     only (phone digits glued to the front removed), and the country the company's own
     website / e-mail / phone points to rather than the market that was searched."""
     from shared.connectors.apify import _clean_name, _entity_in_sentence, clean_email, company_country, split_domain_label
-    name = _entity_in_sentence(rec.name) or _clean_name(rec.name) or rec.name
+    from shared.connectors import found_company as fc
     domain = _domain(rec.website)
     label = domain.split(".")[0] if domain else ""
+    by_hand = rec.source == "manual"
+    name = (None if by_hand else fc.name_in_title(rec.name)) or _entity_in_sentence(rec.name) or _clean_name(rec.name) or rec.name
+    if label and not by_hand and fc.is_page_title(name):
+        name = split_domain_label(label)  # "Seafood Supplier, Frozen Food Importer, UK" is a page title
     if label and " " not in name and name.lower() == label.replace("-", ""):
         name = split_domain_label(label)  # "Jimmyandsons" → "Jimmy & Sons"
     email = clean_email(rec.email)
-    evidence = company_country({"domain": domain, "email": email or "", "phone": rec.phone})
+    phone, people = rec.phone, list(rec.people or [])
+    if not by_hand:  # what staff typed in is theirs
+        email = fc.trade_mailbox(email)
+        phone = None if fc.is_placeholder_phone(phone) else phone
+        people = [p for p in people if p.get("source") != "website"] + fc.clean_people(
+            [p for p in people if p.get("source") == "website"], site=label)
+    hs_codes = _right_codes(rec)
+    evidence = company_country({"domain": domain, "email": email or "", "phone": phone})
     country = (evidence or rec.country or "").upper() or None
     flags = list(rec.flags or [])
-    if rec.role == "buyer" and "role_suspect" not in flags and any(m and m.upper() != "IN" for m in rec.markets):
+    if fc.NOT_A_TRADER not in flags and not by_hand and fc.is_not_a_trader(domain, rec.name, rec.fit_reason):
+        # Kept out of every prospect by the flags that already do so.
+        flags = _union(flags, [fc.NOT_A_TRADER, "role_suspect" if rec.role == "buyer" else "product_mismatch"])
+    if rec.role == "buyer" and "role_suspect" not in flags and not by_hand and (
+            country == "IN" or any(m and m.upper() != "IN" for m in rec.markets)):
         from types import SimpleNamespace
         from .quality import looks_like_indian_exporter
-        probe = SimpleNamespace(company_id=domain, website=rec.website, phone=rec.phone, buyer_name=name,
+        probe = SimpleNamespace(company_id=domain, website=rec.website, phone=phone, buyer_name=name,
                                 fit_reason=rec.fit_reason, buyer_country=country)
-        if looks_like_indian_exporter(probe, next(m for m in rec.markets if m and m.upper() != "IN")):
+        if looks_like_indian_exporter(probe, next((m for m in rec.markets if m and m.upper() != "IN"), "")):
             flags.append("role_suspect")
-    if (name, email, country, flags) == (rec.name, rec.email, rec.country, list(rec.flags or [])):
+    if (name, email, phone, country, flags, people, hs_codes) == (
+            rec.name, rec.email, rec.phone, rec.country, list(rec.flags or []), list(rec.people or []), list(rec.hs_codes)):
         return rec
-    return rec.model_copy(update={"name": name, "email": email, "country": country, "flags": flags})
+    return rec.model_copy(update={"name": name, "email": email, "phone": phone, "country": country, "flags": flags,
+                                  "people": people, "hs_codes": hs_codes})
+
+
+# Until this day the scans searched "glycerine" for 2905.43 (mannitol) and "onions" for 0703.20
+# (garlic): the companies found then belong to the product that was searched.
+_NAMES_FIXED_ON = datetime(2027, 1, 1, 18, tzinfo=timezone.utc)
+_SEARCHED_AS = {"290543": "290545", "070320": "070310"}
+
+
+def _right_codes(rec: CounterpartyRecord) -> list[str]:
+    last = rec.last_seen_at if rec.last_seen_at.tzinfo else rec.last_seen_at.replace(tzinfo=timezone.utc)
+    if last >= _NAMES_FIXED_ON or "apify_company_search" not in (rec.sources or [rec.source]):
+        return list(rec.hs_codes)
+    return list(dict.fromkeys(_SEARCHED_AS.get(c, c) for c in rec.hs_codes))
 
 
 def _merge(old: CounterpartyRecord | None, new: CounterpartyRecord) -> CounterpartyRecord:
-    return clean_record(_merge_raw(old, new))
+    return clean_record(_merge_raw(clean_record(old) if old is not None else None, new))
 
 
 def _merge_raw(old: CounterpartyRecord | None, new: CounterpartyRecord) -> CounterpartyRecord:
@@ -496,6 +526,9 @@ async def clean_roles() -> dict[str, int]:
     for rec in await directory.list("buyer", limit=100_000):
         rec = clean_record(rec)
         if "role_suspect" not in (rec.flags or []):
+            continue
+        if "not_a_trader" in rec.flags:
+            counts["excluded_from_outreach"] += 1
             continue
         text = " ".join(x for x in (rec.name, rec.fit_reason) if x)
         held = rec.do_not_contact or bool(rec.notes) or bool(rec.manual) or bool(rec.merged_from)

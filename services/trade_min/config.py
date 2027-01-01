@@ -85,7 +85,7 @@ class TradeMinConfig:
 
     # Default HS codes to scan when the caller does not provide a list (HS 2022 —
     # 100190 was retired in 2012; the export-market actor rejects it, so wheat is 100199).
-    default_hs_codes: tuple[str, ...] = ("090422", "100199", "290543")
+    default_hs_codes: tuple[str, ...] = ("090422", "100199", "290545")
 
     # Default destination markets (ISO-3166 alpha-2).
     default_markets: tuple[str, ...] = ("ES", "DE", "US", "AE", "GB")

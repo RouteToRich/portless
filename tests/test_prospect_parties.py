@@ -156,6 +156,6 @@ class TestCompanyNames:
 
     def test_glycerol_keyword(self):
         from shared.connectors.trade_intel import hs_keyword
-        assert hs_keyword("290543") == "glycerine"
-        assert hs_keyword("290511") == "glycerol alcohol"
+        assert hs_keyword("290545") == "glycerine"
+        assert hs_keyword("290543") == "mannitol" and hs_keyword("290511") == "methanol"
         assert hs_keyword("999999") == "999999" and hs_keyword("999999", "HS 999999") == "HS 999999"

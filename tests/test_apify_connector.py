@@ -347,7 +347,8 @@ class TestTradeMinWiring:
         with patch.object(svc, "_safe_quote", fake_quote):
             res = await svc._phase2_live_signals("100630", "AE", svc._Phase1Result(), svc.DEFAULT_CONFIG)
         assert calls["apify_company_search"] == {"keyword": svc._keyword_for("100630"), "countries": ["AE"],
-                                                 "role": "buyer", "max_results": 5, "hs_code": "100630"}
+                                                 "role": "buyer", "max_results": 5, "hs_code": "100630",
+                                                 "products": ["rice", "basmati", "paddy"]}
         b = res.buyer_signals[0]
         assert (b.buyer_name, b.email, b.source, b.signal_type) == (
             "Al Turab Foods", "purchase@alturabfood.com", "apify_company_search", "web_search")

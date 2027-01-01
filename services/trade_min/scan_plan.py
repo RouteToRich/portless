@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
+_GLYCERINE_FIXED = datetime(2027, 1, 1, 18, tzinfo=timezone.utc)
 _POLICY_DROP = ("export policy", "prohibited", "embargo")
 _NO_DEMAND = ("no live demand", "no measured price gap")
 
@@ -129,7 +130,9 @@ async def build_plan(now: datetime | None = None) -> dict[str, Any]:
     if not lines:
         # Without a catalogue, what operators scanned by hand and found worth listing stays watched.
         watched = {(str(o.hs_code), str(o.market).upper()) for o in opps
-                   if now - (_aware(o.scanned_at) or now) < timedelta(days=60)}
+                   if now - (_aware(o.scanned_at) or now) < timedelta(days=60)
+                   # 2905.43 (mannitol) was on the default list by mistake for glycerine (2905.45)
+                   and not (str(o.hs_code) == "290543" and (_aware(o.scanned_at) or now) < _GLYCERINE_FIXED)}
         corridors += sorted(watched - set(corridors))
     report, scanned = _last_scans(await scan_reports.recent(), now)
     cap = apify.max_usd_per_day()

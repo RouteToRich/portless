@@ -53,7 +53,8 @@ PRODUCT_WORDS: dict[str, tuple[str, ...]] = {
     "tea": (" tea ", "tea leaves", "black tea", "green tea"),
     "coffee": ("coffee",),
     "sugar": ("sugar",),
-    "glycerine": ("glycerine", "glycerin", "glycerol"),
+    "glycerine": ("glycerine", "glycerin", "glycerol", "glycérine", "glicerina", "glyzerin"),
+    "mannitol": ("mannitol",),
 }
 
 # Words of a "red pepper" / "black pepper" overlap that must not count as pepper.
@@ -88,6 +89,15 @@ def products_named(text: str) -> set[str]:
     return found
 
 
+def search_words(keyword: str, extra: Iterable[str] = ()) -> list[str]:
+    """What to look for on a company's own site: the search keyword, the catalogue's words and the
+    other names of the same product ("chilli powder" → also "paprika", "mirchi")."""
+    words = [w for w in (keyword, *extra) if w and w.strip()]
+    for product in sorted(corridor_products(keyword, extra)):
+        words.extend(w.strip() for w in PRODUCT_WORDS[product])
+    return list(dict.fromkeys(words))
+
+
 def corridor_products(keyword: str, extra: Iterable[str] = ()) -> set[str]:
     """The known products the corridor's search keyword (and catalogue words) name."""
     return products_named(" ".join([keyword or "", *extra]))
@@ -105,6 +115,8 @@ def looks_like_indian_exporter(b: BuyerSignal, market: str) -> bool:
     """A "buyer" in a foreign market that is really an Indian exporter."""
     if (market or "").upper() == "IN":
         return False
+    if (b.buyer_country or "").upper() == "IN":
+        return True
     domain = (b.company_id or b.website or "").lower()
     domain = re.sub(r"^https?://", "", domain).split("/")[0]
     if domain.endswith((".in", ".co.in")):

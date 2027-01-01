@@ -144,6 +144,8 @@ def blocked_reason(rec: CounterpartyRecord) -> str | None:
         return "on the do-not-contact list"
     if rec.validation is not None and rec.validation.status == "failed":
         return "failed the counterparty check"
+    if "not_a_trader" in (rec.flags or []):
+        return "a trade fair, portal or directory, not a company that trades"
     if rec.role == "buyer" and "role_suspect" in (rec.flags or []):
         return "looks like an exporter, not an importer"
     return None

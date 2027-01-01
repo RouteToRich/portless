@@ -327,6 +327,19 @@ def _products_for(hs_code: str) -> list[str]:
     return [_keyword_for(hs_code)]
 
 
+def _site_words(hs_code: str, keyword: str) -> list[str]:
+    """The product's names the company search looks for on each site (its ``product_range``)."""
+    from . import quality
+    words = quality.search_words(keyword, _products_for(hs_code))
+    try:
+        from shared import catalogue
+        line = catalogue.line_for(hs_code)
+        words += [v for v in (getattr(line, "local_names", None) or {}).values() if v]
+    except Exception:  # noqa: BLE001
+        pass
+    return list(dict.fromkeys(words))[:12]
+
+
 def _new_opportunity_id() -> str:
     return f"OPP-{uuid4().hex[:12].upper()}"
 
@@ -829,6 +842,7 @@ async def _phase2_live_signals(
     # real company with a checked e-mail and/or phone from its own website.
     buyer_search_req = {
         "keyword": keyword, "countries": [market], "role": "buyer", "max_results": 5, "hs_code": hs_code,
+        "products": _site_words(hs_code, keyword),
     }
 
     rfq_r, gdelt_r, ted_r, search_r = await asyncio.gather(
@@ -1124,7 +1138,8 @@ async def _phase4_seller_discovery(
         # any Apify plan). Rows carry a checked contact; price / GSTIN come later
         # from the RFQ reply and the sourcing verification.
         _safe_quote("apify_company_search", {
-            "keyword": keyword, "countries": ["IN"], "role": "supplier", "max_results": 5,
+            "keyword": keyword, "countries": ["IN"], "role": "supplier", "max_results": 5, "hs_code": hs_code,
+            "products": _site_words(hs_code, keyword),
         }) if _web_searchable(keyword) else _noop(),
     )
     if isinstance(search_r, dict):
@@ -1154,7 +1169,7 @@ async def _phase4_seller_discovery(
                 "website": c.get("website"),
                 "listing_url": c.get("contact_page_url") or c.get("website"),
                 "fit_score": c.get("fit_score"),
-                "country": "IN",
+                "country": c.get("country") or "IN",
                 "email_status": c.get("email_status") or mailbox_status(c),
                 "address": c.get("address"),
                 "fit_reason": c.get("summary") or c.get("page_title"),
@@ -1589,9 +1604,11 @@ async def _worldwide_counterparties(hs_code: str) -> None:
     n = DEFAULT_CONFIG.worldwide_search_max_results
     buyers_r, sellers_r = await asyncio.gather(
         _safe_quote("apify_company_search", {"keyword": keyword, "countries": [WORLDWIDE],
-                                             "role": "buyer", "max_results": n}),
+                                             "role": "buyer", "max_results": n, "hs_code": hs_code,
+                                             "products": _site_words(hs_code, keyword)}),
         _safe_quote("apify_company_search", {"keyword": keyword, "countries": [WORLDWIDE],
-                                             "role": "supplier", "max_results": n}),
+                                             "role": "supplier", "max_results": n, "hs_code": hs_code,
+                                             "products": _site_words(hs_code, keyword)}),
     )
     buyers = [
         BuyerSignal(
@@ -1610,6 +1627,9 @@ async def _worldwide_counterparties(hs_code: str) -> None:
             fit_reason=(c.get("summary") or c.get("page_title") or None),
             name_source=c.get("name_source"),
             email_status=c.get("email_status"),
+            people=_people(c.get("people")),
+            product_range=c.get("product_range"),
+            legal_notice=c.get("legal_notice"),
         )
         for c in (buyers_r or {}).get("companies", [])
     ]
@@ -1624,6 +1644,9 @@ async def _worldwide_counterparties(hs_code: str) -> None:
             "fit_score": c.get("fit_score"),
             "country": c.get("country"),
             "email_status": c.get("email_status"),
+            "people": c.get("people"),
+            "product_range": c.get("product_range"),
+            "legal_notice": c.get("legal_notice"),
         }, "apify_company_search", hs_code)
         for c in (sellers_r or {}).get("companies", [])
     ]

@@ -1169,7 +1169,8 @@ _HS_TO_KEYWORD: dict[str, str] = {
     "2905": "glycerol alcohol",
     # 6-digit entries win over the 4-digit heading (looked up first): 2905 is every
     # acyclic alcohol, so "glycerol alcohol" found spirits and beer companies.
-    "290543": "glycerine",
+    # 2905.45 is glycerol; 2905.43 is mannitol (searched as "glycerine" until 2027-01-01).
+    "290545": "glycerine",
     "0901": "coffee beans",
     "0306": "shrimp prawn seafood",
     "6109": "cotton t-shirts garments",
@@ -1194,9 +1195,16 @@ _HS_TO_KEYWORD: dict[str, str] = {
 
 
 def hs_keyword(hs_code: str, default: str | None = None) -> str:
-    """Product keyword for an HS code: the 6-digit entry, else the 4-digit heading."""
-    hs = str(hs_code or "")
-    return _HS_TO_KEYWORD.get(hs[:6]) or _HS_TO_KEYWORD.get(hs[:4]) or (hs if default is None else default)
+    """Product keyword for an HS code: the 6-digit entry, else the 4-digit heading. A heading that
+    holds several products (0703: onions, garlic, leeks) never names a 6-digit code: garlic was
+    searched as "onions", coriander as "cumin seeds"."""
+    hs = str(hs_code or "").replace(".", "")
+    found = _HS_TO_KEYWORD.get(hs[:6])
+    if not found and len(hs) >= 6:
+        from shared import hs_names, product_label
+        if hs[:4] in product_label.MIXED_HEADINGS:
+            found = hs_names.search_name(hs)
+    return found or _HS_TO_KEYWORD.get(hs[:4]) or (hs if default is None else default)
 
 class MacmapConnector(Connector):
     """ITC Market Access Map: import tariffs, trade barriers, and rules of origin.
