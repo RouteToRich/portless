@@ -469,3 +469,13 @@ async def test_the_simulator_refuses_what_the_description_refuses():
         assert (await c.get("/api/v2/quote/offers/none")).status_code == 404
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=sim_app.app), base_url="http://s") as c:
         assert (await c.get("/health")).json()["status"] == "ok"
+
+
+async def test_an_unreadable_deal_keeps_the_estimated_premium(monkeypatch):
+    from services.deals import repository
+    from services.escrow_guard import service as escrow
+
+    def down():
+        raise RuntimeError("database away")
+    monkeypatch.setattr(repository, "get_repository", down)
+    assert await escrow._insurance_premium("D-1") is None
